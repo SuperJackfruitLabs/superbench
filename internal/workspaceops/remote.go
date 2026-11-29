@@ -3,6 +3,9 @@ package workspaceops
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
@@ -52,4 +55,38 @@ func (m Manager) recordsRemote(key string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// fenceWatchers kills every watcher connection's scope on key's bench before
+// archive or reclaim (manual or idle) changes it. A failed fence refuses the
+// operation. Without <state>/remote no CA ever existed, so no watcher did
+// either, and it opens nothing. Release, stop and stop_admin never call it:
+// watchers need no lease.
+func (m Manager) fenceWatchers(key string) error {
+	if _, err := os.Stat(filepath.Join(m.Store.State, "remote")); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	rows, err := m.Store.Snapshot(key)
+	if errors.Is(err, bench.ErrNotFound) {
+		return nil // the operation reports it
+	}
+	if err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	for _, b := range rows {
+		// An empty ID would fence every bench's watchers.
+		if b.Workspace == nil || b.Workspace.ID == "" {
+			continue
+		}
+		r, err := remoteFor(m.Store, m.RemoteScopes)
+		if err == nil {
+			err = r.FenceWatchers(b.Workspace.ID)
+		}
+		if err != nil {
+			return errors.Join(ErrUnavailable, err)
+		}
+	}
+	return nil
 }

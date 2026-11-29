@@ -3,17 +3,23 @@ package workspaceops
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacereclaim"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacerenew"
 )
 
@@ -283,4 +289,164 @@ func TestLeftoverRemoteExecutionIsStillFenced(t *testing.T) {
 		t.Fatalf("remote state opened %d times for one remote execution", n)
 	}
 	f.fencedOnce(t)
+}
+
+// watched turns on remote state for the fixture's bench with one open watch
+// scope, as a connected watcher has. It makes <state>/remote, as the CA does.
+func watched(t *testing.T, m Manager) (string, string) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(m.Store.State, "remote"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := remotestate.ForStore(m.Store, m.RemoteScopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Grants, r.Watchers = remotegrant.NewCache(nil), true
+	operator := remotestate.Caller{UID: 42}
+	if _, err := r.AddGrant(operator, "alice", "", "card", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.WatchGrant(operator, "card", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.Admit(w.Claims)
+	if err == nil {
+		a, err = r.OpenWatch(a, 7)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.BenchID, a.Execution.ID
+}
+
+// unseal lets the test's cleanup remove a tree an archive sealed read-only.
+func unseal(t *testing.T, m Manager) {
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(m.Store.Data, func(path string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0700)
+			}
+			return nil
+		})
+	})
+}
+
+func watcher(t *testing.T) (Manager, *remoteScopes, string, string) {
+	t.Helper()
+	m, r := fixture(t)
+	create(t, m, r)
+	unseal(t, m)
+	s := &remoteScopes{}
+	m.RemoteScopes = s
+	id, scope := watched(t, m)
+	return m, s, id, scope
+}
+
+func TestArchiveAndReclaimFenceWatchers(t *testing.T) {
+	for _, op := range []string{"archive", "reclaim"} {
+		t.Run(op, func(t *testing.T) {
+			m, s, _, scope := watcher(t)
+			before := snapshot(t, m)
+			s.onFence = func() {
+				if !reflect.DeepEqual(before, snapshot(t, m)) {
+					t.Error(op, "changed the bench before its watchers were fenced")
+				}
+			}
+			r := protocolv2.Request{Version: protocolv2.Version, Operation: op, Key: "card"}
+			_, err := m.Execute(context.Background(), r, 42)
+			if op == "archive" && err != nil {
+				t.Fatal(op, err)
+			}
+			// The fixture is a legacy workspace, so reclaim itself is refused,
+			// after the fence.
+			if op == "reclaim" && !errors.Is(err, workspacereclaim.ErrLegacy) {
+				t.Fatal(op, err)
+			}
+			if got := s.fences(); !reflect.DeepEqual(got, []string{scope}) {
+				t.Fatal("watch scope fences", got)
+			}
+		})
+		t.Run(op+"-refused", func(t *testing.T) {
+			m, _, _, _ := watcher(t)
+			m.RemoteScopes = &failingScopes{}
+			before := snapshot(t, m)
+			r := protocolv2.Request{Version: protocolv2.Version, Operation: op, Key: "card"}
+			if out, err := m.Execute(context.Background(), r, 42); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "cgroup.kill refused") || out != nil {
+				t.Fatal(op, "did not stop at the failed watcher fence", err)
+			}
+			if !reflect.DeepEqual(before, snapshot(t, m)) {
+				t.Fatal(op, "changed the bench after a failed watcher fence")
+			}
+		})
+	}
+}
+
+func TestIdleReclaimFencesWatchers(t *testing.T) {
+	m, s, _, scope := watcher(t)
+	before := snapshot(t, m)
+	s.onFence = func() {
+		if !reflect.DeepEqual(before, snapshot(t, m)) {
+			t.Error("idle reclaim changed the bench before its watchers were fenced")
+		}
+	}
+	if _, err := m.ReclaimIdle(context.Background(), "card", func(*model.Bench) error { return nil }); !errors.Is(err, workspacereclaim.ErrLegacy) {
+		t.Fatal("idle reclaim", err)
+	}
+	if got := s.fences(); !reflect.DeepEqual(got, []string{scope}) {
+		t.Fatal("watch scope fences", got)
+	}
+}
+
+func TestFenceWatchersSkippedWithoutRemoteDir(t *testing.T) {
+	m, r := fixture(t)
+	create(t, m, r)
+	unseal(t, m)
+	m.RemoteScopes = &failingScopes{}
+	calls := countRemoteState(t)
+	if _, err := m.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "archive", Key: "card"}, 42); err != nil {
+		t.Fatal("archive", err)
+	}
+	if _, err := m.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "reclaim", Key: "card"}, 42); !errors.Is(err, ErrConflict) {
+		t.Fatal("reclaim", err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("remote state opened %d times without <state>/remote", n)
+	}
+}
+
+func TestReleaseDoesNotFenceWatchers(t *testing.T) {
+	m, s, _, _ := watcher(t)
+	held, err := m.Execute(context.Background(), request("lease"), 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := protocolv2.Request{Version: protocolv2.Version, Operation: "release", Key: "card", LeaseToken: held.GrantToken}
+	if _, err := m.Execute(context.Background(), release, 42); err != nil {
+		t.Fatal("release", err)
+	}
+	if got := s.fences(); len(got) != 0 {
+		t.Fatal("release fenced watchers", got)
+	}
+}
+
+func TestStopAndStopAdminDoNotFenceWatchers(t *testing.T) {
+	for _, op := range []string{"stop", "stop_admin"} {
+		m, s, _, _ := watcher(t)
+		held, err := m.Execute(context.Background(), request("lease"), 42)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := protocolv2.Request{Version: protocolv2.Version, Operation: op, Key: "card", LeaseToken: held.GrantToken}
+		if op == "stop_admin" {
+			r.LeaseToken = ""
+		}
+		if _, err := m.Execute(context.Background(), r, 42); err != nil {
+			t.Fatal(op, err)
+		}
+		if got := s.fences(); len(got) != 0 {
+			t.Fatal(op, "fenced watchers", got)
+		}
+	}
 }

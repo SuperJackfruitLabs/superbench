@@ -250,6 +250,9 @@ func (m Manager) Execute(ctx context.Context, r protocolv2.Request, uid uint32) 
 		}
 		return result(b, b.Lease.Token, true), nil
 	case "archive":
+		if err := m.fenceWatchers(r.Key); err != nil {
+			return nil, err
+		}
 		b, err := m.Store.ArchiveWorkspaceContext(ctx, r.Key, archivepolicy.DefaultGrace, nil)
 		return result(b, "", false), err
 	case "reclaim":
@@ -272,6 +275,9 @@ func (m Manager) ReclaimIdle(ctx context.Context, key string, eligible func(*mod
 // project through the fixed helper, under the same host lock and managed Git
 // context as archive. A refusal from the workspace's own state is a conflict.
 func (m Manager) reclaim(ctx context.Context, key string, eligible func(*model.Bench) error) (*Result, error) {
+	if err := m.fenceWatchers(key); err != nil {
+		return nil, err
+	}
 	admin, ctx, err := m.Store.WorkspaceArchiveAdministration(ctx)
 	if err != nil {
 		return nil, err
