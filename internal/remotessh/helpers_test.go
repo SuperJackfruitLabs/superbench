@@ -30,7 +30,7 @@ const (
 )
 
 func WriterClaims() remoteca.Claims {
-	return remoteca.Claims{BenchID: TestBench, LeaseID: TestLease, Generation: 3, ExecutionID: TestExec}
+	return remoteca.Claims{BenchID: TestBench, Mode: "write", LeaseID: TestLease, Generation: 3, ExecutionID: TestExec}
 }
 
 // Admitter is a fake lease: it admits exactly its claims until refused.

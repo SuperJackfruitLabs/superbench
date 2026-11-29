@@ -9,7 +9,8 @@ import (
 )
 
 // FuzzVerify feeds arbitrary wire bytes to Verify. Nothing may be accepted
-// except a certificate this authority issued, byte for byte.
+// except a certificate this authority issued, byte for byte, with its own
+// claims: a watcher's read claims never come back from a writer's bytes.
 func FuzzVerify(f *testing.F) {
 	a, err := Open(filepath.Join(f.TempDir(), "remote"))
 	if err != nil {
@@ -19,7 +20,12 @@ func FuzzVerify(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+	a.AllowWatchers(true)
 	pub, line := clientKey(f)
+	watcher, err := a.IssueWatcher(line, watcherClaims(), testNow)
+	if err != nil {
+		f.Fatal(err)
+	}
 	issued, err := a.IssueWriter(line, testClaims(), testNow)
 	if err != nil {
 		f.Fatal(err)
@@ -29,7 +35,9 @@ func FuzzVerify(f *testing.F) {
 		f.Fatal(err)
 	}
 	mine := parseLine(f, issued.Line).Marshal()
+	watched := parseLine(f, watcher.Line).Marshal()
 	f.Add(mine)
+	f.Add(watched)
 	f.Add(parseLine(f, foreign.Line).Marshal())
 	f.Add(pub.Marshal())
 	f.Add(a.ca.PublicKey().Marshal())
@@ -50,7 +58,7 @@ func FuzzVerify(f *testing.F) {
 			}
 			return
 		}
-		if !bytes.Equal(cert.Marshal(), mine) || claims != testClaims() {
+		if (!bytes.Equal(cert.Marshal(), mine) || claims != testClaims()) && (!bytes.Equal(cert.Marshal(), watched) || claims != watcherClaims()) {
 			t.Fatalf("accepted a certificate this authority did not issue: %x", data)
 		}
 	})

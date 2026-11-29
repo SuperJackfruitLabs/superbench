@@ -69,7 +69,7 @@ func TestExtendKeepsConnection(t *testing.T) {
 	h.WaitRegistered(t, 2, 5*time.Second) // a renewal extends only registered connections
 	// The renewal names this key and these claims: the other key's
 	// connection, and claims of another generation, are not extended.
-	h.Reg.Extend(h.Issued.Fingerprint, remoteca.Claims{BenchID: TestBench, LeaseID: TestLease, Generation: 4, ExecutionID: TestExec}, h.Issued.ValidBefore.Add(time.Hour))
+	h.Reg.Extend(h.Issued.Fingerprint, remoteca.Claims{BenchID: TestBench, Mode: "write", LeaseID: TestLease, Generation: 4, ExecutionID: TestExec}, h.Issued.ValidBefore.Add(time.Hour))
 	h.Reg.Extend("", WriterClaims(), h.Issued.ValidBefore.Add(time.Hour))
 	h.Reg.Extend(h.Issued.Fingerprint, WriterClaims(), h.Issued.ValidBefore.Add(time.Minute))
 	if !ClosedWithin(o, 3*time.Second) {

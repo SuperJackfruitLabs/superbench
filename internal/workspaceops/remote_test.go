@@ -215,7 +215,7 @@ func TestRenewAdminInvalidatesRemoteClaims(t *testing.T) {
 	if g.Claims.Generation != old.Generation+1 || g.Claims.LeaseID != old.LeaseID || g.Claims == old {
 		t.Fatal("new grant claims", g.Claims)
 	}
-	sameIdentity := remoteca.Claims{BenchID: old.BenchID, LeaseID: old.LeaseID, Generation: old.Generation, ExecutionID: g.Claims.ExecutionID}
+	sameIdentity := remoteca.Claims{BenchID: old.BenchID, Mode: "write", LeaseID: old.LeaseID, Generation: old.Generation, ExecutionID: g.Claims.ExecutionID}
 	if _, err := r.Admit(sameIdentity); !errors.Is(err, remotestate.ErrRevoked) {
 		t.Fatal("old generation admitted with the live execution", err)
 	}

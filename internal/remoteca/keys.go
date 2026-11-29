@@ -1,7 +1,7 @@
 // Package remoteca is benchd's SSH certificate authority for remote access to
 // benches: it owns the CA and host keys and issues and verifies short-lived
-// writer certificates. Nothing here runs on import; Open is the only creator
-// of key material and is called only when remote access is on.
+// writer and watcher certificates. Nothing here runs on import; Open is the
+// only creator of key material and is called only when remote access is on.
 package remoteca
 
 import (
@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"golang.org/x/crypto/ssh"
@@ -34,8 +35,9 @@ var (
 // Authority holds the CA and host signers. The private keys stay in this
 // process and in their 0600 files; no method returns the CA signer.
 type Authority struct {
-	ca   ssh.Signer
-	host ssh.Signer
+	ca       ssh.Signer
+	host     ssh.Signer
+	watchers atomic.Bool // read certificates are refused unless set
 }
 
 // Open loads the CA and host keys from dir (<state>/remote), creating the

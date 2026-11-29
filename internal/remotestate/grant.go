@@ -187,7 +187,7 @@ func (m Manager) Grant(ctx context.Context, key, token string) (Grant, error) {
 			if !payloadpolicy.Directory(b.Path) {
 				return ErrUnavailable
 			}
-			g = Grant{Key: key, Holder: b.Lease.Holder, WorkingDirectory: b.Path, Claims: remoteca.Claims{BenchID: b.Workspace.ID, LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: b.Lease.Execution.ID}}
+			g = Grant{Key: key, Holder: b.Lease.Holder, WorkingDirectory: b.Path, Claims: remoteca.Claims{BenchID: b.Workspace.ID, Mode: "write", LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: b.Lease.Execution.ID}}
 			return nil
 		})
 		if err != nil && created != nil {

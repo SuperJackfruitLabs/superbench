@@ -29,7 +29,7 @@ const (
 var testNow = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 
 func testClaims() Claims {
-	return Claims{BenchID: testBench, LeaseID: testLease, Generation: 7, ExecutionID: testExec}
+	return Claims{BenchID: testBench, Mode: "write", LeaseID: testLease, Generation: 7, ExecutionID: testExec}
 }
 
 func clientKey(t testing.TB) (ssh.PublicKey, string) {
