@@ -18,7 +18,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -70,16 +69,29 @@ func TestInstalledWatchSessionFixture(t *testing.T) {
 
 func (f *fixture) benchRoot() string { return filepath.Join(f.p.DataRoot, "benches", "example") }
 
-// watchedRepository makes the member a Git repository owned by the payload
-// user, with one commit and an index whose stat data is stale, so a status
-// without GIT_OPTIONAL_LOCKS=0 would want to refresh and rewrite it.
+// watchedRepository makes the member a Git repository the way bootstrap
+// materializes one: the checkout's .git is a gitfile naming its own admin
+// directory, <bench>/.superbench-git/<member>, by absolute path. Like bootstrap
+// (the daemon, which alone can reach the data root) the fixture's Git runs
+// above the payload, here as root, and the tree is then handed to the payload
+// user, as the handoff does. The commit is one file, and the index's stat
+// data is stale, so a status without GIT_OPTIONAL_LOCKS=0 would want to
+// refresh and rewrite it.
 func (f *fixture) watchedRepository() string {
 	t, root := f.t, f.benchRoot()
-	f.write(filepath.Join(root, "api", "f"), []byte("member file\n"), int(f.p.PayloadUID), int(f.p.PayloadGID), 0644)
-	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(root, "api", ".git")) }) // Before the exact cleanup.
+	checkout, admin := filepath.Join(root, "api"), f.memberAdmin()
+	f.write(filepath.Join(checkout, "f"), []byte("member file\n"), int(f.p.PayloadUID), int(f.p.PayloadGID), 0644)
+	// Before the exact cleanup, which removes the checkout and admin dirs.
+	t.Cleanup(func() {
+		_ = os.Remove(filepath.Join(checkout, ".git"))
+		entries, _ := os.ReadDir(admin)
+		for _, e := range entries {
+			_ = os.RemoveAll(filepath.Join(admin, e.Name()))
+		}
+	})
 	git := func(args ...string) string {
-		cmd := exec.Command("/usr/bin/setpriv", append([]string{"--reuid=" + strconv.Itoa(int(f.p.PayloadUID)), "--regid=" + strconv.Itoa(int(f.p.PayloadGID)), "--clear-groups", "/usr/bin/git", "-C", "api", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"}, args...)...)
-		cmd.Dir = root
+		cmd := exec.Command("/usr/bin/git", append([]string{"-c", "safe.directory=*", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"}, args...)...)
+		cmd.Dir = checkout
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LANG=C.UTF-8"}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -87,15 +99,35 @@ func (f *fixture) watchedRepository() string {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	git("init", "-q")
+	git("init", "-q", "--template=", "--separate-git-dir", admin, checkout)
 	git("add", "f")
 	git("commit", "-q", "-m", "fixture")
 	head := git("rev-parse", "HEAD")
-	stale := filepath.Join(root, "api", "f")
+	if gitfile, err := os.ReadFile(filepath.Join(checkout, ".git")); err != nil || string(gitfile) != "gitdir: "+admin+"\n" {
+		t.Fatalf("the member's gitfile is %q: %v", gitfile, err)
+	}
+	if common := git("rev-parse", "--path-format=absolute", "--git-common-dir"); common != admin {
+		t.Fatalf("the member's admin is %s, want %s", common, admin)
+	}
+	// The handoff: every node bootstrap made is the payload user's.
+	for _, dir := range []string{checkout, admin} {
+		must(t, filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(path, int(f.p.PayloadUID), int(f.p.PayloadGID))
+		}))
+	}
+	stale := filepath.Join(checkout, "f")
 	info, err := os.Stat(stale)
 	must(t, err)
 	must(t, os.Chtimes(stale, info.ModTime().Add(-3600e9), info.ModTime().Add(-3600e9)))
 	return head
+}
+
+// memberAdmin is the member's own Git admin directory, as bootstrap places it.
+func (f *fixture) memberAdmin() string {
+	return filepath.Join(f.benchRoot(), ".superbench-git", "api")
 }
 
 // treeDigest hashes every name, type, mode, owner, size, mtime, ctime, link
@@ -148,7 +180,7 @@ func (f *fixture) proveWatchSession(head string) {
 		`echo "LOCKS=$GIT_OPTIONAL_LOCKS"`,
 		`echo "HEAD=$(git -C api log -1 --format=%H)"`,
 		`git -C api status --porcelain 2>&1 | sed 's/^/STATUS /'; echo "STATUS_EXIT=${PIPESTATUS[0]}"`,
-		`test -e api/.git/index.lock && echo INDEX_LOCK_LEFT`,
+		`test -e ` + f.memberAdmin() + `/index.lock && echo INDEX_LOCK_LEFT`,
 		`mount -o remount,rw "$PWD" 2>&1 | sed 's/^/REMOUNT /'; echo "REMOUNT_EXIT=${PIPESTATUS[0]}"`,
 		`mount -o remount,bind,rw "$PWD" 2>&1 | sed 's/^/REMOUNT /'; echo "REMOUNT_BIND_EXIT=${PIPESTATUS[0]}"`,
 		`unshare -Urm mount -o remount,rw "$PWD" 2>&1 | sed 's/^/REMOUNT_NS /'; echo "REMOUNT_NS_EXIT=${PIPESTATUS[0]}"`,
@@ -177,7 +209,7 @@ func (f *fixture) proveWatchSession(head string) {
 	for {
 		line, err := lines.ReadString('\n')
 		if err != nil {
-			t.Fatalf("watch session ended before READY: %v %q\nhelper: %s", err, seen, s.helperErr())
+			t.Fatalf("watch session ended before READY: %v %q\ncontrol: %q\nhelper: %s\nsession stderr: %s", err, seen, s.controlOutput(), s.helperErr(), <-stderr)
 		}
 		if line = strings.TrimSuffix(line, "\n"); line == "READY" {
 			break
@@ -248,7 +280,7 @@ func (f *fixture) proveWatchSession(head string) {
 	if !has("LOCKS=0") || !has("HEAD="+head) || !has("STATUS_EXIT=0") || has("INDEX_LOCK_LEFT") {
 		t.Fatalf("Git reads failed in the watcher's session:\n%s", observed)
 	}
-	if _, err := os.Lstat(filepath.Join(f.benchRoot(), "api", ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(f.memberAdmin(), "index.lock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("git status left an index lock: %v", err)
 	}
 	t.Log("WATCH_GIT_READS_WORK")

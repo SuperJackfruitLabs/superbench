@@ -173,14 +173,15 @@ func Begin() (Handoff, error) {
 }
 
 // fixedTarget: one of the three fixed argvs, and only the environment the
-// root stage builds (payloadexec.Environment's names, once each).
+// root stage builds (payloadexec.Environment's names, once each, and a
+// watcher's GIT_OPTIONAL_LOCKS=0 from WatcherEnvironment).
 func fixedTarget(h Handoff) bool {
 	bash := h.Path == "/usr/bin/bash" && (slices.Equal(h.Argv, []string{"bash", "-l"}) || len(h.Argv) == 3 && h.Argv[0] == "bash" && h.Argv[1] == "-c")
 	sftp := h.Path == "/usr/local/libexec/bench-sftp" && slices.Equal(h.Argv, []string{"bench-sftp"})
-	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_NOSYSTEM": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true, "CI": true}
+	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_NOSYSTEM": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true, "CI": true, "GIT_OPTIONAL_LOCKS": true}
 	for _, item := range h.Env {
 		key, _, ok := strings.Cut(item, "=")
-		if !ok || !allowed[key] || key == "PATH" && item != "PATH=/usr/local/bin:/usr/bin:/bin" {
+		if !ok || !allowed[key] || key == "PATH" && item != "PATH=/usr/local/bin:/usr/bin:/bin" || key == "GIT_OPTIONAL_LOCKS" && item != "GIT_OPTIONAL_LOCKS=0" {
 			return false
 		}
 		delete(allowed, key)

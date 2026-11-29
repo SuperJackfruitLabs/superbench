@@ -26,6 +26,10 @@ func TestFixedTargetOnlyTheThreeArgvsAndTheBuiltEnvironment(t *testing.T) {
 		"duplicate home":    {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "HOME=/x")}, false},
 		"other path value":  {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append([]string{"PATH=/tmp"}, env[1:]...)}, false},
 		"no equals":         {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "HOME")}, false},
+		"watcher":           {Handoff{Path: bash, Argv: []string{"bash", "-c", "make"}, Env: WatcherEnvironment(env, true)}, true},
+		"watcher sftp":      {Handoff{Path: sftp, Argv: []string{"bench-sftp"}, Env: WatcherEnvironment(env, true)}, true},
+		"other locks value": {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "GIT_OPTIONAL_LOCKS=1")}, false},
+		"duplicate locks":   {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(WatcherEnvironment(env, true), "GIT_OPTIONAL_LOCKS=0")}, false},
 	} {
 		if fixedTarget(c.h) != c.ok {
 			t.Errorf("%s: want %v", name, c.ok)
