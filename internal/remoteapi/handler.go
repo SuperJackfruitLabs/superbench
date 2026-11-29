@@ -30,6 +30,7 @@ type Handler struct {
 	Operators, Readers map[uint32]bool
 	Extend             func(fingerprint string, c remoteca.Claims, until time.Time) // registry hook
 	Now                func() time.Time
+	Watchers           bool // remote_watchers is on
 }
 
 // Serve routes one request. admit, when set, reserves the connection's normal
@@ -184,11 +185,21 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		return
 	}
 	s, err := m.Status(req.Key, StatusLimit)
+	if errors.Is(err, bench.ErrNotFound) {
+		reply(w, op, 404, nil, "not_found", "unknown workspace")
+		return
+	}
 	if err != nil {
 		reply(w, op, 503, nil, "unavailable", "remote status unavailable")
 		return
 	}
-	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}}
+	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
+	if h.Watchers {
+		out.Features = append(out.Features, "watchers")
+	}
+	if w := s.Workspace; w != nil {
+		out.Workspace = &remoteproto.WorkspaceLabels{Key: w.Key, BenchID: w.BenchID, Labels: w.Labels, LabelsBy: w.LabelsBy}
+	}
 	for _, e := range s.Remote {
 		out.Remote = append(out.Remote, remoteproto.RemoteExecution(e))
 	}

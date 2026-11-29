@@ -127,6 +127,19 @@ type Status struct {
 	Remote             []RemoteExecution `json:"remote"`
 	Certificates       []Certificate     `json:"certificates"`
 	Sessions           []Session         `json:"sessions"`
+	// Features lists what this host supports, sorted. It is "labels", plus
+	// "watchers" when remote_watchers is on.
+	Features []string `json:"features"`
+	// Workspace is set only when the request named a key.
+	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
+}
+
+// WorkspaceLabels is a workspace's immutable labels and the uid that set them.
+type WorkspaceLabels struct {
+	Key      string            `json:"key"`
+	BenchID  string            `json:"bench_id"`
+	Labels   map[string]string `json:"labels"`
+	LabelsBy uint32            `json:"labels_by"`
 }
 
 // APIError is a refused request. Messages are static and never echo a token.

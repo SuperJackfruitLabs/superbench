@@ -121,3 +121,18 @@ func TestCredentialWireNamesWorkingDirectory(t *testing.T) {
 		t.Fatalf("%+v %v", back, err)
 	}
 }
+
+func TestStatusWireNames(t *testing.T) {
+	raw, err := json.Marshal(Status{Features: []string{"labels"}, Workspace: &WorkspaceLabels{Key: "card", BenchID: "b", Labels: map[string]string{}, LabelsBy: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"features":["labels"]`, `"workspace":{"key":"card","bench_id":"b","labels":{},"labels_by":7}`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s missing from %s", want, raw)
+		}
+	}
+	if raw, _ := json.Marshal(Status{}); strings.Contains(string(raw), "workspace") {
+		t.Error("workspace emitted without a key")
+	}
+}

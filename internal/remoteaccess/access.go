@@ -37,6 +37,7 @@ type Access struct {
 	store              bench.Store
 	address            netip.AddrPort
 	operators, readers map[uint32]bool
+	watchers           bool // remote_watchers
 	registry           *remotessh.Registry
 	launcher           remotessh.Launcher
 	scopes             remotestate.Scopes // nil means the host's cgroups
@@ -62,7 +63,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	case !s.RemoteFleetAddress.IsValid():
 		return nil, errors.Join(ErrOff, errors.New("remote_access requires remote_fleet_address"))
 	}
-	return &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}, nil
+	return &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}, nil
 }
 
 // Serve opens the CA and host key under <state>/remote, listens on the fleet
@@ -148,7 +149,7 @@ func admit(m remotestate.Manager) func(remoteca.Claims) (remotestate.Admission, 
 // after it returns, every authorized request is 503.
 func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit func(*http.Request) error) {
 	a.mu.Lock()
-	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Extend: a.registry.Extend, Now: a.now}
+	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Extend: a.registry.Extend, Now: a.now}
 	if a.authority != nil {
 		state := a.state
 		h.Authority, h.State = a.authority, func() (remotestate.Manager, error) { return state, nil }

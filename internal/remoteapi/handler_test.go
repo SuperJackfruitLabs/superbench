@@ -454,3 +454,78 @@ func TestRemoteRequestShape(t *testing.T) {
 		}
 	}
 }
+
+func (f *fixture) status(t *testing.T, key string) (int, []byte) {
+	t.Helper()
+	return f.call(t, reader, "/v2/remote/status", remoteproto.StatusRequest{Version: remoteproto.Version, Operation: "remote_status", Key: key})
+}
+
+func TestStatusAdvertisesFeatures(t *testing.T) {
+	f := newFixture(t)
+	for watchers, want := range map[bool][]string{false: {"labels"}, true: {"labels", "watchers"}} {
+		f.h.Watchers = watchers
+		status, body := f.status(t, "")
+		result, err := remoteproto.ParseResponse(body, status, "remote_status")
+		var st remoteproto.Status
+		if err != nil || remoteproto.Decode(result, &st) != nil || strings.Join(st.Features, ",") != strings.Join(want, ",") || st.Workspace != nil {
+			t.Fatalf("watchers=%v: %d %s %v", watchers, status, body, err)
+		}
+	}
+}
+
+func TestStatusShowsWorkspaceLabels(t *testing.T) {
+	f := newFixture(t)
+	status, body := f.status(t, "card")
+	var st remoteproto.Status
+	result, err := remoteproto.ParseResponse(body, status, "remote_status")
+	if err != nil || remoteproto.Decode(result, &st) != nil || st.Workspace == nil || st.Workspace.Labels == nil || len(st.Workspace.Labels) != 0 || !strings.Contains(string(body), `"labels":{}`) {
+		t.Fatal("unlabelled", status, string(body), err)
+	}
+	want := map[string]string{"agentpod.card": "c1"}
+	if err := f.m.Prep.Update(func(rows benchstate.Database, _ *sql.Tx) error {
+		rows["card"].Workspace.Labels, rows["card"].Workspace.LabelsBy = want, 4321
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, body = f.status(t, "card")
+	result, err = remoteproto.ParseResponse(body, status, "remote_status")
+	st = remoteproto.Status{}
+	if err != nil || remoteproto.Decode(result, &st) != nil {
+		t.Fatal("labelled", status, string(body), err)
+	}
+	w := st.Workspace
+	if w == nil || w.Key != "card" || w.BenchID != f.record(t).Workspace.ID || w.LabelsBy != 4321 || len(w.Labels) != 1 || w.Labels["agentpod.card"] != "c1" {
+		t.Fatal("workspace", string(body))
+	}
+	status, body = f.status(t, "nope")
+	if status != 404 {
+		t.Fatal("unknown key", status, string(body))
+	}
+	refusal(t, body, "remote_status", "not_found")
+}
+
+// TestStatusOldFieldsUnchanged decodes a reply with the M2 node's lenient
+// reader: only the fields it knew, so a new field must not disturb them.
+func TestStatusOldFieldsUnchanged(t *testing.T) {
+	f := newFixture(t)
+	if status, body := f.credential(t, operator, ed25519Line(t)); status != 200 {
+		t.Fatal(status, string(body))
+	}
+	f.h.Watchers = true
+	status, body := f.status(t, "card")
+	result, err := remoteproto.ParseResponse(body, status, "remote_status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m2 struct {
+		Address            string                        `json:"address"`
+		HostKeyFingerprint string                        `json:"host_key_fingerprint"`
+		Remote             []remoteproto.RemoteExecution `json:"remote"`
+		Certificates       []remoteproto.Certificate     `json:"certificates"`
+		Sessions           []remoteproto.Session         `json:"sessions"`
+	}
+	if err := json.Unmarshal(result, &m2); err != nil || m2.Address != address || m2.HostKeyFingerprint == "" || len(m2.Remote) != 1 || len(m2.Certificates) != 1 || m2.Sessions == nil {
+		t.Fatal("old fields", string(body), err)
+	}
+}
