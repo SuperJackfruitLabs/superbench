@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchlabels"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/client"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotecli"
@@ -85,6 +86,7 @@ func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.W
 	rerunOnce := f.String("rerun-once", "", "review uncertain once hooks for these comma-separated members")
 	target := f.String("target", "", "fresh destination key for reviewed local transfer")
 	transferID := f.String("transfer-id", "", "explicit reviewed local transfer identity")
+	labels := benchlabels.Register(f)
 	dispositionID := f.String("disposition-id", "", "fresh identity for explicit current empty-directory removal")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -218,6 +220,7 @@ func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.W
 	if *token != "" && (op == "run" || op == "setup" || op == "checkpoint" || op == "release" || op == "stop" || visited["token"]) {
 		fields["lease_token"] = *token
 	}
+	labels.Into(fields)
 	if visited["quota-bytes"] {
 		fields["quota_bytes"] = *quota
 	}

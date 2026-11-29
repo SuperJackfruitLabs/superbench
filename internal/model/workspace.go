@@ -32,6 +32,10 @@ type Workspace struct {
 	// workspace's ID. Both are immutable for the bench's life.
 	Generation uint32 `json:",omitempty"`
 	Previous   string `json:",omitempty"`
+	// Labels and LabelsBy (the creating peer uid) are set by the first create
+	// or recover that carries labels and never change afterwards.
+	Labels   map[string]string `json:",omitempty"`
+	LabelsBy uint32            `json:",omitempty"`
 }
 
 // WorkspaceTransfer permanently relinquishes source task-ref writer authority.

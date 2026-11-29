@@ -91,7 +91,7 @@ func TestCreateOnAnUnfinishedCreateStaysAConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged, err := m.Store.StageWorkspaceContext(context.Background(), id, creationSpec(r))
+	staged, err := m.Store.StageWorkspaceContext(context.Background(), id, creationSpec(r, 42))
 	if err != nil || staged.Workspace.Phase != "initializing" || staged.Lease == nil {
 		t.Fatalf("unfinished create: %+v %v", staged, err)
 	}

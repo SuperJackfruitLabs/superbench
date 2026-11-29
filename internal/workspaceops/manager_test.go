@@ -133,7 +133,7 @@ func TestSetupAcquiresOnceCompletesAndDoesNotReexportSuppliedCapability(t *testi
 
 func TestPartialInitializationSetupRequiresWholeProofVectorBeforeReadiness(t *testing.T) {
 	m, r := fixture(t)
-	staged, err := m.Store.StageWorkspaceContext(context.Background(), "staged-initialization", creationSpec(r))
+	staged, err := m.Store.StageWorkspaceContext(context.Background(), "staged-initialization", creationSpec(r, 42))
 	if err != nil {
 		t.Fatal(err)
 	}

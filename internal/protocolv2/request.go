@@ -49,13 +49,15 @@ type Request struct {
 	RepositoryName       string          `json:"repository_name,omitempty"`
 	QuotaBytes           *uint64         `json:"quota_bytes,omitempty"`
 	IO                   *finiteio.Input `json:"io,omitempty"`
+	// Labels are set at creation and never change; they are not part of the creation ID.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type shape struct{ required, optional []string }
 
 var shapes = map[string]shape{
-	"create":  {[]string{"key", "repositories", "checkpoint_repository", "initialize", "request_id"}, []string{"quota_bytes"}},
-	"recover": {[]string{"key", "repositories", "source", "initialize", "request_id"}, []string{"quota_bytes"}},
+	"create":  {[]string{"key", "repositories", "checkpoint_repository", "initialize", "request_id"}, []string{"quota_bytes", "labels"}},
+	"recover": {[]string{"key", "repositories", "source", "initialize", "request_id"}, []string{"quota_bytes", "labels"}},
 	"status":  {nil, []string{"key"}}, "host_status": {},
 	"lease":      {[]string{"key", "holder", "request_id"}, nil},
 	"run":        {[]string{"key", "holder", "arguments", "request_id"}, []string{"checkpoint", "repository_name", "lease_token"}},

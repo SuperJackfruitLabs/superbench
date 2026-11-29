@@ -339,15 +339,11 @@ func ValidateTransition(before IdentitySnapshot, after Database) error {
 			continue // A create root proved never allocated is replaced in its own generation.
 		}
 		w := *b.Workspace
-		w.Phase, w.IdleSince = "", ""
-		w.Pending = nil
-		w.Checkpoint = nil
-		w.Preparation = nil
-		w.Stage = nil
-		w.Archive = nil
-		w.Unmerged = nil
-		w.InitializationRepair = nil
-		w.Transfer = nil
+		w.Phase, w.IdleSince, w.Pending, w.Checkpoint, w.Preparation = "", "", nil, nil, nil
+		w.Stage, w.Archive, w.Unmerged, w.InitializationRepair, w.Transfer = nil, nil, nil, nil, nil
+		if old.workspace.Labels == nil { // Labels are set once, from nothing, and never change.
+			w.Labels, w.LabelsBy = nil, 0
+		}
 		if !reflect.DeepEqual(old.workspace, &w) || old.path != b.Path || old.requested != b.RequestedQuotaBytes {
 			return invalid
 		}

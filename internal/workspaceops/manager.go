@@ -97,7 +97,7 @@ func (m Manager) Preflight(r protocolv2.Request) error {
 		return ErrInvalid
 	}
 	if creating {
-		spec := creationSpec(r)
+		spec := creationSpec(r, 0)
 		if r.Operation == "create" {
 			err = workspace.ValidateStage("preflight", spec)
 		} else {
@@ -159,7 +159,9 @@ func (m Manager) Preflight(r protocolv2.Request) error {
 }
 
 // CreationID binds retries to the authenticated peer and canonical request.
+// Labels are set once at creation, so they never change the identity.
 func CreationID(r protocolv2.Request, uid uint32) (string, error) {
+	r.Labels = nil
 	digest, err := r.Digest()
 	if err != nil {
 		return "", err

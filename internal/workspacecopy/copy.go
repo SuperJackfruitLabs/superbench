@@ -3,6 +3,7 @@ package workspacecopy
 
 import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
+	"maps"
 	"slices"
 )
 
@@ -14,6 +15,7 @@ func Copy(b *model.Bench) *model.Bench {
 	if b.Workspace != nil {
 		w := *b.Workspace
 		w.Members = append([]model.WorkspaceMember(nil), w.Members...)
+		w.Labels = maps.Clone(w.Labels)
 		if w.Transfer != nil {
 			t := *w.Transfer
 			if t.CrossHost != nil {

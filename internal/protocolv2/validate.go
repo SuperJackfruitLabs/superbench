@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchlabels"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/checkpointset"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 )
@@ -52,6 +53,9 @@ func validRequest(r Request, fields map[string]json.RawMessage) bool {
 		if _, present := fields[item.field]; present && !item.pattern.MatchString(item.value) {
 			return false
 		}
+	}
+	if _, present := fields["labels"]; present && (r.Labels == nil || benchlabels.Validate(r.Labels) != nil) {
+		return false
 	}
 	if r.Initialize != nil && !*r.Initialize {
 		return false
