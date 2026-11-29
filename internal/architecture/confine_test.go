@@ -148,3 +148,23 @@ func TestSessionReachesPayloadUIDOnlyThroughDropCredentials(t *testing.T) {
 		t.Fatalf("session_linux.go is %d lines; payloadexec's budget allows 150", lines)
 	}
 }
+
+// Read access comes only from the benchd-written frame: Enter's fourth
+// argument and the watcher environment are exactly the frame's Access.
+func TestSessionEnterPassesAccessFromFrame(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal/payloadexec/session_linux.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := string(raw)
+	if strings.Count(session, "payloadsession.Enter(") != 1 || !strings.Contains(session, `payloadsession.Enter(p, s.Key, b.cwd, s.Access == "read")`) {
+		t.Fatal(`Session must call Enter once, with exactly s.Access == "read"`)
+	}
+	frame, watch, env := strings.Index(session, "payloadwire.ReadSessionFrame(os.Stdin"), strings.Index(session, `payloadsession.WatcherEnvironment(environment, s.Access == "read")`), strings.Index(session, "Environment(home, tmp, ambient)")
+	if strings.Count(session, "WatcherEnvironment(") != 1 || frame < 0 || env < frame || watch < env {
+		t.Fatal(`Session must apply WatcherEnvironment(environment, s.Access == "read") once, after Environment`)
+	}
+	if strings.Count(session, "s.Access") != 2 || strings.Contains(session, "os.Args") || strings.Contains(session, "Getenv") {
+		t.Fatal("read access must come from the frame only, never argv or the environment")
+	}
+}

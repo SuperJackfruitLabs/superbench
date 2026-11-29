@@ -48,6 +48,11 @@ TESTS = (
         'SESSION_DESCRIPTOR_REFUSALS_NO_EXEC', 'SESSION_PROC_SHOWS_ONLY_ITS_SESSION',
         'SESSION_ENDS_WITH_ITS_ROOT_STAGE',
         'SESSION_SHARED_TMP_AND_IPC_ARE_PRIVATE', 'SESSION_NO_USER_NAMESPACE')),
+    ('payloadsession', 'TestInstalledWatchSessionFixture', (
+        'WATCH_ROOT_MOUNT_READ_ONLY', 'WATCH_WRITES_REFUSED_BY_KERNEL',
+        'WATCH_GIT_READS_WORK', 'WATCH_CANNOT_REMOUNT_WRITABLE',
+        'WATCH_SHOWS_ONLY_ITS_BENCH', 'WATCH_HOME_IS_PRIVATE_TMP',
+        'WATCH_SFTP_WRITE_FAILS', 'WRITER_SESSION_STILL_WRITABLE')),
     ('execution', 'TestHostStartPreservesActualChildCredentials', (
         'ACTUAL_SCOPED_CHILD_CREDENTIALS_PRESERVED',)),
     ('bench-quota', 'TestInstalledIndexedPolicyRefusesMissingHistory', (
@@ -207,7 +212,7 @@ def inside(binary, selector):
     if selector == 'TestHostStartPreservesActualChildCredentials':
         environment['SUPERBENCH_EXECUTION_CREDENTIAL_FIXTURE'] = '1'
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
-    if selector == 'TestInstalledRemoteSessionFixture':
+    if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):

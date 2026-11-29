@@ -7,7 +7,7 @@ import (
 )
 
 func validSession() SessionRequest {
-	return SessionRequest{Version: SessionVersion, Key: "example", LayoutID: strings.Repeat("a", 32), PolicyDigest: strings.Repeat("b", 64), Scope: Scope{ID: strings.Repeat("c", 32), HostID: strings.Repeat("d", 64), BootID: "01234567-89ab-cdef-0123-456789abcdef"}, Mode: "shell"}
+	return SessionRequest{Version: SessionVersion, Key: "example", LayoutID: strings.Repeat("a", 32), PolicyDigest: strings.Repeat("b", 64), Scope: Scope{ID: strings.Repeat("c", 32), HostID: strings.Repeat("d", 64), BootID: "01234567-89ab-cdef-0123-456789abcdef"}, Mode: "shell", Access: "write"}
 }
 
 func TestSessionRequestValidate(t *testing.T) {
@@ -81,5 +81,53 @@ func TestParseSessionRequestRefusesNonCanonical(t *testing.T) {
 	}
 	if _, err := ParseSessionRequest([]byte(" " + text + "\n")); err != nil {
 		t.Errorf("whitespace refused: %v", err)
+	}
+}
+
+func TestSessionRequestAccess(t *testing.T) {
+	for _, access := range []string{"", "admin", "Read", "write ", "rw"} {
+		r := validSession()
+		r.Access = access
+		if err := r.Validate(); !errors.Is(err, ErrRequest) {
+			t.Errorf("access %q accepted: %v", access, err)
+		}
+	}
+	for _, access := range []string{"write", "read"} {
+		for _, mode := range []string{"exec", "shell", "sftp"} {
+			r := validSession()
+			r.Access, r.Mode = access, mode
+			if mode == "exec" {
+				r.Command = "git log -1"
+			}
+			raw, err := r.Bytes()
+			if err != nil {
+				t.Fatalf("%s %s: %v", access, mode, err)
+			}
+			if parsed, err := ParseSessionRequest(raw); err != nil || parsed != r {
+				t.Fatalf("%s %s round trip: %v", access, mode, err)
+			}
+		}
+	}
+}
+
+func TestSessionV1FrameRefused(t *testing.T) {
+	if SessionVersion != "superbench.payload-session.v2" {
+		t.Fatalf("session version %q", SessionVersion)
+	}
+	// A canonical v1 frame, as an M1 benchd writes it: no Access field.
+	v1 := `{"Version":"superbench.payload-session.v1","Key":"example","LayoutID":"` + strings.Repeat("a", 32) + `","PolicyDigest":"` + strings.Repeat("b", 64) + `","Scope":{"ID":"` + strings.Repeat("c", 32) + `","HostID":"` + strings.Repeat("d", 64) + `","BootID":"01234567-89ab-cdef-0123-456789abcdef"},"Mode":"shell","Command":"","Term":""}`
+	if _, err := ParseSessionRequest([]byte(v1)); !errors.Is(err, ErrRequest) {
+		t.Fatalf("v1 frame accepted: %v", err)
+	}
+	// v1 with an Access field, and v2 without one, refuse too.
+	for _, bad := range []string{strings.Replace(v1, `"Term":""}`, `"Term":"","Access":"write"}`, 1), strings.Replace(v1, "payload-session.v1", "payload-session.v2", 1)} {
+		if _, err := ParseSessionRequest([]byte(bad)); !errors.Is(err, ErrRequest) {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	r := validSession()
+	r.Version = "superbench.payload-session.v1"
+	if err := r.Validate(); !errors.Is(err, ErrRequest) {
+		t.Fatalf("v1 version validated: %v", err)
 	}
 }

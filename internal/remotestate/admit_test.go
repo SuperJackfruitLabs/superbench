@@ -14,7 +14,7 @@ func TestAdmitReturnsTheBenchRoot(t *testing.T) {
 	g := f.grant(t)
 	a, err := f.m.Admit(g.Claims)
 	b := f.record(t)
-	if err != nil || a.Key != "card" || a.BenchID != b.Workspace.ID || a.LayoutID != b.Workspace.ID || a.Root != b.Path || a.Holder != "worker" || a.Claims != g.Claims || a.Execution != *b.Lease.Execution {
+	if err != nil || a.Key != "card" || a.BenchID != b.Workspace.ID || a.LayoutID != b.Workspace.ID || a.Root != b.Path || a.Holder != "worker" || a.Claims != g.Claims || a.Access != "write" || a.Execution != *b.Lease.Execution {
 		t.Fatal("admission", a, err)
 	}
 }

@@ -36,13 +36,14 @@ const StartTimeout = 30 * time.Second
 type Installed struct{}
 
 // sessionRequest frames a for the helper. Scope is the lease's remote
-// execution: the helper verifies it is already inside that cgroup.
+// execution: the helper verifies it is already inside that cgroup. Access is
+// the admission's; an empty or unknown one refuses here, before sudo.
 func sessionRequest(a remotestate.Admission, spec remotessh.SessionSpec, policyDigest string) (payloadwire.SessionRequest, error) {
 	e := a.Execution
 	if spec.PTY != (spec.Term != "") || e.Kind != execution.KindRemote || e.Phase != "running" {
 		return payloadwire.SessionRequest{}, ErrSpec
 	}
-	r := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: a.Key, LayoutID: a.LayoutID, PolicyDigest: policyDigest, Scope: payloadwire.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Mode: spec.Mode, Command: spec.Command, Term: spec.Term}
+	r := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: a.Key, LayoutID: a.LayoutID, PolicyDigest: policyDigest, Scope: payloadwire.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Mode: spec.Mode, Command: spec.Command, Term: spec.Term, Access: a.Access}
 	if err := r.Validate(); err != nil {
 		return payloadwire.SessionRequest{}, errors.Join(ErrSpec, err)
 	}

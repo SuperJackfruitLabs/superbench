@@ -1,0 +1,347 @@
+//go:build linux && serviceidentityfixture
+
+package payloadsession_test
+
+// Opt-in root fixture for a watcher's session (Access "read"), run by
+// scripts/check-identity-ci.py like TestInstalledRemoteSessionFixture. The
+// real payloadexec.Session runs with a read frame; every proof below is the
+// kernel's: the bench is a read-only bind the payload cannot remount.
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/pkg/sftp"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadwire"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesftp"
+)
+
+// serveSFTP is the real bench-sftp, as cmd/bench-sftp runs it.
+func serveSFTP() int {
+	if remotesftp.RefuseRoot(os.Getuid()) != nil || remotesftp.RefuseRoot(os.Geteuid()) != nil {
+		return 1
+	}
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return 1
+	}
+	defer root.Close()
+	if err := remotesftp.Serve(sftpStdio{os.Stdin, os.Stdout}, root); err != nil {
+		fmt.Fprintln(os.Stderr, "bench-sftp:", err)
+		return 1
+	}
+	return 0
+}
+
+type sftpStdio struct {
+	io.Reader
+	io.WriteCloser
+}
+
+func TestInstalledWatchSessionFixture(t *testing.T) {
+	f := installedFixture(t)
+	head := f.watchedRepository()
+	before := f.treeDigest()
+	f.proveWatchSession(head)
+	if after := f.treeDigest(); after != before {
+		t.Fatalf("the watcher changed the bench: %s -> %s", before, after)
+	}
+	t.Log("WATCH_WRITES_REFUSED_BY_KERNEL")
+	f.proveWatchSFTP()
+	if after := f.treeDigest(); after != before {
+		t.Fatalf("the watcher's SFTP changed the bench: %s -> %s", before, after)
+	}
+	t.Log("WATCH_SFTP_WRITE_FAILS")
+	f.proveWriterStillWritable()
+}
+
+func (f *fixture) benchRoot() string { return filepath.Join(f.p.DataRoot, "benches", "example") }
+
+// watchedRepository makes the member a Git repository owned by the payload
+// user, with one commit and an index whose stat data is stale, so a status
+// without GIT_OPTIONAL_LOCKS=0 would want to refresh and rewrite it.
+func (f *fixture) watchedRepository() string {
+	t, root := f.t, f.benchRoot()
+	f.write(filepath.Join(root, "api", "f"), []byte("member file\n"), int(f.p.PayloadUID), int(f.p.PayloadGID), 0644)
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(root, "api", ".git")) }) // Before the exact cleanup.
+	git := func(args ...string) string {
+		cmd := exec.Command("/usr/bin/setpriv", append([]string{"--reuid=" + strconv.Itoa(int(f.p.PayloadUID)), "--regid=" + strconv.Itoa(int(f.p.PayloadGID)), "--clear-groups", "/usr/bin/git", "-C", "api", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"}, args...)...)
+		cmd.Dir = root
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LANG=C.UTF-8"}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "f")
+	git("commit", "-q", "-m", "fixture")
+	head := git("rev-parse", "HEAD")
+	stale := filepath.Join(root, "api", "f")
+	info, err := os.Stat(stale)
+	must(t, err)
+	must(t, os.Chtimes(stale, info.ModTime().Add(-3600e9), info.ModTime().Add(-3600e9)))
+	return head
+}
+
+// treeDigest hashes every name, type, mode, owner, size, mtime, ctime, link
+// target and file content under the bench (never atime, which reads change).
+func (f *fixture) treeDigest() string {
+	t, root := f.t, f.benchRoot()
+	h := sha256.New()
+	must(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		var st syscall.Stat_t
+		if err := syscall.Lstat(path, &st); err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		fmt.Fprintf(h, "%q %o %d %d %d %d.%d %d.%d\n", rel, st.Mode, st.Uid, st.Gid, st.Size, st.Mtim.Sec, st.Mtim.Nsec, st.Ctim.Sec, st.Ctim.Nsec)
+		switch st.Mode & syscall.S_IFMT {
+		case syscall.S_IFREG:
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			h.Write(raw)
+		case syscall.S_IFLNK:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "-> %q\n", target)
+		}
+		return nil
+	}))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// proveWatchSession runs a read exec session over pipes and observes it from
+// inside (its shell) and outside (root, while it waits on stdin).
+func (f *fixture) proveWatchSession(head string) {
+	t, data, state := f.t, f.p.DataRoot, f.p.StateRoot
+	script := strings.Join([]string{
+		`w() { "$@" </dev/null 2>&1 | sed "s/^/WRITE $1 /"; echo "WRITE_EXIT $1 ${PIPESTATUS[0]}"; }`,
+		`echo "MOUNT_OPTIONS=$(findmnt -no OPTIONS "$PWD")"`,
+		`w touch x`,
+		`w rm api/f`,
+		`w mv hello hello2`,
+		`w chmod 600 hello`,
+		`w mkdir d`,
+		`w git -C api -c user.name=w -c user.email=w@example.invalid commit --allow-empty -q -m watcher`,
+		`echo "LOCKS=$GIT_OPTIONAL_LOCKS"`,
+		`echo "HEAD=$(git -C api log -1 --format=%H)"`,
+		`git -C api status --porcelain 2>&1 | sed 's/^/STATUS /'; echo "STATUS_EXIT=${PIPESTATUS[0]}"`,
+		`test -e api/.git/index.lock && echo INDEX_LOCK_LEFT`,
+		`mount -o remount,rw "$PWD" 2>&1 | sed 's/^/REMOUNT /'; echo "REMOUNT_EXIT=${PIPESTATUS[0]}"`,
+		`mount -o remount,bind,rw "$PWD" 2>&1 | sed 's/^/REMOUNT /'; echo "REMOUNT_BIND_EXIT=${PIPESTATUS[0]}"`,
+		`unshare -Urm mount -o remount,rw "$PWD" 2>&1 | sed 's/^/REMOUNT_NS /'; echo "REMOUNT_NS_EXIT=${PIPESTATUS[0]}"`,
+		`touch after-remount 2>&1 | sed 's/^/AFTER_REMOUNT /'`,
+		`echo "MOUNT_AFTER=$(findmnt -no OPTIONS "$PWD")"`,
+		`echo "DATA=$(ls -A ` + data + ` | tr '\n' ' ')"`,
+		`echo "BENCHES=$(ls -A ` + data + `/benches | tr '\n' ' ')"`,
+		`echo "STATE=$(ls -A ` + state + ` | tr '\n' ' ')"`,
+		`test -e ` + data + `/benches/other/secret && echo OTHER_VISIBLE`,
+		`echo "HELLO=$(cat hello)"`,
+		`echo "CWD=$(stat -c '%d:%i' .)"`,
+		`echo "HOME=$HOME TMPDIR=$TMPDIR"`,
+		`touch "$HOME/x" && echo HOME_WRITABLE`,
+		`test -e x && echo HOME_IN_BENCH`,
+		`echo READY`,
+		`read -r line`,
+		`echo DONE`,
+	}, "\n")
+	in, out, errOut := f.pipe(), f.pipe(), f.pipe()
+	s := f.launch(payloadwire.SessionRequest{Mode: "exec", Command: script, Access: "read"}, []*os.File{in[0], out[1], errOut[1]})
+	closeFiles(in[0], out[1], errOut[1])
+	stderr := make(chan string, 1)
+	go func() { raw, _ := io.ReadAll(errOut[0]); stderr <- string(raw) }()
+	lines := bufio.NewReader(out[0])
+	var seen []string
+	for {
+		line, err := lines.ReadString('\n')
+		if err != nil {
+			t.Fatalf("watch session ended before READY: %v %q\nhelper: %s", err, seen, s.helperErr())
+		}
+		if line = strings.TrimSuffix(line, "\n"); line == "READY" {
+			break
+		}
+		seen = append(seen, line)
+	}
+	if control := s.controlOutput(); control != payloadwire.ExecReached {
+		t.Fatalf("control socket: %q", control)
+	}
+	// Outside: the shell's bench, through its own cwd in its namespace, is a
+	// read-only mount (statfs ST_RDONLY), and its environment is the watcher's.
+	procs, err := os.ReadFile(filepath.Join(f.scope.Root, f.scope.ID, "cgroup.procs"))
+	must(t, err)
+	pid := ""
+	for _, candidate := range strings.Fields(string(procs)) {
+		if comm, _ := os.ReadFile("/proc/" + candidate + "/comm"); string(comm) == "bash\n" {
+			pid = candidate
+		}
+	}
+	if pid == "" {
+		t.Fatalf("no shell in the scope: %s", procs)
+	}
+	cwd, err := os.Open("/proc/" + pid + "/cwd")
+	must(t, err)
+	var sfs syscall.Statfs_t
+	must(t, syscall.Fstatfs(int(cwd.Fd()), &sfs))
+	var cst syscall.Stat_t
+	must(t, syscall.Fstat(int(cwd.Fd()), &cst))
+	closeFiles(cwd)
+	environ, err := os.ReadFile("/proc/" + pid + "/environ")
+	must(t, err)
+	env := strings.Split(strings.TrimSuffix(string(environ), "\x00"), "\x00")
+	slices.Sort(env)
+	closeFiles(in[1])
+	if rest, _ := io.ReadAll(lines); !strings.Contains(string(rest), "DONE") {
+		t.Fatalf("watch session did not finish: %q", rest)
+	}
+	if err := s.wait(); err != nil {
+		t.Fatalf("watch session exit: %v\nstderr: %s", err, <-stderr)
+	}
+	observed := strings.Join(seen, "\n")
+	t.Logf("watch session observed:\n%s\nstderr: %s\nenv: %v", observed, <-stderr, env)
+	has := func(line string) bool { return slices.Contains(seen, line) }
+	options := func(prefix string) []string {
+		for _, line := range seen {
+			if rest, ok := strings.CutPrefix(line, prefix); ok {
+				return strings.Split(rest, ",")
+			}
+		}
+		return nil
+	}
+	if !slices.Contains(options("MOUNT_OPTIONS="), "ro") || sfs.Flags&1 == 0 /* ST_RDONLY */ || cst.Dev != f.bench.Dev || cst.Ino != f.bench.Ino {
+		t.Fatalf("the watcher's bench is not a read-only mount (statfs flags %#x):\n%s", sfs.Flags, observed)
+	}
+	t.Log("WATCH_ROOT_MOUNT_READ_ONLY")
+	for _, command := range []string{"touch", "rm", "mv", "chmod", "mkdir", "git"} {
+		refused := false
+		for _, line := range seen {
+			if strings.HasPrefix(line, "WRITE "+command+" ") && strings.Contains(line, "Read-only file system") {
+				refused = true
+			}
+		}
+		if !refused || has("WRITE_EXIT "+command+" 0") {
+			t.Fatalf("%s was not refused by the kernel:\n%s", command, observed)
+		}
+	}
+	// WATCH_WRITES_REFUSED_BY_KERNEL is logged once the tree digest matches.
+	if !has("LOCKS=0") || !has("HEAD="+head) || !has("STATUS_EXIT=0") || has("INDEX_LOCK_LEFT") {
+		t.Fatalf("Git reads failed in the watcher's session:\n%s", observed)
+	}
+	if _, err := os.Lstat(filepath.Join(f.benchRoot(), "api", ".git", "index.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("git status left an index lock: %v", err)
+	}
+	t.Log("WATCH_GIT_READS_WORK")
+	if has("REMOUNT_EXIT=0") || has("REMOUNT_BIND_EXIT=0") || has("REMOUNT_NS_EXIT=0") || !has("AFTER_REMOUNT touch: cannot touch 'after-remount': Read-only file system") || !slices.Contains(options("MOUNT_AFTER="), "ro") {
+		t.Fatalf("the watcher remounted its bench writable:\n%s", observed)
+	}
+	t.Log("WATCH_CANNOT_REMOUNT_WRITABLE")
+	if !has("DATA=benches ") || !has("BENCHES=example ") || !has("STATE=") || has("OTHER_VISIBLE") || !has("HELLO=visible") || !has(fmt.Sprintf("CWD=%d:%d", f.bench.Dev, f.bench.Ino)) {
+		t.Fatalf("the watcher's namespace showed more than its bench:\n%s", observed)
+	}
+	t.Log("WATCH_SHOWS_ONLY_ITS_BENCH")
+	want := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0", "HOME=/tmp", "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=/tmp"}
+	if !has("HOME=/tmp TMPDIR=/tmp") || !has("HOME_WRITABLE") || has("HOME_IN_BENCH") || !slices.Equal(env, want) {
+		t.Fatalf("the watcher's home is not its private /tmp (env %v):\n%s", env, observed)
+	}
+	if _, err := os.Lstat(filepath.Join(f.benchRoot(), "x")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the watcher's home write reached the bench: %v", err)
+	}
+	t.Log("WATCH_HOME_IS_PRIVATE_TMP")
+}
+
+// proveWatchSFTP drives the real bench-sftp in a read session: every write
+// gets an SFTP failure status (the kernel's EROFS), and a get still works.
+func (f *fixture) proveWatchSFTP() {
+	t := f.t
+	in, out, errOut := f.pipe(), f.pipe(), f.pipe()
+	s := f.launch(payloadwire.SessionRequest{Mode: "sftp", Access: "read"}, []*os.File{in[0], out[1], errOut[1]})
+	closeFiles(in[0], out[1], errOut[1])
+	go func() { _, _ = io.Copy(io.Discard, errOut[0]) }()
+	if control := s.controlOutput(); control != payloadwire.ExecReached {
+		t.Fatalf("sftp control socket: %q\nhelper: %s", control, s.helperErr())
+	}
+	client, err := sftp.NewClientPipe(out[0], in[1])
+	if err != nil {
+		t.Fatalf("sftp client: %v", err)
+	}
+	refused := func(name string, err error) {
+		var status *sftp.StatusError
+		if !errors.As(err, &status) {
+			t.Fatalf("sftp %s was not refused with a failure status: %v", name, err)
+		}
+		t.Logf("sftp %s: %v", name, err)
+	}
+	_, err = client.Create("put")
+	refused("put (create)", err)
+	_, err = client.OpenFile("hello", os.O_WRONLY|os.O_TRUNC)
+	refused("put (overwrite)", err)
+	refused("mkdir", client.Mkdir("d"))
+	refused("rename", client.Rename("hello", "hello2"))
+	refused("posix-rename", client.PosixRename("hello", "hello2"))
+	refused("remove", client.Remove("hello"))
+	refused("chmod", client.Chmod("hello", 0600))
+	file, err := client.Open("hello")
+	if err != nil {
+		t.Fatalf("sftp get: %v", err)
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil || string(raw) != "visible\n" {
+		t.Fatalf("sftp get read %q: %v", raw, err)
+	}
+	_ = file.Close()
+	_ = client.Close()
+	closeFiles(in[1])
+	if err := s.wait(); err != nil {
+		t.Fatalf("sftp exit: %v", err)
+	}
+}
+
+// proveWriterStillWritable: an Access "write" frame keeps a writable bench.
+func (f *fixture) proveWriterStillWritable() {
+	t := f.t
+	in, out, errOut := f.pipe(), f.pipe(), f.pipe()
+	s := f.launch(payloadwire.SessionRequest{Mode: "exec", Command: `echo "MOUNT_OPTIONS=$(findmnt -no OPTIONS "$PWD")"; touch written && echo WRITER_TOUCH_OK`, Access: "write"}, []*os.File{in[0], out[1], errOut[1]})
+	closeFiles(in[0], out[1], errOut[1], in[1])
+	raw, _ := io.ReadAll(out[0])
+	if control := s.controlOutput(); control != payloadwire.ExecReached {
+		t.Fatalf("writer control socket: %q\nhelper: %s", control, s.helperErr())
+	}
+	if err := s.wait(); err != nil {
+		t.Fatalf("writer exit: %v", err)
+	}
+	text := string(raw)
+	options := ""
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(line, "MOUNT_OPTIONS="); ok {
+			options = rest
+		}
+	}
+	if !strings.Contains(text, "WRITER_TOUCH_OK\n") || !slices.Contains(strings.Split(options, ","), "rw") {
+		t.Fatalf("the writer's bench is not writable: %q", text)
+	}
+	if _, err := os.Lstat(filepath.Join(f.benchRoot(), "written")); err != nil {
+		t.Fatalf("the writer's file is missing: %v", err)
+	}
+	t.Log("WRITER_SESSION_STILL_WRITABLE")
+}

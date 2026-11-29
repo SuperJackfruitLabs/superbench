@@ -10,11 +10,12 @@ import (
 )
 
 // Admission is a connection's or channel's view of the live lease: the bench
-// root sessions start in and the remote execution they belong to.
+// root sessions start in and the remote execution they belong to. Access is
+// the session frame's: "write" for the lease holder ("read" for watchers).
 type Admission struct {
-	Key, BenchID, LayoutID, Holder, Root string
-	Claims                               remoteca.Claims
-	Execution                            execution.Execution
+	Key, BenchID, LayoutID, Holder, Root, Access string
+	Claims                                       remoteca.Claims
+	Execution                                    execution.Execution
 }
 
 // admitted finds the one bench the claims name and compares every claim with
@@ -44,7 +45,7 @@ func admitted(rows benchstate.Database, c remoteca.Claims) (*model.Bench, error)
 }
 
 func admission(b *model.Bench, c remoteca.Claims) Admission {
-	return Admission{Key: b.Key, BenchID: b.Workspace.ID, LayoutID: b.Workspace.ID, Holder: b.Lease.Holder, Root: b.Path, Claims: c, Execution: *b.Lease.Execution}
+	return Admission{Key: b.Key, BenchID: b.Workspace.ID, LayoutID: b.Workspace.ID, Holder: b.Lease.Holder, Root: b.Path, Claims: c, Execution: *b.Lease.Execution, Access: "write"}
 }
 
 // Admit re-checks claims against the live lease.

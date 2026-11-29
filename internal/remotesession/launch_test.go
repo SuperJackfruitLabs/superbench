@@ -19,7 +19,7 @@ import (
 )
 
 func admission() remotestate.Admission {
-	return remotestate.Admission{Key: "example", BenchID: strings.Repeat("a", 32), LayoutID: strings.Repeat("a", 32), Root: "/data/benches/example", Execution: execution.Execution{ID: strings.Repeat("c", 32), Root: "/sys/fs/cgroup/superbench", BootID: "01234567-89ab-cdef-0123-456789abcdef", HostID: strings.Repeat("d", 64), Phase: "running", Kind: execution.KindRemote}}
+	return remotestate.Admission{Key: "example", BenchID: strings.Repeat("a", 32), LayoutID: strings.Repeat("a", 32), Root: "/data/benches/example", Execution: execution.Execution{ID: strings.Repeat("c", 32), Root: "/sys/fs/cgroup/superbench", BootID: "01234567-89ab-cdef-0123-456789abcdef", HostID: strings.Repeat("d", 64), Phase: "running", Kind: execution.KindRemote}, Access: "write"}
 }
 
 func pipeFiles(t *testing.T) []*os.File {
@@ -57,7 +57,7 @@ func TestSessionRequestFromAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: "example", LayoutID: a.LayoutID, PolicyDigest: strings.Repeat("b", 64), Scope: payloadwire.Scope{ID: a.Execution.ID, HostID: a.Execution.HostID, BootID: a.Execution.BootID}, Mode: "exec", Command: "pwd", Term: "xterm"}
+	want := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: "example", LayoutID: a.LayoutID, PolicyDigest: strings.Repeat("b", 64), Scope: payloadwire.Scope{ID: a.Execution.ID, HostID: a.Execution.HostID, BootID: a.Execution.BootID}, Mode: "exec", Command: "pwd", Term: "xterm", Access: "write"}
 	if r != want {
 		t.Fatalf("frame %#v", r)
 	}
@@ -79,6 +79,26 @@ func TestSessionRequestFromAdmission(t *testing.T) {
 		c.edit(&a)
 		if _, err := sessionRequest(a, c.spec, strings.Repeat("b", 64)); !errors.Is(err, ErrSpec) {
 			t.Errorf("%s framed: %v", name, err)
+		}
+	}
+}
+
+func TestLaunchFrameCarriesAccess(t *testing.T) {
+	for _, access := range []string{"write", "read"} {
+		a := admission()
+		a.Access = access
+		r, err := sessionRequest(a, remotessh.SessionSpec{Mode: "exec", Command: "git log -1"}, strings.Repeat("b", 64))
+		if err != nil || r.Access != access {
+			t.Fatalf("%s: framed %q, %v", access, r.Access, err)
+		}
+	}
+	// An admission without Access, or with any other value, never frames:
+	// Start refuses before sudo, the socket or a pipe exists.
+	for _, access := range []string{"", "admin", "READ"} {
+		a := admission()
+		a.Access = access
+		if _, err := sessionRequest(a, remotessh.SessionSpec{Mode: "shell"}, strings.Repeat("b", 64)); !errors.Is(err, ErrSpec) {
+			t.Fatalf("access %q framed: %v", access, err)
 		}
 	}
 }

@@ -79,7 +79,7 @@ func Session() (err error) {
 		return errors.Join(ErrBoundary, err)
 	}
 	phase = "boundary"
-	if err := payloadsession.Enter(p, s.Key, b.cwd); err != nil {
+	if err := payloadsession.Enter(p, s.Key, b.cwd, s.Access == "read"); err != nil {
 		return err
 	} else if err := b.check(); err != nil {
 		return err
@@ -105,6 +105,7 @@ func Session() (err error) {
 	if err != nil {
 		return err
 	}
+	environment = payloadsession.WatcherEnvironment(environment, s.Access == "read")
 	phase = "executable"
 	if err := verifyFixedExecutable(path); err != nil {
 		return err
