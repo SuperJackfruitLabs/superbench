@@ -29,6 +29,18 @@ const (
 
 var ErrActivation = errors.New("invalid activation file")
 
+// The fixed-file refusals, in the order ReadFixed checks them (owner last, so
+// a test file the test user owns shows every other refusal). Each wraps
+// ErrActivation.
+var (
+	ErrFixedSymlink = fmt.Errorf("%w: a symlink", ErrActivation)
+	ErrFixedType    = fmt.Errorf("%w: not a regular file", ErrActivation)
+	ErrFixedLinks   = fmt.Errorf("%w: not exactly one link", ErrActivation)
+	ErrFixedMode    = fmt.Errorf("%w: group or world writable", ErrActivation)
+	ErrFixedSize    = fmt.Errorf("%w: empty or too large", ErrActivation)
+	ErrFixedOwner   = fmt.Errorf("%w: not root-owned", ErrActivation)
+)
+
 // Switches are all false unless the installed file sets them explicitly.
 type Switches struct {
 	FreshPayload            bool // bench.Store Fresh payload layout
@@ -46,12 +58,15 @@ type Switches struct {
 	// RemoteFleetAddress is remote_fleet_address, the one fleet listener
 	// address. Zero (invalid) unless the file names it.
 	RemoteFleetAddress netip.AddrPort
+	// RemoteWatchers turns on read-only watchers and watch grants; it needs
+	// remote_access.
+	RemoteWatchers bool
 }
 
 // Any reports whether at least one default-off path is enabled. The idle
 // grace is not a path: Check refuses it without fresh_payload.
 func (s Switches) Any() bool {
-	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess
+	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers
 }
 
 // ReclaimIdle is the effective idle grace of a released Fresh bench before the
@@ -69,9 +84,9 @@ func (s Switches) ReclaimIdle() time.Duration {
 }
 
 func (s Switches) String() string {
-	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s",
+	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t",
 		s.FreshPayload, s.FiniteIO, s.ReceiptLookup, s.Cancellation, s.RegistrationObservation, s.ReclaimIdle(),
-		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress))
+		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers)
 }
 
 // validIdleHours is the accepted range of fresh_reclaim_idle_hours: 0 turns the
@@ -92,6 +107,8 @@ func (s *Switches) field(name string) *bool {
 		return &s.RegistrationObservation
 	case "remote_access":
 		return &s.RemoteAccess
+	case "remote_watchers":
+		return &s.RemoteWatchers
 	}
 	return nil
 }
@@ -108,6 +125,7 @@ func (s *Switches) field(name string) *bool {
 //     so every Fresh create would strand a materializing workspace.
 //   - remote_access needs fresh_payload and remote_fleet_address, and the
 //     address is meaningless without remote_access.
+//   - remote_watchers needs remote_access: watchers use its listener and CA.
 //   - finite_io and registration_observation act only on Fresh payload trees,
 //     so they need fresh_payload. So does fresh_reclaim_idle_hours, which only
 //     Fresh benches use, and it must be 0 or 1 to 8760 hours.
@@ -115,6 +133,8 @@ func (s *Switches) field(name string) *bool {
 // receipt_lookup and cancellation have no prerequisite.
 func (s Switches) Check(identity, storage func() error) error {
 	switch {
+	case s.RemoteWatchers && !s.RemoteAccess:
+		return refuse("remote_watchers requires remote_access")
 	case s.RemoteAccess && !s.FreshPayload:
 		return refuse("remote_access requires fresh_payload")
 	case s.RemoteAccess && !s.RemoteFleetAddress.IsValid():
@@ -150,7 +170,7 @@ func (s Switches) Check(identity, storage func() error) error {
 func refuse(why string) error { return fmt.Errorf("%w: %s", ErrActivation, why) }
 
 // Parse accepts one JSON object with the exact version and any subset of the
-// five switches, each a JSON boolean, and fresh_reclaim_idle_hours, a JSON
+// boolean switches, each a JSON boolean, and fresh_reclaim_idle_hours, a JSON
 // integer from 0 to 8760 written without a fraction or exponent. An omitted
 // switch is false. Unknown, duplicate or mistyped keys, null, nesting and
 // trailing data are refused.
