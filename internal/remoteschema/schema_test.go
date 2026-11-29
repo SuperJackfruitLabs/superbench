@@ -35,7 +35,7 @@ func upgrade(t *testing.T, db *sql.DB) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = Upgrade31(tx); err != nil {
+	if err = Upgrade(tx, 30); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -75,7 +75,7 @@ func TestUpgrade31AssignsOnlyMissingIdentity(t *testing.T) {
 		}
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion || SchemaVersion != 31 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion || SchemaVersion != 32 {
 		t.Fatal(version, err)
 	}
 	tx, err := db.Begin()
@@ -92,8 +92,8 @@ func TestAuditTablesHaveNoTokenColumn(t *testing.T) {
 	db := database(t, nil)
 	upgrade(t, db)
 	for table, want := range map[string]string{
-		"remote_certificates": "serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before",
-		"remote_sessions":     "id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason",
+		"remote_certificates": "serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before,mode,grant_id,principal",
+		"remote_sessions":     "id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason,access,grant_id,principal",
 	} {
 		rows, err := db.Query("SELECT name FROM pragma_table_info(?)", table)
 		if err != nil {
@@ -111,5 +111,23 @@ func TestAuditTablesHaveNoTokenColumn(t *testing.T) {
 		if got := strings.Join(names, ","); got != want || strings.Contains(got, "token") {
 			t.Fatalf("%s columns: %s", table, got)
 		}
+	}
+}
+
+func TestUpgrade32RefusesExistingGrantTable(t *testing.T) {
+	for _, table := range []string{"remote_grants", "remote_watch_scopes"} {
+		db := database(t, nil)
+		upgrade(t, db)
+		if _, err := db.Exec("PRAGMA user_version=31; DROP TABLE IF EXISTS remote_grants; DROP TABLE IF EXISTS remote_watch_scopes; CREATE TABLE " + table + "(x INTEGER)"); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = Upgrade32(tx); !errors.Is(err, ErrAuthority) {
+			t.Fatal(table, "adopted", err)
+		}
+		tx.Rollback()
 	}
 }

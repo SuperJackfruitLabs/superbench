@@ -2,6 +2,7 @@ package remoteschema
 
 import (
 	"database/sql"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -239,5 +240,59 @@ func TestFenceSessionsWinsOverARacingEnd(t *testing.T) {
 		if s.EndReason != w.EndReason || !s.EndedAt.Equal(w.EndedAt) || s.BytesIn != w.BytesIn || s.BytesOut != w.BytesOut {
 			t.Fatalf("session %d: %+v, want %+v", s.ID, s, w)
 		}
+	}
+}
+
+func TestAuditRecordsCarryMode(t *testing.T) {
+	db := audited(t)
+	at := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	c := CertificateRecord{Serial: 9, Key: "card", BenchID: strings.Repeat("c", 32), LeaseID: strings.Repeat("5", 32), Generation: 1, ExecutionID: strings.Repeat("7", 32), Holder: "w", Fingerprint: "SHA256:x", IssuedAt: at, ValidBefore: at.Add(time.Minute), Mode: "read", GrantID: "grt_1", Principal: "alice"}
+	w := c
+	w.Serial, w.Mode, w.GrantID, w.Principal = 10, "", "", ""
+	bad := c
+	bad.Serial, bad.Mode = 11, "admin"
+	if err := within(t, db, func(tx *sql.Tx) error { return errors.Join(RecordCertificate(tx, c), RecordCertificate(tx, w)) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return RecordCertificate(tx, bad) }); err == nil {
+		t.Fatal("bad mode accepted")
+	}
+	certs, _, err := Recent(db, "card", 10)
+	if err != nil || len(certs) != 2 {
+		t.Fatal(certs, err)
+	}
+	if got := certs[1]; got.Mode != "read" || got.GrantID != "grt_1" || got.Principal != "alice" {
+		t.Fatal("watch certificate", got)
+	}
+	if got := certs[0]; got.Mode != "write" || got.GrantID != "" || got.Principal != "" {
+		t.Fatal("writer certificate", got)
+	}
+}
+
+// F27: a watcher's session row names who watched and under which grant.
+func TestWatcherSessionRowsNameWho(t *testing.T) {
+	db := audited(t)
+	watcher, writer, bad := session(1), session(2), session(3)
+	watcher.Access, watcher.GrantID, watcher.Principal = "read", "grt_1", "alice"
+	bad.Access = "root"
+	if err := within(t, db, func(tx *sql.Tx) error {
+		_, e1 := StartSession(tx, watcher)
+		_, e2 := StartSession(tx, writer)
+		return errors.Join(e1, e2)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { _, err := StartSession(tx, bad); return err }); err == nil {
+		t.Fatal("bad access accepted")
+	}
+	_, sessions, err := Recent(db, "card", 10)
+	if err != nil || len(sessions) != 2 {
+		t.Fatal(sessions, err)
+	}
+	if s := sessions[1]; s.Access != "read" || s.GrantID != "grt_1" || s.Principal != "alice" {
+		t.Fatal("watcher session", s)
+	}
+	if s := sessions[0]; s.Access != "write" || s.GrantID != "" || s.Principal != "" {
+		t.Fatal("writer session", s)
 	}
 }

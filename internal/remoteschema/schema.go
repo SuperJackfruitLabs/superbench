@@ -9,11 +9,13 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 )
 
-const SchemaVersion = 31
+const SchemaVersion = 32
 
-// ErrAuthority refuses state below schema 31 that already holds remote access
-// tables: an old schema never adopts certificate or session authority.
-var ErrAuthority = errors.New("remote access tables require state schema 31")
+// ErrAuthority refuses state that already holds remote access tables a schema
+// has not created (certificates and sessions below 31, grants and watch scopes
+// below 32), and a version this package does not know: an old or foreign schema
+// never adopts certificate, session, grant or watch authority.
+var ErrAuthority = errors.New("remote access tables require their state schema")
 
 // An open session has an empty ended_at and end_reason.
 const tables = `CREATE TABLE remote_certificates(serial INTEGER NOT NULL UNIQUE,key TEXT NOT NULL,bench_id TEXT NOT NULL,lease_id TEXT NOT NULL,generation INTEGER NOT NULL,execution_id TEXT NOT NULL,holder TEXT NOT NULL,fingerprint TEXT NOT NULL,issued_at TEXT NOT NULL,valid_before TEXT NOT NULL);
@@ -67,4 +69,47 @@ func Upgrade31(tx *sql.Tx) error {
 	}
 	_, err = tx.Exec("PRAGMA user_version=31")
 	return err
+}
+
+// Upgrade32 moves schema 31 state to 32 inside the caller's transaction. Old
+// certificate and session rows become write access with no grant or principal.
+// It refuses state that already holds grant or watch scope tables.
+func Upgrade32(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('remote_grants','remote_watch_scopes')`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return ErrAuthority
+	}
+	_, err := tx.Exec(`ALTER TABLE remote_certificates ADD COLUMN mode TEXT NOT NULL DEFAULT 'write' CHECK(mode IN ('write','read'));
+ALTER TABLE remote_certificates ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE remote_certificates ADD COLUMN principal TEXT NOT NULL DEFAULT '';
+ALTER TABLE remote_sessions ADD COLUMN access TEXT NOT NULL DEFAULT 'write' CHECK(access IN ('write','read'));
+ALTER TABLE remote_sessions ADD COLUMN grant_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE remote_sessions ADD COLUMN principal TEXT NOT NULL DEFAULT '';
+CREATE TABLE remote_grants(id TEXT PRIMARY KEY,principal TEXT NOT NULL,scope TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('read','write')),created_by TEXT NOT NULL,created_at TEXT NOT NULL,expires_at TEXT NOT NULL DEFAULT '',removed_at TEXT NOT NULL DEFAULT '');
+CREATE INDEX remote_grants_active ON remote_grants(removed_at);
+CREATE TABLE remote_watch_scopes(id TEXT PRIMARY KEY,key TEXT NOT NULL,bench_id TEXT NOT NULL,grant_id TEXT NOT NULL,principal TEXT NOT NULL,serial INTEGER NOT NULL,root TEXT NOT NULL,boot_id TEXT NOT NULL,host_id TEXT NOT NULL,created_at TEXT NOT NULL);
+CREATE INDEX remote_watch_scopes_bench ON remote_watch_scopes(bench_id);
+PRAGMA user_version=32`)
+	return err
+}
+
+// Upgrade runs the remote access upgrades from state schema v: 30 passes
+// through 31, 31 through 32, and 32 is already current, so it does nothing.
+// Any other version is refused.
+func Upgrade(tx *sql.Tx, v int) error {
+	switch {
+	case v == 30:
+		if err := Upgrade31(tx); err != nil {
+			return err
+		}
+		return Upgrade32(tx)
+	case v == 31:
+		return Upgrade32(tx)
+	case v == SchemaVersion:
+		return nil
+	}
+	return ErrAuthority
 }
