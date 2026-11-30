@@ -583,8 +583,9 @@ func badPolicy(t *testing.T) string {
 	return bad
 }
 
-// The M1 off state, with remote_watchers also set: remote_access off opens
-// no listener and no <state>/remote, and reads no policy.
+// The M1 off state, with remote_watchers and remote_keys also set:
+// remote_access off opens no listener and no <state>/remote, and reads no
+// policy.
 func TestOffStateOpensNoPort(t *testing.T) {
 	usePolicy(t, badPolicy(t))
 	root := t.TempDir()
@@ -595,7 +596,7 @@ func TestOffStateOpensNoPort(t *testing.T) {
 	addr := l.Addr().String()
 	l.Close()
 	store := bench.Store{State: filepath.Join(root, "state"), Data: filepath.Join(root, "data")}
-	off := activation.Switches{FreshPayload: true, RemoteWatchers: true, RemoteFleetAddress: netip.MustParseAddrPort(addr)}
+	off := activation.Switches{FreshPayload: true, RemoteWatchers: true, RemoteKeys: true, RemoteFleetAddress: netip.MustParseAddrPort(addr)}
 	if a, err := New(store, off, nil, nil); !errors.Is(err, ErrOff) || a != nil {
 		t.Fatal("New with remote_access off", err)
 	}

@@ -67,6 +67,9 @@ TESTS = (
     ('remoteaccess', 'TestInstalledWatcherWritesRefused', (
         'WATCHER_SSH_WRITES_EROFS', 'WATCHER_SFTP_WRITES_REFUSED',
         'WATCHER_SCP_REFUSED', 'WATCHER_GIT_READS_WORK')),
+    ('remoteaccess', 'TestInstalledKeyListSessions', (
+        'KEYS_WRITER_RUNS_AS_PAYLOAD', 'KEYS_WATCHER_WRITES_EROFS',
+        'KEYS_CREDENTIAL_NEVER_LAUNCHES', 'KEYS_RELOAD_FENCES_WATCHER')),
 )
 LIMITS = {'cpu.max': '200000 100000', 'memory.max': str(2 << 30),
           'memory.swap.max': '0', 'pids.max': '512'}
@@ -217,7 +220,7 @@ def inside(binary, selector):
         environment['SUPERBENCH_EXECUTION_CREDENTIAL_FIXTURE'] = '1'
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
-                    'TestInstalledWatcherWritesRefused'):
+                    'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):

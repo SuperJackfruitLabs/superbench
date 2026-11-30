@@ -283,6 +283,22 @@ func TestCheckpointCutsLiveSession(t *testing.T) { cut(t, "checkpoint") }
 func TestReleaseCutsLiveSession(t *testing.T)    { cut(t, "release") }
 func TestStopCutsLiveSession(t *testing.T)       { cut(t, "stop") }
 
+// renewAdmin is stop_admin, then renew_admin's renewal of key's lease: the
+// renewed token.
+func (f *fixture) renewAdmin(t *testing.T, key string) string {
+	t.Helper()
+	_, err := f.ops.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "stop_admin", Key: key}, operator)
+	repair, err2 := f.ops.Store.WorkspaceRepair()
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	renewed, err := workspacerenew.Manager{Prep: repair.Prep}.Renew(key, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return renewed.Lease.Token
+}
+
 // Review Focus 1: a lease rotated under an idle connection (no channel)
 // closes it within the sweep, and the old generation's certificate stays
 // refused even once the renewed lease has a live remote execution.
@@ -294,21 +310,11 @@ func TestSweepClosesConnectionAfterRenewAdmin(t *testing.T) {
 	cred, _ := f.credential(t, "card", c)
 	s := f.stock(t, c, cred)
 	l := s.start(t, cred.User, nil)
-	if _, err := f.ops.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "stop_admin", Key: "card"}, operator); err != nil {
-		t.Fatal(err)
-	}
-	repair, err := f.ops.Store.WorkspaceRepair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	renewed, err := workspacerenew.Manager{Prep: repair.Prep}.Renew("card", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	renewed := f.renewAdmin(t, "card")
 	_, at := f.scopes.fences()
 	l.exitedBy(t, at.Add(2*time.Second), "renew_admin")
 	s.refused(t, cred.User, "old generation")
-	f.tokens["card"] = renewed.Lease.Token
+	f.tokens["card"] = renewed
 	next, _ := f.credential(t, "card", c)
 	if next.Generation != cred.Generation+1 || next.LeaseID != cred.LeaseID {
 		t.Fatalf("renewed credential %+v", next)

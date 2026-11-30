@@ -33,9 +33,14 @@ var (
 	ErrServing = errors.New("remote access is already serving")
 )
 
-// policyPath is the remote policy New reads when remote_watchers is on (F8);
-// tests point it elsewhere.
+// policyPath is the remote policy New reads when remote_watchers or
+// remote_keys is on (F8), and policy_reload re-reads; tests point it
+// elsewhere.
 var policyPath = remotepolicy.FixedPath
+
+// loadPolicy reads the policy with the installed file's checks; only
+// unprivileged tests, which cannot own a root file, replace it.
+var loadPolicy = remotepolicy.LoadFrom
 
 // Access satisfies service.Remote. Its authority and state manager exist only
 // while Serve runs; until then, and after it returns, the routes answer 503.
@@ -44,7 +49,8 @@ type Access struct {
 	address            netip.AddrPort
 	operators, readers map[uint32]bool
 	watchers           bool                // remote_watchers
-	policy             remotepolicy.Policy // read by New only when watchers is on
+	keys               bool                // remote_keys
+	policy             remotepolicy.Policy // read by New only when watchers or keys is on
 	registry           *remotessh.Registry
 	launcher           remotessh.Launcher
 	scopes             remotestate.Scopes // nil means the host's cgroups
@@ -60,8 +66,9 @@ type Access struct {
 
 // New binds remote access to the store and the fleet address. It refuses
 // unless activation enables remote_access with fresh_payload and an address.
-// With remote_watchers on it reads the remote policy, and refuses one that
-// does not load; otherwise it opens no file, and never a key or socket.
+// With remote_watchers or remote_keys on it reads the remote policy, and
+// refuses one that does not load; otherwise it opens no file, and never a
+// key or socket.
 func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool) (*Access, error) {
 	switch {
 	case !s.RemoteAccess:
@@ -71,9 +78,9 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	case !s.RemoteFleetAddress.IsValid():
 		return nil, errors.Join(ErrOff, errors.New("remote_access requires remote_fleet_address"))
 	}
-	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
-	if a.watchers {
-		p, err := remotepolicy.LoadFrom(policyPath)
+	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, keys: s.RemoteKeys, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
+	if a.watchers || a.keys {
+		p, err := loadPolicy(policyPath)
 		if err != nil {
 			return nil, err
 		}
@@ -156,6 +163,7 @@ func (a *Access) Serve(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	a.authority, a.state = authority, state
+	api := a.handler()
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -167,16 +175,27 @@ func (a *Access) Serve(ctx context.Context) error {
 	if a.watchers {
 		cfg.Watch = state
 	}
+	if a.keys {
+		cfg.Credential = door{state, api}
+		log.Printf("remote access: key list on, %d keys", len(a.policy.Keys))
+	}
 	return remotessh.Serve(ctx, l, cfg)
 }
 
-// watch sets the watchers switch on the authority and the state, with the
-// policy New read and, when watchers are on, the grant cache loaded from the
-// store's active grants.
+// door is the credential user's key list and answer: the state manager's
+// Lookup names listed keys, and the socket routes' handler Answers.
+type door struct {
+	remotestate.Manager
+	remoteapi.Handler
+}
+
+// watch sets the watchers and keys switches on the authority and the state,
+// with the policy New read and, when either is on, the grant cache loaded
+// from the store's active grants and, with keys on, the key list's grants.
 func (a *Access) watch(m *remotestate.Manager, authority *remoteca.Authority) error {
 	authority.AllowWatchers(a.watchers)
-	m.Policy, m.Watchers = remotepolicy.NewLive(a.policy), a.watchers
-	if !a.watchers {
+	m.Policy, m.Watchers, m.Keys = remotepolicy.NewLive(a.policy), a.watchers, a.keys
+	if !a.watchers && !a.keys {
 		return nil
 	}
 	grants, err := m.ActiveGrants()
@@ -184,6 +203,9 @@ func (a *Access) watch(m *remotestate.Manager, authority *remoteca.Authority) er
 		return err
 	}
 	m.Grants = remotegrant.NewCache(grants)
+	if a.keys {
+		m.Grants.ReplaceKeyList(remotegrant.KeyListGrants(a.policy, time.Now()))
+	}
 	return nil
 }
 
@@ -217,12 +239,20 @@ func admit(m remotestate.Manager) func(remoteca.Claims) (remotestate.Admission, 
 // after it returns, every authorized request is 503.
 func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit func(*http.Request) error) {
 	a.mu.Lock()
-	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Extend: a.registry.Extend, Now: a.now}
+	h := a.handler()
+	a.mu.Unlock()
+	h.Serve(w, r, uid, admit)
+}
+
+// handler is the routes' handler, which also answers the credential user.
+// Its policy_reload re-reads the policy file. a.mu is held.
+func (a *Access) handler() remoteapi.Handler {
+	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, Extend: a.registry.Extend, Now: a.now}
+	h.Reload = func() (remotepolicy.Policy, error) { return loadPolicy(policyPath) }
 	if a.authority != nil {
 		state, operators := a.state, a.operators
 		h.Authority, h.State = a.authority, func() (remotestate.Manager, error) { return state, nil }
 		h.Caller = func(uid uint32) (remotestate.Caller, bool) { return state.CallerFor(uid, operators) }
 	}
-	a.mu.Unlock()
-	h.Serve(w, r, uid, admit)
+	return h
 }
