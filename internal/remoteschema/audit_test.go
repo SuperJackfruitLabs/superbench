@@ -296,3 +296,40 @@ func TestWatcherSessionRowsNameWho(t *testing.T) {
 		t.Fatal("writer session", s)
 	}
 }
+
+// A writer's fence lists and ends writer sessions only: a watcher's open
+// session on the same bench is neither listed nor ended (its watch scope
+// ends it, with its own reason).
+func TestFenceSessionsLeavesWatchers(t *testing.T) {
+	db := audited(t)
+	bench := strings.Repeat("c", 32)
+	at := time.Date(2026, 11, 24, 10, 0, 1, 0, time.UTC)
+	var writer, watcher int64
+	if err := within(t, db, func(tx *sql.Tx) (err error) {
+		if writer, err = StartSession(tx, session(10)); err != nil {
+			return err
+		}
+		read := session(11)
+		read.Access, read.GrantID, read.Principal = "read", strings.Repeat("a", 32), "alice"
+		watcher, err = StartSession(tx, read)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var open []int64
+	if err := within(t, db, func(tx *sql.Tx) (err error) { open, err = OpenSessions(tx, bench); return }); err != nil || len(open) != 1 || open[0] != writer {
+		t.Fatal("open writer sessions", open, err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return FenceSessions(tx, bench, append(open, watcher), at) }); err != nil {
+		t.Fatal(err)
+	}
+	_, sessions, err := Recent(db, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessions {
+		if want := map[int64]string{writer: "fenced", watcher: ""}[s.ID]; s.EndReason != want {
+			t.Errorf("session %d (%s) ended %q, want %q", s.ID, s.Access, s.EndReason, want)
+		}
+	}
+}

@@ -141,18 +141,19 @@ func EndSession(tx *sql.Tx, id int64, at time.Time, in, out uint64, reason strin
 	return nil
 }
 
-// EndOpenSessions ends every open session on one bench.
+// EndOpenSessions ends every open writer session on one bench. A watcher's
+// session is not the lease's: only its own watch scope ends it.
 func EndOpenSessions(tx *sql.Tx, benchID string, at time.Time, reason string) error {
 	if !ending(reason) {
 		return errAudit
 	}
-	_, err := tx.Exec(`UPDATE remote_sessions SET ended_at=?,end_reason=? WHERE bench_id=? AND end_reason=''`, stamp(at), reason, benchID)
+	_, err := tx.Exec(`UPDATE remote_sessions SET ended_at=?,end_reason=? WHERE bench_id=? AND access='write' AND end_reason=''`, stamp(at), reason, benchID)
 	return err
 }
 
-// OpenSessions lists the ids of one bench's open sessions.
+// OpenSessions lists the ids of one bench's open writer sessions.
 func OpenSessions(r Reader, benchID string) ([]int64, error) {
-	rows, err := r.Query(`SELECT id FROM remote_sessions WHERE bench_id=? AND end_reason='' ORDER BY id`, benchID)
+	rows, err := r.Query(`SELECT id FROM remote_sessions WHERE bench_id=? AND access='write' AND end_reason='' ORDER BY id`, benchID)
 	if err != nil {
 		return nil, err
 	}
@@ -168,9 +169,9 @@ func OpenSessions(r Reader, benchID string) ([]int64, error) {
 	return ids, err
 }
 
-// FenceSessions ends a fence: every open session on the bench ends "fenced",
-// and so does each session in open (the ones OpenSessions listed before the
-// kill) that has ended since. The kill makes a session's own end, "exit" or
+// FenceSessions ends a writer's fence: every open writer session on the bench
+// ends "fenced" (a watcher's never does), and so does each session in open
+// (the ones OpenSessions listed before the kill) that has ended since. The kill makes a session's own end, "exit" or
 // "closed", race the fence's write; the fence's reason wins. A relabelled
 // session keeps its end time and byte counts.
 func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error {
@@ -178,7 +179,7 @@ func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error
 		return err
 	}
 	for _, id := range open {
-		if _, err := tx.Exec(`UPDATE remote_sessions SET end_reason='fenced' WHERE id=? AND bench_id=?`, id, benchID); err != nil {
+		if _, err := tx.Exec(`UPDATE remote_sessions SET end_reason='fenced' WHERE id=? AND bench_id=? AND access='write'`, id, benchID); err != nil {
 			return err
 		}
 	}
