@@ -22,6 +22,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pkg/sftp"
 
@@ -383,8 +384,10 @@ func (f *fixture) proveWriterStillWritable() {
 
 // networkProbe reports, from inside a session, its network namespace, whether
 // it reaches this test's TCP listener on 127.0.0.1, its abstract Unix socket,
-// a Unix socket file in the bench and one under /run, which links are up,
-// whether its own loopback and a socketpair work, and who it is.
+// a Unix socket file in the bench and one under /run, whether a datagram
+// socketpair can send by name to a datagram socket in the bench and to
+// /dev/log, which links are up, whether its own loopback and a stream
+// socketpair work, and who it is.
 const networkProbe = `echo "NETNS=$(readlink /proc/self/ns/net)"
 id >/dev/null && echo "ID=$(id -u)"
 python3 -I -c '
@@ -406,6 +409,18 @@ print("TCP=" + reach(socket.AF_INET, ("127.0.0.1", int(sys.argv[1]))))
 print("ABSTRACT=" + reach(socket.AF_UNIX, "\0" + sys.argv[2]))
 print("PATH_SOCKET=" + reach(socket.AF_UNIX, sys.argv[3]))
 print("RUN_SOCKET=" + reach(socket.AF_UNIX, "/run/superbench-watch-probe.sock"))
+def send(path):
+    try:
+        s, _ = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    except OSError as e:
+        return "refused " + (e.strerror or type(e).__name__)
+    try:
+        s.sendto(b"PROBE", path)
+        return "sent"
+    except OSError as e:
+        return "refused " + (e.strerror or type(e).__name__)
+print("DGRAM_BENCH=" + send("probe-dgram.sock"))
+print("DGRAM_DEVLOG=" + send("/dev/log"))
 a, b = socket.socketpair()
 a.sendall(b"x")
 print("SOCKETPAIR=" + ("works" if b.recv(1) == b"x" else "broken"))
@@ -452,6 +467,26 @@ func (f *fixture) proveWatcherNoNetwork() {
 	must(t, err)
 	must(t, os.Chmod("/run/superbench-watch-probe.sock", 0777))
 	defer runSocket.Close()
+	// Datagram sockets with files: one in the bench, and /dev/log, which
+	// here resolves into this test's private /run (or is overmounted).
+	dgramFile := filepath.Join(f.benchRoot(), "probe-dgram.sock")
+	benchDgram, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: dgramFile, Net: "unixgram"})
+	must(t, err)
+	must(t, os.Chmod(dgramFile, 0777))
+	defer func() { _ = benchDgram.Close(); _ = os.Remove(dgramFile) }()
+	devLog := f.standInDevLog()
+	defer devLog.Close()
+	received := func(c *net.UnixConn) int {
+		n := 0
+		buf := make([]byte, 64)
+		for {
+			_ = c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+			if _, _, err := c.ReadFromUnix(buf); err != nil {
+				return n
+			}
+			n++
+		}
+	}
 	defer func() {
 		closeListeners(tcp, unix, file) // Closing the file listener removes probe.sock.
 		if _, err := os.Lstat(socketFile); !errors.Is(err, os.ErrNotExist) {
@@ -493,7 +528,10 @@ func (f *fixture) proveWatcherNoNetwork() {
 		}
 		return seen
 	}
-	watcher, writer := probe("read"), probe("write")
+	watcher := probe("read")
+	watcherDgrams := received(benchDgram) + received(devLog)
+	writer := probe("write")
+	writerBench, writerLog := received(benchDgram), received(devLog)
 	if watcher["NETNS"] == "" || watcher["NETNS"] == own || !strings.HasPrefix(watcher["TCP"], "refused ") || !strings.HasPrefix(watcher["ABSTRACT"], "refused ") || watcher["UP"] != "lo" || watcher["LOOPBACK"] != "works" {
 		t.Fatalf("the watcher's session shares a network (test namespace %s): %v", own, watcher)
 	}
@@ -502,13 +540,47 @@ func (f *fixture) proveWatcherNoNetwork() {
 	}
 	t.Log("WATCHER_NO_NETWORK")
 	payload := fmt.Sprint(f.p.PayloadUID)
-	if !strings.HasPrefix(watcher["PATH_SOCKET"], "refused ") || !strings.HasPrefix(watcher["RUN_SOCKET"], "refused ") || watcher["SOCKETPAIR"] != "works" || watcher["ID"] != payload {
-		t.Fatalf("the watcher's session reached a Unix socket file: %v", watcher)
+	if !strings.HasPrefix(watcher["PATH_SOCKET"], "refused ") || !strings.HasPrefix(watcher["RUN_SOCKET"], "refused ") || !strings.HasPrefix(watcher["DGRAM_BENCH"], "refused ") || !strings.HasPrefix(watcher["DGRAM_DEVLOG"], "refused ") || watcherDgrams != 0 || watcher["SOCKETPAIR"] != "works" || watcher["ID"] != payload {
+		t.Fatalf("the watcher's session reached a Unix socket file (%d datagrams arrived): %v", watcherDgrams, watcher)
 	}
-	if writer["PATH_SOCKET"] != "reached HOSTNET" || writer["RUN_SOCKET"] != "reached HOSTNET" || writer["SOCKETPAIR"] != "works" || writer["ID"] != payload {
-		t.Fatalf("the writer's session lost a Unix socket file: %v", writer)
+	if writer["PATH_SOCKET"] != "reached HOSTNET" || writer["RUN_SOCKET"] != "reached HOSTNET" || writer["DGRAM_BENCH"] != "sent" || writer["DGRAM_DEVLOG"] != "sent" || writerBench != 1 || writerLog != 1 || writer["SOCKETPAIR"] != "works" || writer["ID"] != payload {
+		t.Fatalf("the writer's session lost a Unix socket file (datagrams: bench %d, /dev/log %d): %v", writerBench, writerLog, writer)
 	}
 	t.Log("WATCHER_NO_UNIX_CONNECT")
+}
+
+// standInDevLog binds a world-writable datagram socket where the session's
+// /dev/log leads, without touching the host's: through a /dev/log symlink
+// into /run (systemd's), inside this test's private /run; over a /dev/log
+// socket, by a bind mount in this test's mount namespace.
+func (f *fixture) standInDevLog() *net.UnixConn {
+	t := f.t
+	listen := func(path string) *net.UnixConn {
+		c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
+		must(t, err)
+		must(t, os.Chmod(path, 0777))
+		return c
+	}
+	target, err := filepath.EvalSymlinks("/dev/log")
+	if link, lerr := os.Readlink("/dev/log"); lerr == nil {
+		if !filepath.IsAbs(link) || !strings.HasPrefix(link, "/run/") {
+			t.Fatalf("/dev/log leads to %s, outside /run", link)
+		}
+		// In the private /run, traversable despite the fixture's umask 0077.
+		for dir := filepath.Dir(link); dir != "/run"; dir = filepath.Dir(dir) {
+			defer func(dir string) { must(t, os.Chmod(dir, 0755)) }(dir)
+		}
+		must(t, os.MkdirAll(filepath.Dir(link), 0755))
+		return listen(link)
+	}
+	if info, serr := os.Lstat("/dev/log"); err == nil && serr == nil && info.Mode()&os.ModeSocket != 0 {
+		c := listen("/run/superbench-watch-devlog.sock")
+		must(t, syscall.Mount("/run/superbench-watch-devlog.sock", target, "", syscall.MS_BIND, ""))
+		t.Cleanup(func() { _ = syscall.Unmount(target, syscall.MNT_DETACH) })
+		return c
+	}
+	t.Fatal("no /dev/log to stand in for")
+	return nil
 }
 
 func closeListeners(ls ...net.Listener) {
