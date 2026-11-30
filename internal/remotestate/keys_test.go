@@ -152,3 +152,55 @@ func TestPolicyReadThroughLive(t *testing.T) {
 		t.Fatal("admit after coordinator left", err, g.ID)
 	}
 }
+
+func TestReloadPolicyReplacesKeyListGrants(t *testing.T) {
+	f := newFixture(t)
+	old := withKeys(t, f)
+	op := f.add(t, operator, "alice", "", "card", time.Time{})
+	next := remotepolicy.Policy{Coordinators: f.m.policy().Coordinators, Keys: []remotepolicy.Key{{Name: "bob", Principal: "bob", Fingerprint: "SHA256:bob", Grants: f.m.policy().Keys[0].Grants}}}
+	if err := f.m.ReloadPolicy(next); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.m.Lookup("SHA256:alice"); ok {
+		t.Fatal("removed key still listed")
+	}
+	if c, ok := f.m.Lookup("SHA256:bob"); !ok || c != bob {
+		t.Fatal("new key not listed", c, ok)
+	}
+	want := remotegrant.KeyListGrants(next, f.m.now())
+	if _, ok := f.m.Grants.Get(old[0].ID); ok {
+		t.Fatal("old key-list grant still cached")
+	}
+	if g, ok := f.m.Grants.Get(want[0].ID); !ok || g != want[0] {
+		t.Fatal("new key-list grant not cached", g, ok)
+	}
+	if _, ok := f.m.Grants.Get(op.ID); !ok {
+		t.Fatal("operator grant dropped by a reload")
+	}
+	f.m.Keys = false
+	if err := f.m.ReloadPolicy(next); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.m.Grants.Get(want[0].ID); ok || len(f.m.Grants.All()) != 1 {
+		t.Fatal("key-list grants cached with the switch off", f.m.Grants.All())
+	}
+}
+
+func TestReloadPolicyUnavailable(t *testing.T) {
+	f := newFixture(t)
+	withKeys(t, f)
+	before := f.m.policy()
+	m := f.m
+	m.Grants = nil
+	if err := m.ReloadPolicy(remotepolicy.Policy{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("reload without a cache", err)
+	}
+	if got := f.m.policy(); len(got.Keys) != len(before.Keys) {
+		t.Fatal("refused reload changed the policy", got)
+	}
+	m = f.m
+	m.Policy = nil
+	if err := m.ReloadPolicy(remotepolicy.Policy{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("reload without a live policy", err)
+	}
+}

@@ -21,12 +21,14 @@ const (
 	Version = "superbench.remote.v1"
 	MaxBody = 16 << 10
 
-	OperationCredential  = "writer_certificate"
-	OperationStatus      = "remote_status"
-	OperationGrantAdd    = "grant_add"
-	OperationGrantRemove = "grant_remove"
-	OperationGrantList   = "grant_list"
-	OperationWatcher     = "watcher_certificate"
+	OperationCredential   = "writer_certificate"
+	OperationStatus       = "remote_status"
+	OperationGrantAdd     = "grant_add"
+	OperationGrantRemove  = "grant_remove"
+	OperationGrantList    = "grant_list"
+	OperationWatcher      = "watcher_certificate"
+	OperationPolicyShow   = "policy_show"
+	OperationPolicyReload = "policy_reload"
 	// MaxGrantList bounds the grants one grant_list reply carries.
 	MaxGrantList = 200
 	maxPublicKey = 8 << 10
@@ -143,7 +145,7 @@ type Status struct {
 	Certificates       []Certificate     `json:"certificates"`
 	Sessions           []Session         `json:"sessions"`
 	// Features lists what this host supports, sorted. It is "labels", plus
-	// "watchers" when remote_watchers is on.
+	// "keys" when remote_keys is on and "watchers" when remote_watchers is on.
 	Features []string `json:"features"`
 	// Workspace is set only when the request named a key.
 	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
@@ -273,6 +275,53 @@ type Grant struct {
 // MaxGrantList.
 type GrantList struct {
 	Grants []Grant `json:"grants"`
+}
+
+// PolicyRequest shows the remote policy benchd serves, or reloads it from its
+// file. Operators only.
+type PolicyRequest struct {
+	Version   string `json:"version"`
+	Operation string `json:"operation"`
+}
+
+// ParsePolicyRequest accepts exactly the version and policy_show or
+// policy_reload.
+func ParsePolicyRequest(raw []byte) (PolicyRequest, error) {
+	f, ok := fields(raw, []string{"version", "operation"}, nil)
+	if !ok || f["version"] != Version || f["operation"] != OperationPolicyShow && f["operation"] != OperationPolicyReload {
+		return PolicyRequest{}, ErrInvalid
+	}
+	return PolicyRequest{Version: Version, Operation: f["operation"]}, nil
+}
+
+// PolicySummary is the remote policy in force. A key is named by its
+// fingerprint, never its public key line; each key grant carries the ID its
+// certificates name. No slice is null.
+type PolicySummary struct {
+	KeysEnabled     bool                `json:"keys_enabled"`
+	WatchersEnabled bool                `json:"watchers_enabled"`
+	Coordinators    []PolicyCoordinator `json:"coordinators"`
+	Keys            []PolicyKey         `json:"keys"`
+}
+
+type PolicyCoordinator struct {
+	Name          string   `json:"name"`
+	UID           uint32   `json:"uid"`
+	Ceiling       []string `json:"ceiling"`
+	MaxGrantHours uint32   `json:"max_grant_hours"`
+}
+
+type PolicyKey struct {
+	Name        string           `json:"name"`
+	Principal   string           `json:"principal"`
+	Fingerprint string           `json:"fingerprint"`
+	Grants      []PolicyKeyGrant `json:"grants"`
+}
+
+type PolicyKeyGrant struct {
+	GrantID string `json:"grant_id"`
+	Mode    string `json:"mode"`
+	Scope   string `json:"scope"`
 }
 
 // WatchRequest asks for a read-only watcher certificate for PublicKey on Key's

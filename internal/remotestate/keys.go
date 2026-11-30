@@ -30,6 +30,25 @@ func (m Manager) Lookup(fingerprint string) (Caller, bool) {
 	return Caller{Key: k.Name, Principal: k.Principal}, true
 }
 
+// ReloadPolicy serves p from now on, coordinators included, and swaps the
+// cached key-list grants for p's (none with remote_keys off), both under the
+// grant write lock. On an error nothing changes. What p no longer covers is
+// cut by the sweep.
+func (m Manager) ReloadPolicy(p remotepolicy.Policy) error {
+	if m.Policy == nil || m.Grants == nil {
+		return ErrUnavailable
+	}
+	var gs []remotegrant.Grant
+	if m.Keys {
+		gs = remotegrant.KeyListGrants(p, m.now())
+	}
+	grantWrites.Lock()
+	defer grantWrites.Unlock()
+	m.Policy.Store(p)
+	m.Grants.ReplaceKeyList(gs)
+	return nil
+}
+
 // keyWrite is the write grant that lets principal write b: lowest ID first
 // among those c owns. ok is false when there is none.
 func (m Manager) keyWrite(c Caller, b *model.Bench, principal string) (remotegrant.Grant, bool) {

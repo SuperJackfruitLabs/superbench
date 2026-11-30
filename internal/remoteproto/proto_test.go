@@ -256,3 +256,33 @@ func TestGrantAndWatchWireNames(t *testing.T) {
 		t.Errorf("watch credential %s", raw)
 	}
 }
+
+func TestParsePolicyRequestStrict(t *testing.T) {
+	for _, op := range []string{"policy_show", "policy_reload"} {
+		raw := `{"version":"` + Version + `","operation":"` + op + `"}`
+		if r, err := ParsePolicyRequest([]byte(raw)); err != nil || r != (PolicyRequest{Version: Version, Operation: op}) {
+			t.Errorf("%s: %v %v", raw, r, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"version":"` + Version + `","operation":"policy_show","key":"card"}`,
+		`{"version":"` + Version + `","operation":"remote_status"}`,
+		`{"version":"` + Version + `","operation":"policy_show","operation":"policy_reload"}`,
+		`{"version":"` + Version + `"}`,
+		`{"version":"v0","operation":"policy_show"}`,
+		`{"version":"` + Version + `","operation":"policy_show"} {}`,
+	} {
+		if r, err := ParsePolicyRequest([]byte(raw)); !errors.Is(err, ErrInvalid) || r != (PolicyRequest{}) {
+			t.Errorf("%s: accepted %v %v", raw, r, err)
+		}
+	}
+}
+
+func TestPolicyWireNames(t *testing.T) {
+	raw, _ := json.Marshal(PolicySummary{Coordinators: []PolicyCoordinator{{Name: "suite", UID: 990, Ceiling: []string{"board=*"}, MaxGrantHours: 24}},
+		Keys: []PolicyKey{{Name: "alice", Principal: "alice", Fingerprint: "SHA256:a", Grants: []PolicyKeyGrant{{GrantID: testGrant, Mode: "read", Scope: "label:board=a"}}}}})
+	want := `{"keys_enabled":false,"watchers_enabled":false,"coordinators":[{"name":"suite","uid":990,"ceiling":["board=*"],"max_grant_hours":24}],"keys":[{"name":"alice","principal":"alice","fingerprint":"SHA256:a","grants":[{"grant_id":"` + testGrant + `","mode":"read","scope":"label:board=a"}]}]}`
+	if string(raw) != want {
+		t.Errorf("policy summary %s", raw)
+	}
+}

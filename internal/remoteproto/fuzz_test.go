@@ -79,3 +79,25 @@ func FuzzParseWatchRequest(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParsePolicyRequest(f *testing.F) {
+	f.Add([]byte(`{"version":"` + Version + `","operation":"policy_show"}`))
+	f.Add([]byte(`{"version":"` + Version + `","operation":"policy_reload","operation":"policy_show"}`))
+	f.Add([]byte(`{}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		r, err := ParsePolicyRequest(raw)
+		if err != nil {
+			return
+		}
+		if r.Operation != OperationPolicyShow && r.Operation != OperationPolicyReload {
+			t.Fatal("other operation accepted", r)
+		}
+		again, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back, err := ParsePolicyRequest(again); err != nil || back != r {
+			t.Fatal("accepted request does not round-trip", r, back, err)
+		}
+	})
+}

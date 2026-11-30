@@ -1,7 +1,9 @@
 // Package remoteapi serves benchd's /v2/remote/* socket routes: a writer
 // certificate for an operator holding the lease token, remote status for
 // operators and readers, and, while remote_watchers is on, watch grants and
-// read-only watcher certificates for operators and coordinators. The service owns peer authentication; this handler
+// read-only watcher certificates for operators and coordinators, and, while
+// remote_watchers or remote_keys is on, the operator's view and reload of the
+// remote policy. The service owns peer authentication; this handler
 // owns authorization by uid. A lease token read here is passed only to
 // remotestate.Grant and never written to a reply, a log or an audit row.
 package remoteapi
@@ -16,6 +18,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -32,6 +35,9 @@ type Handler struct {
 	Extend             func(fingerprint string, c remoteca.Claims, until time.Time) // registry hook
 	Now                func() time.Time
 	Watchers           bool // remote_watchers is on
+	Keys               bool // remote_keys is on
+	// Reload re-reads the remote policy file for policy_reload; nil refuses it.
+	Reload func() (remotepolicy.Policy, error)
 	// Caller names a uid's role for the grant and watch routes; nil refuses
 	// every uid.
 	Caller func(uid uint32) (remotestate.Caller, bool)
@@ -49,6 +55,8 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, uid uint32, admit
 		h.grants(w, r, uid, admit)
 	case "/v2/remote/watch":
 		h.watch(w, r, uid, admit)
+	case "/v2/remote/policy":
+		h.policy(w, r, uid, admit)
 	default:
 		reply(w, "", 404, nil, "not_found", "unknown endpoint")
 	}
@@ -202,6 +210,9 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		return
 	}
 	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
+	if h.Keys {
+		out.Features = []string{"keys", "labels"}
+	}
 	if h.Watchers {
 		out.Features = append(out.Features, "watchers")
 	}

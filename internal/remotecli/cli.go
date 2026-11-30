@@ -1,7 +1,7 @@
 // Package remotecli is `bench workspace remote-credential`, `remote-status`,
-// `remote-grant` and `remote-watch`: thin clients of benchd's /v2/remote/*
-// socket routes. The lease token is read from --token or BENCH_LEASE_TOKEN,
-// sent only in the request body and never printed.
+// `remote-grant`, `remote-watch` and `remote-policy`: thin clients of
+// benchd's /v2/remote/* socket routes. The lease token is read from --token
+// or BENCH_LEASE_TOKEN, sent only in the request body and never printed.
 package remotecli
 
 import (
@@ -118,6 +118,19 @@ func Run(ctx context.Context, op string, args []string, stdout, stderr io.Writer
 			}
 		}
 		return emit(stdout, c)
+	case "remote-policy":
+		if err := f.Parse(args); err != nil {
+			return err
+		}
+		verbs := map[string]string{"show": remoteproto.OperationPolicyShow, "reload": remoteproto.OperationPolicyReload}
+		if *socket == "" || f.NArg() != 1 || verbs[f.Arg(0)] == "" {
+			return errors.New("usage: bench workspace remote-policy --socket PATH <show|reload>")
+		}
+		s, err := client.Policy(ctx, *socket, remoteproto.PolicyRequest{Operation: verbs[f.Arg(0)]})
+		if err != nil {
+			return err
+		}
+		return emit(stdout, s)
 	}
 	return fmt.Errorf("unknown remote operation %q", op)
 }

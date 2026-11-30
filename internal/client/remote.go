@@ -110,6 +110,24 @@ func WatcherCertificate(ctx context.Context, socket string, r remoteproto.WatchR
 	return c, nil
 }
 
+// Policy shows or reloads benchd's remote policy and returns the policy then
+// in force. A refused reload is a *remoteproto.APIError naming the reason.
+func Policy(ctx context.Context, socket string, r remoteproto.PolicyRequest) (remoteproto.PolicySummary, error) {
+	r.Version = remoteproto.Version
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return remoteproto.PolicySummary{}, err
+	}
+	if _, err := remoteproto.ParsePolicyRequest(raw); err != nil {
+		return remoteproto.PolicySummary{}, err
+	}
+	var s remoteproto.PolicySummary
+	if err := remoteCall(ctx, socket, "/v2/remote/policy", r.Operation, raw, &s); err != nil {
+		return remoteproto.PolicySummary{}, err
+	}
+	return s, nil
+}
+
 func remoteCall(ctx context.Context, socket, path, operation string, raw []byte, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()

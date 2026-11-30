@@ -159,7 +159,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/remotegrant":             {"internal/benchlabels", "internal/remotepolicy"},                    // The grant store; Grant.Covers is the one grant check.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
-				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
+				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
 				"internal/remotecli":               {"internal/client", "internal/remoteproto"},
 				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                // Session-mode leaves of the fixed helper.
 				"internal/remotessh":               {"internal/remoteca", "internal/remoteschema", "internal/remotestate"},                                                                                                                                        // The SSH door; x/crypto/ssh below.
