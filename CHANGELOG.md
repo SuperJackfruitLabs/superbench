@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.4 — 2026-11-30
+
 - Read-only watchers, off by default. With `remote_watchers` on (it requires `remote_access`), an
   operator, or a suite coordinator within its ceiling, adds a grant with `bench workspace
   remote-grant`, and the principal it names gets a 15-minute read certificate with `bench workspace
