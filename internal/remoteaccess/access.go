@@ -87,8 +87,10 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 // until ctx ends. It refuses, before it opens anything, a host that misses a
 // deploy requirement (ErrHost), and it refuses state no earlier start
 // migrated, a grant store it cannot load and leftover scopes it cannot fence.
-// Read certificates are accepted only with remote_watchers on. It returns
-// only after every connection it served has closed.
+// Read certificates are accepted only with remote_watchers on, and only on a
+// host where no other mount exposes the data root: otherwise it logs why and
+// serves writers alone. It returns only after every connection it served
+// has closed.
 func (a *Access) Serve(ctx context.Context) error {
 	a.mu.Lock()
 	if a.serving {
@@ -110,6 +112,14 @@ func (a *Access) Serve(ctx context.Context) error {
 	if err := h.check(a.store); err != nil {
 		closeListener()
 		return err
+	}
+	if a.watchers {
+		if why := h.watchable(a.store.Data); why != "" {
+			log.Printf("remote access: watchers refused, writers still served: %s", why)
+			a.mu.Lock()
+			a.watchers = false // The routes answer watchers_off; no read certificate is accepted.
+			a.mu.Unlock()
+		}
 	}
 	if err := a.store.RequireOperationState(); err != nil {
 		closeListener()

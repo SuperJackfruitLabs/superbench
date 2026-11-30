@@ -861,6 +861,23 @@ directories, with the same checks as `activation.json`; otherwise benchd refuses
 then restart benchd: a changed ceiling is not re-read while it runs. With `remote_watchers` off the
 file is never opened.
 
+<a id="watchers-host-requirement"></a>
+**Watchers need the data root reachable at one place only.** A watcher's session covers
+`/srv/superbench-data` with an empty tmpfs and mounts only its own bench, read-only, back under it;
+every other mount benchd's mount namespace has stays visible to the session. So no other mount may
+show the data root, or any part of it, at a path outside `/srv/superbench-data`, writable or not:
+not a bind mount of the data root or of a directory above it, not the same volume mounted a second
+time, and not an ostree host's `/sysroot` (Fedora CoreOS and IoT keep the physical root there, and
+`/var` is a bind of a directory under it). Through such a mount a watcher, which runs as the payload
+account that owns every bench, could write its bench and read or write every other one. With
+`remote_watchers` on, benchd reads its own `/proc/self/mountinfo` at start; when another mount of the
+data root's filesystem shows the data root outside it, or the table cannot be read, benchd serves
+writers but no watcher, and logs one line naming that mount:
+`remote access: watchers refused, writers still served: /mnt/data is another mount of the data
+root's filesystem and shows /srv/superbench-data outside it; remove it to serve watchers`. The grant
+and watch routes then answer `watchers_off`. The managed layout (its own XFS volume at
+`/srv/superbench-data`, and the unit's own `ReadWritePaths` and `PrivateTmp` mounts) passes.
+
 ```json
 {
   "version": "superbench.remote-policy.v1",

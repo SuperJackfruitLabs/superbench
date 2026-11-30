@@ -128,6 +128,14 @@ routes answer `watchers_off`, no certificate is issued and no policy file is rea
 Watchers also need state schema 32, so migrate before the first start of the new release (see the
 pilot installation guide).
 
+Watchers need the data root reachable at one place only. No other mount may show the data root, or
+part of it, outside its own path: not a bind mount of it or of a directory above it, not the same
+volume mounted twice, not an ostree host's `/sysroot`. A watcher runs as the payload account, which
+owns every bench, so through such a mount it could write its bench and read every other one. With
+`remote_watchers` on, `benchd` checks its mount table at start; if it finds such a mount, or cannot
+read the table, it serves writers but no watcher, the grant and watch routes answer
+`watchers_off`, and one log line names the mount.
+
 ### Grants
 
 Nobody watches without a **grant**: a record that a principal may read some benches. A grant has:

@@ -371,8 +371,12 @@ func (f *fixture) execution(t *testing.T, key string) string {
 	return s.Remote[0].ExecutionID
 }
 
+// meetsMountinfo is one root filesystem, mounted once: no data root has an
+// alias in it.
+const meetsMountinfo = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n"
+
 // meetsRequirements is a host that has every deploy requirement, so tests
 // may keep their roots in the system temporary directory.
 func meetsRequirements() *host {
-	return &host{varTmp: "/", devShm: "/", mountSetattr: func() error { return nil }}
+	return &host{varTmp: "/", devShm: "/", mountSetattr: func() error { return nil }, mountinfo: func() ([]byte, error) { return []byte(meetsMountinfo), nil }}
 }

@@ -16,7 +16,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   archive, reclaim, transfer or certificate expiry cuts a watcher within about a second; release, stop
   and stop_admin do not. A bench takes at most 8 watcher sessions, counted apart from writers. A
   watcher sees the whole workspace root. Coordinator ceilings live in the optional root-owned
-  `/etc/superbench/remote-policy.json`, read at start.
+  `/etc/superbench/remote-policy.json`, read at start. Watchers need the data root reachable at one
+  place only: with `remote_watchers` on, benchd checks its mount table at start and, when another
+  mount (a bind of the data root or of a directory above it, the volume mounted twice, an ostree
+  `/sysroot`) shows the data root elsewhere, serves writers but no watcher and logs one line naming
+  that mount.
 - Workspace labels: `--label key=value` on `create` and `recover`, up to 8, immutable. A label grant
   covers every workspace with the label.
 - `bench workspace remote-status` sessions show `access`, `grant_id` and `principal`.
