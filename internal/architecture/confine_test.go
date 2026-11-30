@@ -141,6 +141,10 @@ func TestSessionReachesPayloadUIDOnlyThroughDropCredentials(t *testing.T) {
 			t.Fatalf("the session no longer gets its own %s", shared)
 		}
 	}
+	// FR-SB-1: a watcher's session, and only a watcher's, has its own network.
+	if strings.Count(namespace, "isolateNetwork()") != 1 || !strings.Contains(namespace, "flags |= syscall.MS_RDONLY\n\t\tif err := isolateNetwork(); err != nil {") || !strings.Contains(read("internal/payloadsession/network_linux.go"), "syscall.Unshare(syscall.CLONE_NEWNET)") {
+		t.Fatal("a read session must enter its own network namespace, in Enter's read-only branch")
+	}
 	if strings.Count(pidns, "syscall.ForkExec(") != 2 || strings.Count(pidns, "syscall.Exec(") != 0 {
 		t.Fatal("payloadsession forks exactly PID 1 and the target")
 	}

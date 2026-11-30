@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/pkg/sftp"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadsession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadwire"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesftp"
 )
@@ -65,6 +67,7 @@ func TestInstalledWatchSessionFixture(t *testing.T) {
 	}
 	t.Log("WATCH_SFTP_WRITE_FAILS")
 	f.proveWriterStillWritable()
+	f.proveWatcherNoNetwork()
 }
 
 func (f *fixture) benchRoot() string { return filepath.Join(f.p.DataRoot, "benches", "example") }
@@ -376,4 +379,111 @@ func (f *fixture) proveWriterStillWritable() {
 		t.Fatalf("the writer's file is missing: %v", err)
 	}
 	t.Log("WRITER_SESSION_STILL_WRITABLE")
+}
+
+// networkProbe reports, from inside a session, its network namespace, whether
+// it reaches this test's TCP listener on 127.0.0.1, its abstract Unix socket
+// and a Unix socket file in the bench, which links are up, and whether its own
+// loopback works.
+const networkProbe = `echo "NETNS=$(readlink /proc/self/ns/net)"
+python3 -I -c '
+import fcntl, socket, struct, sys
+def reach(family, address):
+    s = socket.socket(family, socket.SOCK_STREAM)
+    s.settimeout(5)
+    try:
+        s.connect(address)
+        return "reached " + s.recv(16).decode().strip()
+    except OSError as e:
+        return "refused " + (e.strerror or type(e).__name__)
+    finally:
+        s.close()
+print("TCP=" + reach(socket.AF_INET, ("127.0.0.1", int(sys.argv[1]))))
+print("ABSTRACT=" + reach(socket.AF_UNIX, "\0" + sys.argv[2]))
+print("PATH_SOCKET=" + reach(socket.AF_UNIX, sys.argv[3]))
+d = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+flags = lambda n: struct.unpack("16sH", fcntl.ioctl(d, 0x8913, struct.pack("16sH22x", n.encode(), 0))[:18])[1]
+print("UP=" + ",".join(sorted(n for _, n in socket.if_nameindex() if flags(n) & 1)))
+l = socket.socket()
+l.bind(("127.0.0.1", 0))
+l.listen(1)
+socket.create_connection(l.getsockname(), timeout=5).close()
+print("LOOPBACK=works")
+' PORT NAME probe.sock 2>&1`
+
+// proveWatcherNoNetwork: a read session has a network namespace of its own
+// with only loopback up, so a TCP listener on this test's 127.0.0.1 and an
+// abstract Unix socket bound here are out of its reach; a writer session on
+// the same bench reaches both. A Unix socket file in the bench is reported,
+// not asserted: a read-only mount does not stop connect().
+func (f *fixture) proveWatcherNoNetwork() {
+	t := f.t
+	own, err := os.Readlink("/proc/self/ns/net")
+	must(t, err)
+	must(t, payloadsession.LoopbackUp()) // This test's private namespace (namespaceGuard).
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	abstract := "superbench-watch-probe-" + randomID(t)
+	unix, err := net.Listen("unix", "@"+abstract)
+	must(t, err)
+	socketFile := filepath.Join(f.benchRoot(), "probe.sock")
+	file, err := net.Listen("unix", socketFile)
+	must(t, err)
+	must(t, os.Chmod(socketFile, 0777))
+	defer func() {
+		closeListeners(tcp, unix, file) // Closing the file listener removes probe.sock.
+		if _, err := os.Lstat(socketFile); !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(socketFile)
+		}
+	}()
+	for _, l := range []net.Listener{tcp, unix, file} {
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("HOSTNET\n"))
+				_ = c.Close()
+			}
+		}()
+	}
+	port := fmt.Sprint(tcp.Addr().(*net.TCPAddr).Port)
+	probe := func(access string) map[string]string {
+		in, out, errOut := f.pipe(), f.pipe(), f.pipe()
+		command := strings.Replace(networkProbe, "' PORT NAME ", "' "+port+" "+abstract+" ", 1)
+		s := f.launch(payloadwire.SessionRequest{Mode: "exec", Command: command, Access: access}, []*os.File{in[0], out[1], errOut[1]})
+		closeFiles(in[0], out[1], errOut[1], in[1])
+		go func() { _, _ = io.Copy(io.Discard, errOut[0]) }()
+		raw, _ := io.ReadAll(out[0])
+		if control := s.controlOutput(); control != payloadwire.ExecReached {
+			t.Fatalf("%s probe control socket: %q\nhelper: %s", access, control, s.helperErr())
+		}
+		if err := s.wait(); err != nil {
+			t.Fatalf("%s probe exit: %v\n%s", access, err, raw)
+		}
+		t.Logf("%s session network:\n%s", access, raw)
+		seen := map[string]string{}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if key, value, ok := strings.Cut(line, "="); ok {
+				seen[key] = value
+			}
+		}
+		return seen
+	}
+	watcher, writer := probe("read"), probe("write")
+	if watcher["NETNS"] == "" || watcher["NETNS"] == own || !strings.HasPrefix(watcher["TCP"], "refused ") || !strings.HasPrefix(watcher["ABSTRACT"], "refused ") || watcher["UP"] != "lo" || watcher["LOOPBACK"] != "works" {
+		t.Fatalf("the watcher's session shares a network (test namespace %s): %v", own, watcher)
+	}
+	if writer["NETNS"] != own || writer["TCP"] != "reached HOSTNET" || writer["ABSTRACT"] != "reached HOSTNET" {
+		t.Fatalf("the writer's session lost the host network (test namespace %s): %v", own, writer)
+	}
+	t.Logf("a Unix socket file in the bench: watcher %s, writer %s", watcher["PATH_SOCKET"], writer["PATH_SOCKET"])
+	t.Log("WATCHER_NO_NETWORK")
+}
+
+func closeListeners(ls ...net.Listener) {
+	for _, l := range ls {
+		_ = l.Close()
+	}
 }

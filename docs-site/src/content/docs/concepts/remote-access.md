@@ -96,8 +96,8 @@ shell open across a release.
 
 ## Egress
 
-A session has the same network access a supervised run has, and supervised runs have no network
-isolation today. Remote access adds a way in; it does not add or remove any restriction on what the
+A writer's session has the same network access a supervised run has, and supervised runs have no
+network isolation today. A watcher's session has no network (see Watchers below). Remote access adds a way in; it does not add or remove any restriction on what the
 bench can reach.
 
 ## Audit and status
@@ -116,7 +116,8 @@ rows, for one key or for all of them.
 
 A **watcher** looks at a bench without holding its lease. It can run commands such as `git log`,
 `ls` and `cat`, open a shell and read over SFTP, and it cannot write: the session is read-only at
-the kernel, so a write fails whatever the command is. It is for a person or a tool that needs to see
+the kernel, so a write fails whatever the command is. It also has no network, so it cannot ask a
+service on the host to write for it. It is for a person or a tool that needs to see
 what an agent is doing, not for changing it.
 
 ### Turning it on
@@ -209,6 +210,12 @@ A watcher session is the writer session with one fixed difference: its bench is 
 temporary directory are a private `/tmp`, and git runs with `GIT_OPTIONAL_LOCKS=0` so that
 `git status` does not try to write. A watcher never sees another bench.
 
+A watcher's session has its own network namespace with only loopback up. It reaches no service
+that listens on the host's loopback or on an abstract Unix socket: not another bench's, and not a
+writer's on the same bench, which could otherwise write for it. A Unix socket that has a file is
+another matter: a read-only mount does not stop a connection to it, so a watcher can still connect
+to a socket file in its own bench, or one elsewhere that the payload account may open.
+
 **A watcher sees the whole workspace root, not only the checked-out files.** That includes the
 runtime homes and any file the agent left there. Grant watching only to people who may read all of
 it.
@@ -246,7 +253,10 @@ These are documented follow-ups, not built:
 
 - A supervised run shares the host's process view, so it can still reach a live session's bench
   through `/proc` and ptrace. The reverse direction is closed; this one is not.
-- Abstract Unix sockets and loopback networking are shared by processes of the same user.
+- A writer's session and every supervised run share abstract Unix sockets and loopback networking
+  with the payload account's other processes on the host. A watcher's session does not: it has its
+  own network namespace. Neither a writer nor a watcher is kept from a Unix socket file it can
+  open, such as one an agent's process created in the bench.
 - There is no per-bench connection cap, no per-source limit before authentication and no rate
   limiting. The listener serves the fleet address only; these are needed before a public one.
 - Session limits are not configurable yet. A bench takes at most 8 writer sessions at once, a fixed

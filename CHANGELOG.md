@@ -10,7 +10,9 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   operator, or a suite coordinator within its ceiling, adds a grant with `bench workspace
   remote-grant`, and the principal it names gets a 15-minute read certificate with `bench workspace
   remote-watch`. A watcher can run commands and read over SFTP but cannot write: the session is
-  read-only at the kernel. No lease is needed. Removing the grant, its expiry, a narrowed ceiling,
+  read-only at the kernel, and it has no network: its session has its own network namespace with
+  only loopback up, so it reaches no service on the host's loopback or abstract Unix sockets, a
+  writer's included. No lease is needed. Removing the grant, its expiry, a narrowed ceiling,
   archive, reclaim, transfer or certificate expiry cuts a watcher within about a second; release, stop
   and stop_admin do not. A bench takes at most 8 watcher sessions, counted apart from writers. A
   watcher sees the whole workspace root. Coordinator ceilings live in the optional root-owned

@@ -47,7 +47,8 @@ var sharedTmp = map[string]string{
 // The caller must exec from this goroutine. bench is the pinned, verified
 // workspace root; no step resolves a name an unprivileged user can change.
 // readOnly (a watcher's frame) also makes the bench mount read-only, which the
-// payload, with no CAP_SYS_ADMIN and no user namespace, cannot undo.
+// payload, with no CAP_SYS_ADMIN and no user namespace, cannot undo, and
+// gives the thread a network namespace with only loopback (isolateNetwork).
 func Enter(p payloadpolicy.Policy, key string, bench *os.File, readOnly bool) error {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" || p.Validate() != nil || !benchKey.MatchString(key) || bench == nil {
 		return ErrSession
@@ -135,9 +136,14 @@ func Enter(p payloadpolicy.Policy, key string, bench *os.File, readOnly bool) er
 	}
 	// Exactly nosuid,nodev (and rdonly for a watcher): a host noexec on the data
 	// filesystem is dropped, as for supervised runs, so the bench's tools run.
+	// A watcher also gets a network of its own with only loopback, so no
+	// local service (a writer's included) can write for it.
 	flags := uintptr(syscall.MS_REMOUNT | syscall.MS_BIND | syscall.MS_NOSUID | syscall.MS_NODEV)
 	if readOnly {
 		flags |= syscall.MS_RDONLY
+		if err := isolateNetwork(); err != nil {
+			return err
+		}
 	}
 	if err := syscall.Mount("", fdPath(mounted), "", flags, ""); err != nil {
 		return errors.Join(ErrSession, err)

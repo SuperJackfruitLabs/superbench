@@ -68,7 +68,8 @@ sudo, and a sudo caller cannot select another policy. See
   is bounded only by the state directory being 0700 and owned by the daemon account.
 - **Remote sessions are not isolation of untrusted code.** A session sees only its bench, but a
   supervised run on the same host can still reach a live session through `/proc` and ptrace, and
-  same-user abstract sockets and loopback are shared. There is no connection cap or rate limit yet.
+  same-user abstract sockets and loopback are shared with writer sessions. A watcher's session has
+  its own network namespace, but it can still connect to a Unix socket file it can open. There is no connection cap or rate limit yet.
 - **Cooperative leases do not fence anything.** A shell or editor opened after `bench lease` is
   outside SuperBench's control. Only `run` and `setup` create supervised scopes.
 - **No automatic lease expiry.** A crashed holder keeps its lease until someone inspects it.
