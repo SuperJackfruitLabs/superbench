@@ -227,9 +227,11 @@ temporary directory are a private `/tmp`, and git runs with `GIT_OPTIONAL_LOCKS=
 
 A watcher's session has its own network namespace with only loopback up. It reaches no service
 that listens on the host's loopback or on an abstract Unix socket: not another bench's, and not a
-writer's on the same bench, which could otherwise write for it. A Unix socket that has a file is
-another matter: a read-only mount does not stop a connection to it, so a watcher can still connect
-to a socket file in its own bench, or one elsewhere that the payload account may open.
+writer's on the same bench, which could otherwise write for it. A read-only mount alone does not
+stop a connection to a Unix socket that has a file, so a watcher's session also cannot create a
+Unix socket at all (its seccomp filter refuses `socket` with `AF_UNIX`): it reaches no socket file,
+neither one an agent's process created in the bench nor a host service's under `/run`. Pipes,
+`socketpair`, the session's own SSH channel and SFTP are unaffected.
 
 **A watcher sees the whole workspace root, not only the checked-out files.** That includes the
 runtime homes and any file the agent left there. Grant watching only to people who may read all of
@@ -270,8 +272,8 @@ These are documented follow-ups, not built:
   through `/proc` and ptrace. The reverse direction is closed; this one is not.
 - A writer's session and every supervised run share abstract Unix sockets and loopback networking
   with the payload account's other processes on the host. A watcher's session does not: it has its
-  own network namespace. Neither a writer nor a watcher is kept from a Unix socket file it can
-  open, such as one an agent's process created in the bench.
+  own network namespace and cannot create a Unix socket. A writer is not kept from a Unix socket
+  file it can open, such as one under `/run`.
 - There is no per-bench connection cap, no per-source limit before authentication and no rate
   limiting. The listener serves the fleet address only; these are needed before a public one.
 - Session limits are not configurable yet. A bench takes at most 8 writer sessions at once, a fixed

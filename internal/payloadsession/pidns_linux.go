@@ -39,8 +39,10 @@ const (
 )
 
 // Handoff carries what the namespace hides from PID 1 (the layout's paths)
-// and what the root stage already decided and verified.
+// and what the root stage already decided and verified. Read is set by Run
+// from Enter alone: true only after a watcher's Enter.
 type Handoff struct {
+	Read        bool
 	Path        string
 	Argv, Env   []string
 	PTY         bool
@@ -59,7 +61,7 @@ func Run(fds []*os.File, pinned *os.File, h Handoff, uid, gid uint32, release fu
 	if err := syscall.Fstat(int(pinned.Fd()), &st); err != nil {
 		return errors.Join(ErrSession, err)
 	}
-	h.Device, h.Ino = st.Dev, st.Ino
+	h.Device, h.Ino, h.Read = st.Dev, st.Ino, enteredRead
 	if err := release(); err != nil {
 		return err
 	}
@@ -156,7 +158,9 @@ func Begin() (Handoff, error) {
 	if _, err := io.ReadFull(reader, raw); err != nil || length > maxHandoff || json.Unmarshal(raw, &h) != nil {
 		return h, errors.Join(ErrSession, err)
 	}
-	if !fixedTarget(h) || !filepath.IsAbs(h.Directory) {
+	// The watcher environment (GIT_OPTIONAL_LOCKS=0) and Read both come from
+	// the frame's one Access field, through Enter: they must agree.
+	if !fixedTarget(h) || !filepath.IsAbs(h.Directory) || h.Read != slices.Contains(h.Env, "GIT_OPTIONAL_LOCKS=0") {
 		return Handoff{}, ErrSession
 	}
 	if err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "hidepid=2"); err != nil {
@@ -199,14 +203,15 @@ func Init(h Handoff, verify func() error) error {
 	// ptrace PID 1 or read its descriptors. The drop changed credentials,
 	// which clears the parent-death signal: set it again, then make sure the
 	// root stage did not exit in between (it holds the handoff open until it
-	// exits). Then the session filter: no user namespace, no setns.
+	// exits). Then the session filter: no user namespace, no setns, and for a
+	// watcher no AF_UNIX socket.
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
 		return errors.Join(ErrSession, errno)
 	}
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_PDEATHSIG, uintptr(syscall.SIGKILL), 0); errno != 0 {
 		return errors.Join(ErrSession, errno)
 	}
-	if err := payloadconfine.InstallSession(); err != nil {
+	if err := payloadconfine.InstallSession(h.Read); err != nil {
 		return errors.Join(ErrSession, err)
 	}
 	var probe [1]byte

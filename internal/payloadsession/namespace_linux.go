@@ -153,8 +153,15 @@ func Enter(p payloadpolicy.Policy, key string, bench *os.File, readOnly bool) er
 			return errors.Join(ErrSession, err)
 		}
 	}
-	return verify(p, key, pinned, roots, mounted, readOnly)
+	if err := verify(p, key, pinned, roots, mounted, readOnly); err != nil {
+		return err
+	}
+	enteredRead = readOnly // Run hands it to PID 1, which installs a watcher's filter.
+	return nil
 }
+
+// enteredRead is set by a successful Enter, true only for a watcher's frame.
+var enteredRead bool
 
 // tmpfs mounts a fresh tmpfs over the verified physical directory at path,
 // through its descriptor, and returns the new tmpfs root found again by path.

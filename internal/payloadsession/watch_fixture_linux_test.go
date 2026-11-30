@@ -382,14 +382,18 @@ func (f *fixture) proveWriterStillWritable() {
 }
 
 // networkProbe reports, from inside a session, its network namespace, whether
-// it reaches this test's TCP listener on 127.0.0.1, its abstract Unix socket
-// and a Unix socket file in the bench, which links are up, and whether its own
-// loopback works.
+// it reaches this test's TCP listener on 127.0.0.1, its abstract Unix socket,
+// a Unix socket file in the bench and one under /run, which links are up,
+// whether its own loopback and a socketpair work, and who it is.
 const networkProbe = `echo "NETNS=$(readlink /proc/self/ns/net)"
+id >/dev/null && echo "ID=$(id -u)"
 python3 -I -c '
 import fcntl, socket, struct, sys
 def reach(family, address):
-    s = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        s = socket.socket(family, socket.SOCK_STREAM)
+    except OSError as e:
+        return "refused " + (e.strerror or type(e).__name__)
     s.settimeout(5)
     try:
         s.connect(address)
@@ -401,6 +405,10 @@ def reach(family, address):
 print("TCP=" + reach(socket.AF_INET, ("127.0.0.1", int(sys.argv[1]))))
 print("ABSTRACT=" + reach(socket.AF_UNIX, "\0" + sys.argv[2]))
 print("PATH_SOCKET=" + reach(socket.AF_UNIX, sys.argv[3]))
+print("RUN_SOCKET=" + reach(socket.AF_UNIX, "/run/superbench-watch-probe.sock"))
+a, b = socket.socketpair()
+a.sendall(b"x")
+print("SOCKETPAIR=" + ("works" if b.recv(1) == b"x" else "broken"))
 d = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 flags = lambda n: struct.unpack("16sH", fcntl.ioctl(d, 0x8913, struct.pack("16sH22x", n.encode(), 0))[:18])[1]
 print("UP=" + ",".join(sorted(n for _, n in socket.if_nameindex() if flags(n) & 1)))
@@ -413,9 +421,11 @@ print("LOOPBACK=works")
 
 // proveWatcherNoNetwork: a read session has a network namespace of its own
 // with only loopback up, so a TCP listener on this test's 127.0.0.1 and an
-// abstract Unix socket bound here are out of its reach; a writer session on
-// the same bench reaches both. A Unix socket file in the bench is reported,
-// not asserted: a read-only mount does not stop connect().
+// abstract Unix socket bound here are out of its reach (WATCHER_NO_NETWORK).
+// Its filter refuses AF_UNIX sockets, so neither a socket file in its bench
+// nor a world-connectable one under /run is reachable either, which a
+// read-only mount alone does not stop (WATCHER_NO_UNIX_CONNECT). A writer
+// session on the same bench reaches all four.
 func (f *fixture) proveWatcherNoNetwork() {
 	t := f.t
 	own, err := os.Readlink("/proc/self/ns/net")
@@ -430,13 +440,25 @@ func (f *fixture) proveWatcherNoNetwork() {
 	file, err := net.Listen("unix", socketFile)
 	must(t, err)
 	must(t, os.Chmod(socketFile, 0777))
+	// A private /run (this test's mount namespace) with a world-connectable
+	// socket, as a host service's would be.
+	must(t, syscall.Mount("tmpfs", "/run", "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0755,size=1m"))
+	defer func() {
+		if err := syscall.Unmount("/run", syscall.MNT_DETACH); err != nil {
+			t.Error(err)
+		}
+	}()
+	runSocket, err := net.Listen("unix", "/run/superbench-watch-probe.sock")
+	must(t, err)
+	must(t, os.Chmod("/run/superbench-watch-probe.sock", 0777))
+	defer runSocket.Close()
 	defer func() {
 		closeListeners(tcp, unix, file) // Closing the file listener removes probe.sock.
 		if _, err := os.Lstat(socketFile); !errors.Is(err, os.ErrNotExist) {
 			_ = os.Remove(socketFile)
 		}
 	}()
-	for _, l := range []net.Listener{tcp, unix, file} {
+	for _, l := range []net.Listener{tcp, unix, file, runSocket} {
 		go func() {
 			for {
 				c, err := l.Accept()
@@ -478,8 +500,15 @@ func (f *fixture) proveWatcherNoNetwork() {
 	if writer["NETNS"] != own || writer["TCP"] != "reached HOSTNET" || writer["ABSTRACT"] != "reached HOSTNET" {
 		t.Fatalf("the writer's session lost the host network (test namespace %s): %v", own, writer)
 	}
-	t.Logf("a Unix socket file in the bench: watcher %s, writer %s", watcher["PATH_SOCKET"], writer["PATH_SOCKET"])
 	t.Log("WATCHER_NO_NETWORK")
+	payload := fmt.Sprint(f.p.PayloadUID)
+	if !strings.HasPrefix(watcher["PATH_SOCKET"], "refused ") || !strings.HasPrefix(watcher["RUN_SOCKET"], "refused ") || watcher["SOCKETPAIR"] != "works" || watcher["ID"] != payload {
+		t.Fatalf("the watcher's session reached a Unix socket file: %v", watcher)
+	}
+	if writer["PATH_SOCKET"] != "reached HOSTNET" || writer["RUN_SOCKET"] != "reached HOSTNET" || writer["SOCKETPAIR"] != "works" || writer["ID"] != payload {
+		t.Fatalf("the writer's session lost a Unix socket file: %v", writer)
+	}
+	t.Log("WATCHER_NO_UNIX_CONNECT")
 }
 
 func closeListeners(ls ...net.Listener) {
