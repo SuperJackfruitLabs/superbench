@@ -136,6 +136,12 @@ owns every bench, so through such a mount it could write its bench and read ever
 read the table, it serves writers but no watcher, the grant and watch routes answer
 `watchers_off`, and one log line names the mount.
 
+Two limits of that check, which are host requirements too. It runs only at start: a bind or mount
+made later reaches every later watcher session, so after changing mounts, restart `benchd`. And it
+compares device numbers, so it does not detect a view of the data under another device: a bindfs or
+other FUSE mount, an overlayfs with the data root or a directory above it in a layer, an NFS or
+virtiofs re-export of it, or a loop or snapshot mount of its volume. Do not make one.
+
 ### Grants
 
 Nobody watches without a **grant**: a record that a principal may read some benches. A grant has:
@@ -228,10 +234,12 @@ temporary directory are a private `/tmp`, and git runs with `GIT_OPTIONAL_LOCKS=
 A watcher's session has its own network namespace with only loopback up. It reaches no service
 that listens on the host's loopback or on an abstract Unix socket: not another bench's, and not a
 writer's on the same bench, which could otherwise write for it. A read-only mount alone does not
-stop a connection to a Unix socket that has a file, so a watcher's session also cannot create a
-Unix socket at all (its seccomp filter refuses `socket` with `AF_UNIX`): it reaches no socket file,
-neither one an agent's process created in the bench nor a host service's under `/run`. Pipes,
-`socketpair`, the session's own SSH channel and SFTP are unaffected.
+stop a connection to a Unix socket that has a file, so a watcher's session cannot create one that
+could: its seccomp filter refuses `socket` with `AF_UNIX` or `AF_VSOCK` (vsock ignores the network
+namespace), and allows `socketpair` only for an `AF_UNIX` stream pair, which cannot be pointed at a
+name. So it reaches no socket file, stream or datagram, neither one an agent's process created in
+the bench nor a host service's under `/run` or `/dev/log`. Pipes, stream socketpairs, the session's
+own SSH channel and SFTP are unaffected.
 
 **A watcher sees the whole workspace root, not only the checked-out files.** That includes the
 runtime homes and any file the agent left there. Grant watching only to people who may read all of
@@ -272,7 +280,7 @@ These are documented follow-ups, not built:
   through `/proc` and ptrace. The reverse direction is closed; this one is not.
 - A writer's session and every supervised run share abstract Unix sockets and loopback networking
   with the payload account's other processes on the host. A watcher's session does not: it has its
-  own network namespace and cannot create a Unix socket. A writer is not kept from a Unix socket
+  own network namespace and no Unix socket that can reach a name. A writer is not kept from a Unix socket
   file it can open, such as one under `/run`.
 - There is no per-bench connection cap, no per-source limit before authentication and no rate
   limiting. The listener serves the fleet address only; these are needed before a public one.

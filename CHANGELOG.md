@@ -11,8 +11,9 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   remote-grant`, and the principal it names gets a 15-minute read certificate with `bench workspace
   remote-watch`. A watcher can run commands and read over SFTP but cannot write: the session is
   read-only at the kernel, and it has no network: its session has its own network namespace with
-  only loopback up, and its seccomp filter refuses `AF_UNIX` sockets, so it reaches no local service:
-  none on the host's loopback, an abstract socket or a socket file, a writer's included. No lease is
+  only loopback up, and its seccomp filter refuses `AF_UNIX` and `AF_VSOCK` sockets and every
+  `socketpair` but an `AF_UNIX` stream pair, so it reaches no local service: none on the host's
+  loopback, an abstract socket or a stream or datagram socket file, a writer's included. No lease is
   needed. Removing the grant, its expiry, a narrowed ceiling,
   archive, reclaim, transfer or certificate expiry cuts a watcher within about a second; release, stop
   and stop_admin do not. A bench takes at most 8 watcher sessions, counted apart from writers. A

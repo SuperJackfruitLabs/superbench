@@ -887,6 +887,11 @@ writers but no watcher, and logs one line naming that mount:
 root's filesystem and shows /srv/superbench-data outside it; remove it to serve watchers`. The grant
 and watch routes then answer `watchers_off`. The managed layout (its own XFS volume at
 `/srv/superbench-data`, and the unit's own `ReadWritePaths` and `PrivateTmp` mounts) passes.
+The check runs only at start: a mount made later reaches every later watcher session, so after
+changing mounts, restart benchd. It compares device numbers, so it does not detect a view of the
+data under another device (a bindfs or other FUSE mount, an overlayfs with the data root or a
+directory above it in a layer, an NFS or virtiofs re-export, a loop or snapshot mount of the
+volume); such a view is forbidden all the same.
 
 ```json
 {
