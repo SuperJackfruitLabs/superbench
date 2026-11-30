@@ -508,6 +508,37 @@ at its next start. Leave `activation.json` as it is: turning `remote_access` on
 is a separate choice ([Activation](#activation)). After this step the upgrade is
 one-way; see Rollback above.
 
+**From v0.0.3: migrate the state to schema 32 before the first start.** This is required on every
+activated host, whether or not you will turn `remote_watchers` on. This revision adds state schema
+32 (v0.0.3 is at 31), and an activated benchd never migrates: after the binaries are replaced it
+refuses to start with `activated paths need state migrated by a start without them: unsupported
+state schema 31 (expected 32)`. Do the steps in this order:
+
+1. Stop the unit: `systemctl stop superbench.service`.
+2. Back up the state: `cp -a /var/lib/superbench/state
+   /var/lib/superbench-upgrade/<previous-revision>-state`.
+3. Install the new executables with `install.py --upgrade`, as above. Install `bench-payload` and
+   `benchd` together: the session frame is now version 2 and an older `bench-payload` refuses it.
+4. Migrate as the service account:
+
+```sh
+sudo -u superbench /usr/local/bin/bench migrate \
+  --state /var/lib/superbench/state --data /srv/superbench-data
+# {"migration":"complete"}
+```
+
+5. Start the unit: `systemctl start superbench.service`.
+
+The step is additive (it adds the grant, watch scope and label tables) and opens no socket. Leave
+`activation.json` as it is: turning `remote_watchers` on is a separate choice ([Activation](#activation)).
+
+**Rollback across schema 32.** After `bench migrate` or the first start on schema 32 the upgrade is
+one-way: v0.0.3 refuses the state with `unsupported state schema 32 (expected 31)`. To go back, stop
+the unit, restore the pre-32 state backup from step 2, and reinstall the v0.0.3 executables with the
+`--backup` made by the upgrade. Everything recorded since the backup is lost, and that includes
+every grant and every watch audit row, because the older schema has no table for them. Restore it
+only when nothing has run on the new build; otherwise roll forward.
+
 ### Indexed storage
 
 `--storage` sets up the storage the Fresh payload layout needs. The payload
@@ -735,7 +766,7 @@ managed readiness or proof that a previous execution has stopped.
 benchd reads the default-off v2 switches only from
 `/etc/superbench/activation.json`. No request, environment variable, `benchd.env`
 entry or command-line flag can set them. The file is a JSON object with the exact
-version, any of six switches, each a literal `true` or `false`, and two
+version, any of seven switches, each a literal `true` or `false`, and two
 settings:
 
 ```json
@@ -746,7 +777,8 @@ settings:
   "receipt_lookup": false,
   "cancellation": false,
   "registration_observation": false,
-  "remote_access": false
+  "remote_access": false,
+  "remote_watchers": false
 }
 ```
 
@@ -758,6 +790,7 @@ settings:
 | `cancellation` | v2 `cancel` and the operation reconciler ([cancellation](operation-cancellation.md)) |
 | `registration_observation` | `POST /v2/registrations/observe` |
 | `remote_access` | The certificate-only SSH listener on `remote_fleet_address`, the `/v2/remote/*` socket routes and `bench-sftp` sessions (the "Remote access" docs page). Off, benchd opens no TCP listener. |
+| `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off`, no policy file is read and no watcher table is touched. |
 
 | Setting | Means |
 | --- | --- |
@@ -784,6 +817,7 @@ the socket, and refuses a file that breaks one:
 | `registration_observation` | `fresh_payload` | Observation reads only a Fresh payload tree. |
 | `fresh_reclaim_idle_hours` | `fresh_payload` | Only Fresh benches are reclaimed. Present without it, the file is refused. |
 | `remote_access` | `fresh_payload` and `remote_fleet_address` | Sessions run in the Fresh payload layout. The address is refused without `remote_access`. |
+| `remote_watchers` | `remote_access` | Watchers use the remote listener and the CA. Refused without it. |
 | `receipt_lookup`, `cancellation` | nothing | |
 
 So the registered launch, which needs all five, sets every switch to `true`, and
@@ -812,10 +846,45 @@ The fleet address itself need not exist yet: benchd binds it with `IP_FREEBIND` 
 up, and serves it from the moment it arrives. The unit needs no ordering on the tailnet. A bind
 error for any other reason, such as the address already in use, still stops benchd.
 
+<a id="remote-watchers-policy"></a>
+**Watchers and the coordinator ceiling file.** With `remote_watchers` on, benchd reads
+`/etc/superbench/remote-policy.json` once at start. It is optional: a missing file means no suite
+coordinator, and only an operator can add grants. When present it must be a single-link regular
+file of at most 64 KiB, owned by root:root with mode 0644 (not group- or world-writable), under root-owned
+directories, with the same checks as `activation.json`; otherwise benchd refuses to start. Edit it,
+then restart benchd: a changed ceiling is not re-read while it runs. With `remote_watchers` off the
+file is never opened.
+
+```json
+{
+  "version": "superbench.remote-policy.v1",
+  "coordinators": [
+    {"name": "pipeline", "uid": 994, "ceiling": ["board=*", "card=card_ABC123"], "max_grant_hours": 24}
+  ]
+}
+```
+
+- `name` is lowercase letters, digits and `-`, up to 32 characters, and unique. `uid` is the
+  coordinator's uid on benchd's socket, unique, greater than 0.
+- `ceiling` is 1 to 32 label selectors, `key=value` or `key=*` for any value. A coordinator may
+  grant watching only on workspaces whose labels it set itself and that match a selector, on key and
+  value.
+- `max_grant_hours` is optional: 1 to 168, default 24. A coordinator's grant must expire within it.
+- Unknown keys are refused, so `keys` and `issuers` (later milestones) are not accepted yet.
+- Coordinator grants bind by `name`. Renaming a coordinator, or changing its uid, re-scopes its label
+  grants; a bench-scope grant it made fails closed. Operator grants are unaffected.
+
 **Schema 31.** Remote access comes with state schema 31, and the upgrade to it is required on
 every activated host, with remote access on or off: run `bench migrate` with the unit stopped
 before the first start, as [From v0.0.2](#upgrade-the-executables) describes. Once the state is
 current, adding `remote_access` and `remote_fleet_address` needs only a restart.
+
+**Schema 32.** Watchers come with state schema 32, which adds the grant, watch scope and workspace
+label tables. The upgrade to it is a one-time migration on **every activated host, even with every
+flag off**: an activated benchd never migrates, so without it benchd refuses to start. With the
+flags off no new table is read and no new code path runs; the cost is the one migration step. See
+[From v0.0.3](#upgrade-the-executables). Once the state is current, adding `remote_watchers` needs
+only a restart.
 
 While `fresh_payload` is on, benchd refuses a v1 `create` or `recover` before any
 bench effect (no creation intent, allocation or bench record), with `409 conflict`
@@ -839,7 +908,7 @@ and the daemon behaves exactly as without this feature. benchd runs as the
 installer creates it with mode 0755). If it cannot, benchd cannot tell whether
 the file exists and refuses to start. At start
 benchd logs one line with the effective switches, for example
-`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=-`
+`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false`
 (with `fresh_payload` on and the setting omitted, `fresh_reclaim_idle=24h0m0s`).
 
 **Existing non-Fresh workspaces.** `fresh_payload` changes only new v2 `create`

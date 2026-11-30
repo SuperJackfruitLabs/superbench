@@ -6,6 +6,28 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Read-only watchers, off by default. With `remote_watchers` on (it requires `remote_access`), an
+  operator, or a suite coordinator within its ceiling, adds a grant with `bench workspace
+  remote-grant`, and the principal it names gets a 15-minute read certificate with `bench workspace
+  remote-watch`. A watcher can run commands and read over SFTP but cannot write: the session is
+  read-only at the kernel. No lease is needed. Removing the grant, its expiry, a narrowed ceiling,
+  archive, reclaim, transfer or certificate expiry cuts a watcher within about a second; release, stop
+  and stop_admin do not. A bench takes at most 8 watcher sessions, counted apart from writers. A
+  watcher sees the whole workspace root. Coordinator ceilings live in the optional root-owned
+  `/etc/superbench/remote-policy.json`, read at start.
+- Workspace labels: `--label key=value` on `create` and `recover`, up to 8, immutable. A label grant
+  covers every workspace with the label.
+- `bench workspace remote-status` sessions show `access`, `grant_id` and `principal`.
+- **Upgrade step, required on every activated host, even with every flag off.** This release adds
+  state schema 32. With the unit stopped: back up the state, install the executables, run
+  `sudo -u superbench /usr/local/bin/bench migrate --state /var/lib/superbench/state --data
+  /srv/superbench-data`, then start it (docs/pilot-installation.md, "From v0.0.3"). An activated
+  benchd never migrates and refuses schema 31. The upgrade is one-way: rolling back to v0.0.3 means
+  restoring the pre-32 state backup, which loses every grant and watch audit row. With the flags off
+  no new table is read.
+- The session frame is now version 2 and carries a fixed access field. Install `bench-payload` and
+  `benchd` together; an older `bench-payload` refuses the new frame.
+
 ## v0.0.3 — 2026-11-26
 
 - The remote credential reply carries `working_directory`, the absolute path a remote session
