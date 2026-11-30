@@ -152,7 +152,11 @@ func (m Manager) coordinatorMay(c Caller, rows benchstate.Database, scope remote
 }
 
 // RemoveGrant removes grant id: an operator any, a coordinator only its own.
-// The database is written first, then the cache.
+// The database is written first, then the cache. Once the body has removed
+// the row the cache drops it whatever the write then reports, because a
+// commit whose close failed looks like a failed write; an id the store no
+// longer holds active (not_found, as on a retry) is dropped too. A missing
+// cache entry only refuses.
 func (m Manager) RemoveGrant(c Caller, id string) (remotegrant.Grant, error) {
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
@@ -160,17 +164,21 @@ func (m Manager) RemoveGrant(c Caller, id string) (remotegrant.Grant, error) {
 	grantWrites.Lock()
 	defer grantWrites.Unlock()
 	var g remotegrant.Grant
+	removed := false
 	err := m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {
 		var err error
 		if g, err = remotegrant.Remove(tx, id, m.now()); err == nil && !c.owns(g) {
 			err = ErrForbidden // rolls the removal back
 		}
+		removed = err == nil
 		return err
 	})
+	if removed || errors.Is(err, remotegrant.ErrNotFound) {
+		m.Grants.Drop(id)
+	}
 	if err != nil {
 		return remotegrant.Grant{}, err
 	}
-	m.Grants.Drop(id)
 	return g, nil
 }
 

@@ -287,14 +287,59 @@ func TestGrantCacheChangesOnlyAfterTheDatabase(t *testing.T) {
 	if _, err := f.m.AddGrant(operator, "bob", "", "card", time.Time{}); err == nil {
 		t.Fatal("add reported success over a failed write")
 	}
+	if all := f.m.Grants.All(); len(all) != 1 || all[0] != kept {
+		t.Fatal("cache changed after a failed add", all)
+	}
+	// A removal whose body ran is dropped from the cache whatever the write
+	// reports: the caller cannot tell a rollback from a commit whose close
+	// failed, and a missing cache entry only refuses (M1).
 	if _, err := f.m.RemoveGrant(operator, kept.ID); err == nil {
 		t.Fatal("remove reported success over a failed write")
 	}
-	if all := f.m.Grants.All(); len(all) != 1 || all[0] != kept {
-		t.Fatal("cache changed after a failed write", all)
+	if all := f.m.Grants.All(); len(all) != 0 {
+		t.Fatal("a failed removal left the grant admitted", all)
 	}
 	f.m = good
 	if s := f.stored(t); len(s) != 1 || s[0].ID != kept.ID || !s[0].RemovedAt.IsZero() {
 		t.Fatal("rows changed after a failed write", s)
+	}
+	if g, err := f.m.RemoveGrant(operator, kept.ID); err != nil || g.ID != kept.ID {
+		t.Fatal("retrying the removal", g, err)
+	}
+}
+
+// M1: a removal that commits and then fails (Within returns db.Close's
+// error) leaves no cached grant, and a retry that finds the row already
+// removed (not_found) drops any cached copy too.
+func TestRemovedGrantNeverStaysCached(t *testing.T) {
+	f := newFixture(t)
+	watching(t, f)
+	g := f.add(t, operator, "alice", "", "card", time.Time{})
+	good := f.m
+	update := f.m.Prep.Update
+	f.m.Prep.Update = func(change func(benchstate.Database, *sql.Tx) error) error {
+		if err := update(change); err != nil {
+			return err
+		}
+		return errors.New("close failed after commit")
+	}
+	if _, err := f.m.RemoveGrant(operator, g.ID); err == nil {
+		t.Fatal("remove reported success over a failed close")
+	}
+	if _, ok := f.m.Grants.Get(g.ID); ok {
+		t.Fatal("a committed removal left the grant cached")
+	}
+	f.m = good
+	if s := f.stored(t); len(s) != 1 || s[0].RemovedAt.IsZero() {
+		t.Fatal("the removal did not commit", s)
+	}
+	// The cache holds a grant the store already removed: the retry's
+	// not_found drops it.
+	f.m.Grants.Put(g)
+	if _, err := f.m.RemoveGrant(operator, g.ID); !errors.Is(err, remotegrant.ErrNotFound) {
+		t.Fatal("retry of a committed removal", err)
+	}
+	if _, ok := f.m.Grants.Get(g.ID); ok {
+		t.Fatal("not_found left the grant cached")
 	}
 }
