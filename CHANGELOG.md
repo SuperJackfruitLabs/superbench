@@ -29,7 +29,9 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   `sudo -u superbench /usr/local/bin/bench migrate --state /var/lib/superbench/state --data
   /srv/superbench-data`, then start it (docs/pilot-installation.md, "From v0.0.3"). An activated
   benchd never migrates and refuses schema 31. The upgrade is one-way: rolling back to v0.0.3 means
-  restoring the pre-32 state backup, which loses every grant and watch audit row. With the flags off
+  restoring the pre-32 state backup, which loses every grant and watch audit row, and removing the
+  `remote_watchers` key from `/etc/superbench/activation.json` before v0.0.3 starts: v0.0.3 refuses
+  any key it does not know, even `"remote_watchers": false`. With the flags off
   no new table is read.
 - The session frame is now version 2 and carries a fixed access field. Install `bench-payload` and
   `benchd` together; an older `bench-payload` refuses the new frame.

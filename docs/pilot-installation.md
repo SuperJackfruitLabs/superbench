@@ -460,7 +460,11 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
      executable that is identical in both builds; a later roll forward finds it
      already in place. Use the new installer: v0.0.2's
      compares `benchd.env` and refuses an edited one (see From v0.0.2).
-  5. `systemctl start superbench.service`.
+  5. If the older build does not know an activation key the newer one added
+     (across schema 32, `remote_watchers`, even when `false`), remove that key
+     from `/etc/superbench/activation.json` first: an unknown key refuses
+     startup.
+  6. `systemctl start superbench.service`.
 
   Once any bench has been reclaimed (or a reclaim started), a build without
   reclaim refuses to start: it cannot read the state's `reclaiming` and
@@ -541,7 +545,11 @@ the workspace record, so they need no table. Leave
 one-way: v0.0.3 refuses the state with `unsupported state schema 32 (expected 31)`. To go back, follow the numbered **Rollback** procedure
 under [Upgrade the executables](#upgrade-the-executables) (stop the unit, put the pre-32 state backup
 from step 2 back, rebuild the `--bin-dir` and run the new installer with the v0.0.3 executables, start
-the unit). Everything recorded since the backup is lost, and that includes
+the unit). **Before you start v0.0.3, remove the `remote_watchers` key from
+`/etc/superbench/activation.json`**, or put back the copy you kept from before you added it. v0.0.3
+refuses any key it does not know, even `"remote_watchers": false`, and does not start with
+`invalid activation file: unknown key remote_watchers`. `/etc/superbench/remote-policy.json` can
+stay: v0.0.3 never reads it. Everything recorded since the backup is lost, and that includes
 every grant and every watch audit row, because the older schema has no table for them. Restore it
 only when nothing has run on the new build; otherwise roll forward.
 
