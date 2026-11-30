@@ -18,7 +18,7 @@ func TestRemoteWatchersParses(t *testing.T) {
 	if err := s.Check(okCheck, okCheck); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(s.String(), " remote_fleet_address=100.64.0.7:2222 remote_watchers=true") {
+	if !strings.HasSuffix(s.String(), " remote_fleet_address=100.64.0.7:2222 remote_watchers=true remote_keys=false") {
 		t.Fatal(s.String())
 	}
 }
@@ -41,7 +41,7 @@ func TestDefaultsKeepWatchersOff(t *testing.T) {
 		remoteHead + `,"remote_access":true,"remote_fleet_address":"100.64.0.7:2222"}`,
 		remoteHead + `,"remote_access":true,"remote_fleet_address":"100.64.0.7:2222","remote_watchers":false}`} {
 		s, err := Parse([]byte(raw))
-		if err != nil || s.RemoteWatchers || !strings.HasSuffix(s.String(), " remote_watchers=false") {
+		if err != nil || s.RemoteWatchers || !strings.HasSuffix(s.String(), " remote_watchers=false remote_keys=false") {
 			t.Errorf("%s: %+v %v", raw, s, err)
 		}
 	}

@@ -10,8 +10,10 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 )
 
+const HolderPattern = `^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$` // remotepolicy's copy is pinned to this by a test
+
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$`)
-var holderPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$`)
+var holderPattern = regexp.MustCompile(HolderPattern)
 var tokenPattern = regexp.MustCompile(`^([a-f0-9]{32}|[a-f0-9]{48})$`)
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 var idPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)

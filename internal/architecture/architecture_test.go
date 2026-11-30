@@ -154,9 +154,9 @@ func TestArchitecture(t *testing.T) {
 				"internal/remoteschema":            {"internal/model"},
 				"internal/remoteca":                {"internal/benchlabels"}, // benchd's SSH CA and host key; with remotessh, the only x/crypto/ssh users.
 				"internal/remotestate":             {"internal/bench", "internal/benchstate", "internal/execution", "internal/model", "internal/operationcontrol", "internal/payloadpolicy", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteschema", "internal/workspaceprep"},
-				"internal/remotesftp":              {},                                                // SFTP confined to one os.Root; no other authority.
-				"internal/remotepolicy":            {"internal/activation", "internal/benchlabels"},   // Coordinator ceilings; InCeiling is the one ceiling check.
-				"internal/remotegrant":             {"internal/benchlabels", "internal/remotepolicy"}, // The grant store; Grant.Covers is the one grant check.
+				"internal/remotesftp":              {},                                                                   // SFTP confined to one os.Root; no other authority.
+				"internal/remotepolicy":            {"internal/activation", "internal/benchlabels", "internal/remoteca"}, // Coordinator ceilings; InCeiling is the one ceiling check.
+				"internal/remotegrant":             {"internal/benchlabels", "internal/remotepolicy"},                    // The grant store; Grant.Covers is the one grant check.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},

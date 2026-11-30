@@ -45,8 +45,12 @@ type Coordinator struct {
 	MaxGrantHours uint32
 }
 
-// Policy is the parsed file. A missing file is the zero Policy: no coordinators.
-type Policy struct{ Coordinators []Coordinator }
+// Policy is the parsed file. A missing file is the zero Policy: no coordinators
+// and no keys. Keys is nil unless the file has a "keys" array.
+type Policy struct {
+	Coordinators []Coordinator
+	Keys         []Key
+}
 
 // InCeiling is the only ceiling check in SuperBench. It reports whether labels
 // set by the uid labelsBy fall within c's ceiling: c must have set them itself,
@@ -101,10 +105,12 @@ func LoadFrom(path string) (Policy, error) {
 
 func refuse(why string) error { return fmt.Errorf("%w: %s", ErrPolicy, why) }
 
-// Parse accepts exactly {"version","coordinators"}, each coordinator exactly
-// {"name","uid","ceiling"} and an optional "max_grant_hours". Unknown,
-// duplicate, missing or mistyped keys, null and trailing data are refused, as
-// is any other key (keys and issuers belong to later milestones).
+// Parse accepts {"version","coordinators"} and an optional "keys" array, each
+// coordinator exactly {"name","uid","ceiling"} and an optional
+// "max_grant_hours", each key exactly {"name","principal","public_key"} and an
+// optional "grants". Unknown, duplicate, missing or mistyped fields, null and
+// trailing data are refused, as is any other top-level key (issuers belong to a
+// later milestone).
 func Parse(raw []byte) (Policy, error) {
 	if len(raw) == 0 || len(raw) > MaxPolicy || !utf8.Valid(raw) {
 		return Policy{}, refuse("size or encoding")
@@ -136,6 +142,25 @@ func Parse(raw []byte) (Policy, error) {
 					return refuse("duplicate coordinator name " + c.Name)
 				}
 				p.Coordinators = append(p.Coordinators, c)
+				return nil
+			})
+		case "keys":
+			p.Keys = []Key{}
+			return d.array(key, func() error {
+				if len(p.Keys) == MaxKeys {
+					return refuse("at most 128 keys")
+				}
+				k, err := d.listed()
+				if err != nil {
+					return err
+				}
+				if _, dup := p.ByKeyName(k.Name); dup {
+					return refuse("duplicate key name " + k.Name)
+				}
+				if _, dup := p.ByFingerprint(k.Fingerprint); dup {
+					return refuse("duplicate key fingerprint " + k.Fingerprint)
+				}
+				p.Keys = append(p.Keys, k)
 				return nil
 			})
 		}

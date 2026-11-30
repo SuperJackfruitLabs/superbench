@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -183,5 +184,54 @@ func mustRemove(t *testing.T, p string) {
 	t.Helper()
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClientKey(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(edLine(t, pub))
+	authorized, fp, err := ClientKey(line + " alice@laptop\n")
+	if err != nil || authorized != line || strings.Contains(authorized, "alice") {
+		t.Fatalf("%q %v", authorized, err)
+	}
+	if want, err := Fingerprint(line); err != nil || fp != want || !strings.HasPrefix(fp, "SHA256:") {
+		t.Fatalf("fingerprint %q want %q: %v", fp, want, err)
+	}
+	if again, fp2, err := ClientKey(authorized); err != nil || again != authorized || fp2 != fp {
+		t.Fatal("not idempotent", again, err)
+	}
+	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, err := ssh.NewPublicKey(&ec.PublicKey); err != nil {
+		t.Fatal(err)
+	} else if got, _, err := ClientKey(string(ssh.MarshalAuthorizedKey(k))); err != nil || !strings.HasPrefix(got, "ecdsa-sha2-nistp256 ") {
+		t.Fatalf("%q %v", got, err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rk, _ := ssh.NewPublicKey(&rsaKey.PublicKey)
+	signer, _ := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(make([]byte, 32)))
+	cert := &ssh.Certificate{Key: rk, CertType: ssh.UserCert, ValidBefore: ssh.CertTimeInfinity}
+	if err := cert.SignCert(rand.Reader, signer); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]string{
+		"ssh-rsa":    string(ssh.MarshalAuthorizedKey(rk)),
+		"cert line":  string(ssh.MarshalAuthorizedKey(cert)),
+		"options":    `command="x" ` + line,
+		"two keys":   line + "\n" + line,
+		"not a key":  "hello",
+		"empty line": "",
+	} {
+		if a, f, err := ClientKey(bad); !errors.Is(err, ErrKey) || a != "" || f != "" {
+			t.Errorf("%s: %q %q %v", name, a, f, err)
+		}
 	}
 }

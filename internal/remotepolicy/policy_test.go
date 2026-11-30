@@ -79,7 +79,6 @@ func TestPolicyRefusals(t *testing.T) {
 		"missing name":      doc(`{"uid":997,"ceiling":["board=*"]}`),
 		"duplicate field":   doc(`{"name":"suite","name":"suite","uid":997,"ceiling":["board=*"]}`),
 		"unknown field":     doc(`{"name":"suite","uid":997,"ceiling":["board=*"],"admin":true}`),
-		"keys":              `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[]}`,
 		"issuers":           `{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[]}`,
 		"wrong version":     `{"version":"superbench.remote-policy.v2","coordinators":[]}`,
 		"no version":        `{"coordinators":[]}`,

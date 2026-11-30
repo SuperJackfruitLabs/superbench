@@ -42,7 +42,7 @@ func TestParseScope(t *testing.T) {
 		t.Fatal("label scope fields", s)
 	}
 	for _, s := range []string{"bench:XYZ", "label:card=*", "label:card", "key:x", "", "bench:" + strings.Repeat("A", 32), "bench:" + benchA + "0", "bench:", "label:", "label:Card=x"} {
-		if _, err := ParseScope(s); !errors.Is(err, ErrGrant) {
+		if _, err := ParseScope(s); !errors.Is(err, ErrGrant) || errors.Is(err, benchlabels.ErrScope) {
 			t.Errorf("%q accepted: %v", s, err)
 		}
 	}

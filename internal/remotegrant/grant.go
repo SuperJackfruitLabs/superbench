@@ -6,7 +6,6 @@ package remotegrant
 
 import (
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,35 +25,19 @@ const (
 var (
 	ErrGrant    = errors.New("invalid remote grant")
 	ErrNotFound = errors.New("remote grant not found")
-
-	benchIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // Scope names what a grant reaches: exactly one of a bench ID or a label
-// selector. A label scope never carries the value wildcard.
-type Scope struct {
-	BenchID string
-	Label   benchlabels.Selector
-}
+// selector (benchlabels owns the syntax, the key list shares it).
+type Scope = benchlabels.Scope
 
-// ParseScope reads "bench:<32 hex>" or "label:<k>=<v>".
+// ParseScope reads "bench:<32 hex>" or "label:<k>=<v>"; it refuses with ErrGrant.
 func ParseScope(s string) (Scope, error) {
-	if id, ok := strings.CutPrefix(s, "bench:"); ok && benchIDPattern.MatchString(id) {
-		return Scope{BenchID: id}, nil
+	scope, err := benchlabels.ParseScope(s)
+	if err != nil {
+		return Scope{}, ErrGrant
 	}
-	if text, ok := strings.CutPrefix(s, "label:"); ok {
-		if sel, err := benchlabels.ParseSelector(text); err == nil && sel.Value != "*" {
-			return Scope{Label: sel}, nil
-		}
-	}
-	return Scope{}, ErrGrant
-}
-
-func (s Scope) String() string {
-	if s.BenchID != "" {
-		return "bench:" + s.BenchID
-	}
-	return "label:" + s.Label.String()
+	return scope, nil
 }
 
 // OperatorCreator names a grant made by an operator uid on benchd's socket.
