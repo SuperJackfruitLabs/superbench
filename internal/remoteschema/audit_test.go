@@ -333,3 +333,43 @@ func TestFenceSessionsLeavesWatchers(t *testing.T) {
 		}
 	}
 }
+
+// N2: at start no watcher session from an earlier process is live (the
+// start fence killed every watch scope), so every open read row ends, and
+// writer rows are left to the writer's own fence.
+func TestEndOpenReadSessions(t *testing.T) {
+	db := audited(t)
+	at := time.Date(2026, 11, 24, 10, 0, 1, 0, time.UTC)
+	var writer, watcher, other int64
+	if err := within(t, db, func(tx *sql.Tx) (err error) {
+		if writer, err = StartSession(tx, session(10)); err != nil {
+			return err
+		}
+		read := session(11)
+		read.Access, read.GrantID, read.Principal = "read", strings.Repeat("a", 32), "alice"
+		if watcher, err = StartSession(tx, read); err != nil {
+			return err
+		}
+		read.BenchID = strings.Repeat("d", 32)
+		other, err = StartSession(tx, read)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return EndOpenReadSessions(tx, at, "closed") }); err != nil {
+		t.Fatal(err)
+	}
+	_, sessions, err := Recent(db, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessions {
+		want := map[int64]string{writer: "", watcher: "closed", other: "closed"}[s.ID]
+		if s.EndReason != want || (want != "") != !s.EndedAt.IsZero() {
+			t.Errorf("session %d (%s) ended %q at %v, want %q", s.ID, s.Access, s.EndReason, s.EndedAt, want)
+		}
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return EndOpenReadSessions(tx, at, "restart") }); err == nil {
+		t.Error("an unknown reason was accepted")
+	}
+}

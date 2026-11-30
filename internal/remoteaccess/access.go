@@ -144,6 +144,11 @@ func (a *Access) Serve(ctx context.Context) error {
 		closeListener()
 		return err
 	}
+	// Their scopes are gone, so their session rows end too (N2).
+	if err := state.EndLeftoverWatchSessions(); err != nil {
+		closeListener()
+		return err
+	}
 	if l == nil {
 		if l, err = listenFleet(ctx, a.address); err != nil {
 			return err

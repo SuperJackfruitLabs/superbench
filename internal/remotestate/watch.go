@@ -201,6 +201,18 @@ func (m Manager) CloseWatch(scopeID string) error {
 	return nil
 }
 
+// EndLeftoverWatchSessions ends, as "closed" (what a clean stop records),
+// every watcher session row still open. Serve calls it after
+// FenceWatchers(""), when no watcher of an earlier process can be live.
+func (m Manager) EndLeftoverWatchSessions() error {
+	if err := m.valid(); err != nil {
+		return err
+	}
+	return m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {
+		return remoteschema.EndOpenReadSessions(tx, m.now(), "closed")
+	})
+}
+
 // FenceWatchers fences every recorded watch scope of benchID, or every one
 // when benchID is "". It does not consult the switch: a scope left from
 // before watchers were turned off is still fenced.

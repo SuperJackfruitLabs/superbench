@@ -151,6 +151,17 @@ func EndOpenSessions(tx *sql.Tx, benchID string, at time.Time, reason string) er
 	return err
 }
 
+// EndOpenReadSessions ends every open watcher session on every bench. It is
+// for start, after the fence of every watch scope: no watcher of an earlier
+// process is live then, but an unclean stop never recorded its end.
+func EndOpenReadSessions(tx *sql.Tx, at time.Time, reason string) error {
+	if !ending(reason) {
+		return errAudit
+	}
+	_, err := tx.Exec(`UPDATE remote_sessions SET ended_at=?,end_reason=? WHERE access='read' AND end_reason=''`, stamp(at), reason)
+	return err
+}
+
 // OpenSessions lists the ids of one bench's open writer sessions.
 func OpenSessions(r Reader, benchID string) ([]int64, error) {
 	rows, err := r.Query(`SELECT id FROM remote_sessions WHERE bench_id=? AND access='write' AND end_reason='' ORDER BY id`, benchID)
