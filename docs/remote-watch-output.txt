@@ -1,0 +1,25 @@
+# Recorded in a disposable systemd container with its own install of this revision
+# (own accounts, /etc, fixed payload policy, sudo rule, unit, socket and loopback fleet port);
+# the staging host's own benchd was not touched. Values are placeholders.
+drill: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+drill: benchd 0.0.4-m3.b98bbb7; fleet address <address>; payload uid <uid>; daemon uid <uid>
+PASS: the drill's own benchd serves remote access on <address> with features ['labels', 'watchers']
+drill: workspaces claude-sbm3-drill-archive, claude-sbm3-drill-other, claude-sbm3-drill-reclaim, claude-sbm3-drill-watch (Fresh, each with members api and web)
+PASS: grant <grant-id> plus remote-watch: certificate for b-<bench-id> with a 16-minute window (15 minutes plus the 1-minute backdate), valid before 2026-11-30T04:35:50Z, naming grant <grant-id>
+PASS: ssh b-<bench-id>@<address> id -u prints the payload uid <uid>
+PASS: ls <data>/benches in the watcher session shows only claude-sbm3-drill-watch; the host has 4 benches
+PASS: watcher `git log -1` and `git status` work (GIT_OPTIONAL_LOCKS=0) and leave no index.lock
+PASS: touch, rm, mv and git commit fail with "Read-only file system"; sftp put, mkdir and rename fail (exits [1, 1, 1]); scp to the bench fails (exit 1); the tree digest over 77 paths is unchanged
+PASS: a writer on the same bench wrote api/claude-sbm3-drill-note.txt and the watcher's cat printed it
+PASS: release, stop, stop_admin each left a watcher's `sleep 20` running to its end (ssh exit 0, SLEPT printed)
+drill: those watcher sessions' audit end_reason: release: 'fenced'; stop: 'fenced'; stop_admin: 'fenced'
+PASS: remote-grant remove <grant-id> cut a live watcher `sleep 60` in 0.52s (ssh exit 255), its watch scope <scope> is gone, audit end_reason 'revoked'; the certificate is refused and remote-watch is refused: bench: forbidden: grant not permitted for this caller
+PASS: an archive request's fence cut a live watcher `sleep 60` in 0.07s (ssh exit 255) and removed its watch scope (audit end_reason 'exit'); the archive itself FAILED: it answered 422 'operation_failed' and the workspace stays 'ready', because archive refuses a Fresh workspace; so only the fence is proven, not that an archived workspace refuses watchers: a new session with the same certificate is admitted
+PASS: reclaim answered 200 (phase reclaimed) and cut a live watcher `sleep 60` in 0.07s (ssh exit 255), removed its watch scope, audit end_reason 'exit'; the certificate is refused afterwards
+PASS: a watcher certificate for claude-sbm3-drill-watch presented as b-<bench-id> (claude-sbm3-drill-other) is refused; the same certificate is accepted for its own bench
+PASS: a watcher's `nohup sleep 600 &` (1 process) is gone after `systemctl restart superbench.service` of the drill's own unit, which also ended the session (ssh exit 255); a new session with the same certificate is admitted
+drill: waiting for the first watcher certificate to expire at 2026-11-30T04:35:50Z (804s)
+PASS: the expired watcher certificate is refused; a current one under the same grant is accepted
+PASS: after a restart with remote_watchers off (features ['labels']) a watcher certificate issued before it is refused, and remote-watch answers: bench: watchers_off: remote watchers are off
+PASS: none of the 3 lease tokens appears in 164 captured outputs or the unit's journal (4202 lines)
+DONE: watcher drill passed
