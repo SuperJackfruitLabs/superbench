@@ -58,12 +58,31 @@ func one(rows benchstate.Database, id string) (*model.Bench, error) {
 	return found, nil
 }
 
+// writing admits writer claims: admitted's lease check, and for a key-list
+// writer's claims (any grant field set) also the key list on, the grant
+// cached and still covering the bench for the principal, and the lease still
+// held for that principal. Admit and SessionStarted both admit writers here.
+func (m Manager) writing(rows benchstate.Database, c remoteca.Claims) (*model.Bench, error) {
+	b, err := admitted(rows, c)
+	if err != nil || c.GrantID == "" && c.Principal == "" {
+		return b, err
+	}
+	if !m.Keys || m.Grants == nil || c.Principal == "" || b.Lease.Holder != c.Principal {
+		return nil, ErrRevoked
+	}
+	g, ok := m.Grants.Get(c.GrantID)
+	if !ok || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeWrite, m.now(), m.policy()) {
+		return nil, ErrRevoked
+	}
+	return b, nil
+}
+
 func admission(b *model.Bench, c remoteca.Claims) Admission {
 	return Admission{Key: b.Key, BenchID: b.Workspace.ID, LayoutID: b.Workspace.ID, Holder: b.Lease.Holder, Root: b.Path, Claims: c, Execution: *b.Lease.Execution, Access: "write"}
 }
 
 // Admit re-checks claims: a watcher's (Mode "read") against its grant and
-// bench, every other against the live lease.
+// bench, every other against the live lease (and a key writer's grant).
 func (m Manager) Admit(c remoteca.Claims) (Admission, error) {
 	if err := m.valid(); err != nil {
 		return Admission{}, err
@@ -77,7 +96,7 @@ func (m Manager) Admit(c remoteca.Claims) (Admission, error) {
 			}
 			return err
 		}
-		b, err := admitted(rows, c)
+		b, err := m.writing(rows, c)
 		if err == nil {
 			a = admission(b, c)
 		}

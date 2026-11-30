@@ -33,7 +33,8 @@ var (
 )
 
 // Claims are what a certificate binds. Mode "write" carries the lease's
-// opaque ID, generation and execution, never its token; Mode "read" carries
+// opaque ID, generation and execution, never its token, and for a key-list
+// writer also its write grant's ID and principal; Mode "read" carries
 // the watch grant's ID and principal and no lease field.
 type Claims struct {
 	BenchID, Mode, LeaseID string
@@ -55,9 +56,11 @@ type Issued struct {
 }
 
 // IssueWriter signs a 30-minute writer certificate for the client key. Its
-// claims name a lease; Mode is "write" or empty, and no watch field is set.
+// claims name a lease; Mode is "write" or empty. A socket writer sets no
+// grant field; a key-list writer sets both its write grant and principal.
 func (a *Authority) IssueWriter(authorizedKey string, c Claims, now time.Time) (Issued, error) {
-	if c.Mode != "" && c.Mode != modeWrite || c.GrantID != "" || c.Principal != "" || !hex32.MatchString(c.LeaseID) || !hex32.MatchString(c.ExecutionID) || c.Generation < 1 || c.Generation > maxSigned {
+	keyed := hex32.MatchString(c.GrantID) && benchlabels.ValidPrincipal(c.Principal)
+	if c.Mode != "" && c.Mode != modeWrite || !keyed && (c.GrantID != "" || c.Principal != "") || !hex32.MatchString(c.LeaseID) || !hex32.MatchString(c.ExecutionID) || c.Generation < 1 || c.Generation > maxSigned {
 		return Issued{}, fmt.Errorf("%w: invalid claims", ErrCertificate)
 	}
 	return a.issue(authorizedKey, c.BenchID, c.LeaseID, WriterValidity, ExtensionName, formatExtension(c), now)
@@ -190,20 +193,33 @@ func (a *Authority) Verify(user string, key ssh.PublicKey, now time.Time) (Claim
 }
 
 func formatExtension(c Claims) string {
-	return "v1 write " + c.LeaseID + " " + strconv.FormatUint(c.Generation, 10) + " " + c.ExecutionID
+	v := "v1 write " + c.LeaseID + " " + strconv.FormatUint(c.Generation, 10) + " " + c.ExecutionID
+	if c.GrantID != "" {
+		v += " " + c.GrantID + " " + c.Principal
+	}
+	return v
 }
 
-// parseExtension reads exactly "v1 write <lease> <generation> <execution>".
+// parseExtension reads exactly "v1 write <lease> <generation> <execution>",
+// a socket writer's, or that with " <grant id> <principal>", a key-list
+// writer's.
 func parseExtension(v string) (Claims, bool) {
 	f := strings.Split(v, " ")
-	if len(f) != 5 || f[0] != "v1" || f[1] != "write" || !hex32.MatchString(f[2]) || !hex32.MatchString(f[4]) {
+	if len(f) != 5 && len(f) != 7 || f[0] != "v1" || f[1] != "write" || !hex32.MatchString(f[2]) || !hex32.MatchString(f[4]) {
 		return Claims{}, false
 	}
 	g, err := strconv.ParseUint(f[3], 10, 64)
 	if err != nil || g < 1 || g > maxSigned || strconv.FormatUint(g, 10) != f[3] {
 		return Claims{}, false
 	}
-	return Claims{Mode: modeWrite, LeaseID: f[2], Generation: g, ExecutionID: f[4]}, true
+	c := Claims{Mode: modeWrite, LeaseID: f[2], Generation: g, ExecutionID: f[4]}
+	if len(f) == 7 {
+		if !hex32.MatchString(f[5]) || !benchlabels.ValidPrincipal(f[6]) {
+			return Claims{}, false
+		}
+		c.GrantID, c.Principal = f[5], f[6]
+	}
+	return c, true
 }
 
 func formatWatch(c Claims) string { return "v1 read " + c.GrantID + " " + c.Principal }

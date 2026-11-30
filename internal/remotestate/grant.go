@@ -92,6 +92,16 @@ func owns(l *model.Lease, token string) bool {
 	return l != nil && token != "" && subtle.ConstantTimeCompare([]byte(l.Token), []byte(token)) == 1
 }
 
+// tokenOwner is the socket writer's owner check: the token owns the lease.
+func tokenOwner(token string) func(*model.Lease) error {
+	return func(l *model.Lease) error {
+		if !owns(l, token) {
+			return bench.ErrLease
+		}
+		return nil
+	}
+}
+
 // Grant is a writer grant: Claims name the lease and its remote execution.
 type Grant struct {
 	Key, Holder string
@@ -101,15 +111,15 @@ type Grant struct {
 	Claims           remoteca.Claims
 }
 
-// grantable admits a writer grant: the token owns an operational ready lease
+// grantable admits a writer grant: owner accepts an operational ready lease
 // with no bound operation and no execution other than a remote one.
-func grantable(rows benchstate.Database, tx operationcontrol.Reader, key, token string) (*model.Bench, error) {
+func grantable(rows benchstate.Database, tx operationcontrol.Reader, key string, owner func(*model.Lease) error) (*model.Bench, error) {
 	b := rows[key]
 	if b == nil || b.Workspace == nil {
 		return nil, bench.ErrNotFound
 	}
-	if !owns(b.Lease, token) {
-		return nil, bench.ErrLease
+	if err := owner(b.Lease); err != nil {
+		return nil, err
 	}
 	w, l := b.Workspace, b.Lease
 	if w.Phase != "ready" || w.Pending != nil || w.Archive != nil || w.Transfer != nil || w.InitializationRepair != nil || w.Stage != nil ||
@@ -141,14 +151,30 @@ func sameScope(a, b *execution.Execution) bool {
 // restarted, or the host rebooted) is fenced and replaced under a new ID, so
 // claims issued for it no longer admit. A refusal calls no scope.
 func (m Manager) Grant(ctx context.Context, key, token string) (Grant, error) {
+	return m.grant(ctx, key, tokenOwner(token), nil)
+}
+
+// grant is the one writer grant path. owner checks the lease, and extra, when
+// set, adds the grant fields to the claims or refuses; both run in each of
+// the two transactions, so a refusal before the scope call calls no scope and
+// one after fences the scope it made.
+func (m Manager) grant(ctx context.Context, key string, owner func(*model.Lease) error, extra func(*model.Bench) (remoteca.Claims, error)) (Grant, error) {
 	if err := m.valid(); err != nil {
 		return Grant{}, err
+	}
+	check := func(rows benchstate.Database, tx *sql.Tx) (*model.Bench, remoteca.Claims, error) {
+		b, err := grantable(rows, tx, key, owner)
+		if err != nil || extra == nil {
+			return b, remoteca.Claims{}, err
+		}
+		c, err := extra(b)
+		return b, c, err
 	}
 	var g Grant
 	err := m.Prep.Gate(key, func() error {
 		var prior *execution.Execution
 		if err := m.Prep.Update(func(rows benchstate.Database, tx *sql.Tx) error {
-			b, err := grantable(rows, tx, key, token)
+			b, _, err := check(rows, tx)
 			if err == nil {
 				prior = clone(b.Lease.Execution)
 			}
@@ -185,7 +211,7 @@ func (m Manager) Grant(ctx context.Context, key, token string) (Grant, error) {
 			created = &execution.Execution{ID: id, Root: m.root(), BootID: identity.BootID, HostID: identity.HostID, Phase: "running", Kind: execution.KindRemote}
 		}
 		err := m.Prep.Update(func(rows benchstate.Database, tx *sql.Tx) error {
-			b, err := grantable(rows, tx, key, token)
+			b, extraClaims, err := check(rows, tx)
 			if err != nil {
 				return err
 			}
@@ -198,7 +224,8 @@ func (m Manager) Grant(ctx context.Context, key, token string) (Grant, error) {
 			if !payloadpolicy.Directory(b.Path) {
 				return ErrUnavailable
 			}
-			g = Grant{Key: key, Holder: b.Lease.Holder, WorkingDirectory: b.Path, Claims: remoteca.Claims{BenchID: b.Workspace.ID, Mode: "write", LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: b.Lease.Execution.ID}}
+			g = Grant{Key: key, Holder: b.Lease.Holder, WorkingDirectory: b.Path, Claims: remoteca.Claims{BenchID: b.Workspace.ID, Mode: "write", LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: b.Lease.Execution.ID,
+				GrantID: extraClaims.GrantID, Principal: extraClaims.Principal}}
 			return nil
 		})
 		if err != nil && created != nil {
