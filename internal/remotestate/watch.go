@@ -48,7 +48,7 @@ func (m Manager) watched(rows benchstate.Database, c remoteca.Claims) (*model.Be
 		return nil, ErrRevoked
 	}
 	g, ok := m.Grants.Get(c.GrantID)
-	if !ok || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeRead, m.now(), m.Policy) {
+	if !ok || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeRead, m.now(), m.policy()) {
 		return nil, ErrRevoked
 	}
 	return b, nil
@@ -83,7 +83,7 @@ func (m Manager) WatchGrant(c Caller, key, principal string) (WatchGrant, error)
 		now := m.now()
 		var best *remotegrant.Grant
 		for _, g := range m.Grants.All() {
-			if c.owns(g) && g.Covers(grantBench(b), principal, remotegrant.ModeRead, now, m.Policy) && (best == nil || outlasts(g, *best)) {
+			if c.owns(g) && g.Covers(grantBench(b), principal, remotegrant.ModeRead, now, m.policy()) && (best == nil || outlasts(g, *best)) {
 				best = &g
 			}
 		}

@@ -175,7 +175,7 @@ func (a *Access) Serve(ctx context.Context) error {
 // store's active grants.
 func (a *Access) watch(m *remotestate.Manager, authority *remoteca.Authority) error {
 	authority.AllowWatchers(a.watchers)
-	m.Policy, m.Watchers = a.policy, a.watchers
+	m.Policy, m.Watchers = remotepolicy.NewLive(a.policy), a.watchers
 	if !a.watchers {
 		return nil
 	}

@@ -23,17 +23,19 @@ var ErrForbidden = errors.New("remote grant forbidden")
 var grantWrites sync.Mutex
 
 // Caller is who asks for a grant or watch operation. Coordinator is the
-// remote policy name the uid acts as; "" is an operator.
+// remote policy name the uid acts as; "" with no Key is an operator. A key
+// caller (Key is its key-list entry name, Principal that entry's principal)
+// has no uid and may only use grants.
 type Caller struct {
-	UID         uint32
-	Coordinator string
+	UID                         uint32
+	Coordinator, Key, Principal string
 }
 
 // CallerFor names uid's role for grant and watch operations. A uid the policy
 // lists acts as that coordinator even when it is also an operator; otherwise
 // an operator uid is an operator, and any other uid may not ask.
 func (m Manager) CallerFor(uid uint32, operators map[uint32]bool) (Caller, bool) {
-	if c, ok := m.Policy.ByUID(uid); ok {
+	if c, ok := m.policy().ByUID(uid); ok {
 		return Caller{UID: uid, Coordinator: c.Name}, true
 	}
 	if operators[uid] {
@@ -43,6 +45,9 @@ func (m Manager) CallerFor(uid uint32, operators map[uint32]bool) (Caller, bool)
 }
 
 func (c Caller) creator() string {
+	if c.Key != "" {
+		return remotegrant.KeyListCreator(c.Key)
+	}
 	if c.Coordinator != "" {
 		return remotegrant.CoordinatorCreator(c.Coordinator)
 	}
@@ -50,8 +55,12 @@ func (c Caller) creator() string {
 }
 
 // owns reports whether c may see and use g: an operator any grant, a
-// coordinator only its own.
+// coordinator only its own, a key its own entry's grants and the operator's
+// socket grants for its principal.
 func (c Caller) owns(g remotegrant.Grant) bool {
+	if c.Key != "" {
+		return g.CreatedBy == c.creator() || remotegrant.ByOperator(g) && g.Principal == c.Principal
+	}
 	return c.Coordinator == "" || g.CreatedBy == c.creator()
 }
 
@@ -92,6 +101,9 @@ func (m Manager) AddGrant(c Caller, principal, scope, key string, expires time.T
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
 	}
+	if c.Key != "" {
+		return remotegrant.Grant{}, ErrForbidden
+	}
 	if (scope == "") == (key == "") {
 		return remotegrant.Grant{}, remotegrant.ErrGrant
 	}
@@ -130,7 +142,7 @@ func (m Manager) AddGrant(c Caller, principal, scope, key string, expires time.T
 // ceiling check, InCeiling. A bench scope names an existing bench whose
 // labels it set; a label scope must match a ceiling selector itself.
 func (m Manager) coordinatorMay(c Caller, rows benchstate.Database, scope remotegrant.Scope, expires time.Time) error {
-	p, ok := m.Policy.ByName(c.Coordinator)
+	p, ok := m.policy().ByName(c.Coordinator)
 	if !ok || p.UID != c.UID {
 		return ErrForbidden
 	}
@@ -151,7 +163,8 @@ func (m Manager) coordinatorMay(c Caller, rows benchstate.Database, scope remote
 	return nil
 }
 
-// RemoveGrant removes grant id: an operator any, a coordinator only its own.
+// RemoveGrant removes grant id: an operator any, a coordinator only its own, a
+// key none. A key-list grant is never removed here; the policy file owns it.
 // The database is written first, then the cache. Once the body has removed
 // the row the cache drops it whatever the write then reports, because a
 // commit whose close failed looks like a failed write; an id the store no
@@ -160,6 +173,9 @@ func (m Manager) coordinatorMay(c Caller, rows benchstate.Database, scope remote
 func (m Manager) RemoveGrant(c Caller, id string) (remotegrant.Grant, error) {
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
+	}
+	if cached, ok := m.Grants.Get(id); c.Key != "" || ok && cached.FromKeyList() {
+		return remotegrant.Grant{}, ErrForbidden
 	}
 	grantWrites.Lock()
 	defer grantWrites.Unlock()
@@ -182,7 +198,8 @@ func (m Manager) RemoveGrant(c Caller, id string) (remotegrant.Grant, error) {
 	return g, nil
 }
 
-// ListGrants lists the active grants c may see, oldest first: for principal
+// ListGrants lists the active grants c may see, oldest first, never those of
+// the key list: for principal
 // when set, and when key is set only those covering that key's bench.
 func (m Manager) ListGrants(c Caller, principal, key string) ([]remotegrant.Grant, error) {
 	if err := m.grants(); err != nil {
@@ -206,8 +223,8 @@ func (m Manager) ListGrants(c Caller, principal, key string) ([]remotegrant.Gran
 	now := m.now()
 	out := []remotegrant.Grant{}
 	for _, g := range m.Grants.All() {
-		if g.Active(now) && c.owns(g) && (principal == "" || g.Principal == principal) &&
-			(b == nil || g.Covers(*b, g.Principal, g.Mode, now, m.Policy)) {
+		if g.Active(now) && !g.FromKeyList() && c.owns(g) && (principal == "" || g.Principal == principal) &&
+			(b == nil || g.Covers(*b, g.Principal, g.Mode, now, m.policy())) {
 			out = append(out, g)
 		}
 	}

@@ -32,7 +32,7 @@ func watching(t *testing.T, f *fixture, ceiling ...string) {
 		}
 		c.Ceiling = append(c.Ceiling, sel)
 	}
-	f.m.Grants, f.m.Policy, f.m.Watchers = remotegrant.NewCache(nil), remotepolicy.Policy{Coordinators: []remotepolicy.Coordinator{c}}, true
+	f.m.Grants, f.m.Policy, f.m.Watchers = remotegrant.NewCache(nil), remotepolicy.NewLive(remotepolicy.Policy{Coordinators: []remotepolicy.Coordinator{c}}), true
 	f.h.Watchers = true
 	f.h.Authority.AllowWatchers(true) // the daemon sets it from the same switch
 	f.h.Caller = func(uid uint32) (remotestate.Caller, bool) { return f.m.CallerFor(uid, f.h.Operators) }

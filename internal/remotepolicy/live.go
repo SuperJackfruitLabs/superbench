@@ -22,4 +22,6 @@ func (l *Live) Load() Policy {
 	return Policy{}
 }
 
+// Store replaces the policy. Readers share its slices, so the caller must not
+// mutate them after Store.
 func (l *Live) Store(p Policy) { l.p.Store(&p) }

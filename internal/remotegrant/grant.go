@@ -20,6 +20,7 @@ const (
 
 	operatorPrefix    = "operator:"
 	coordinatorPrefix = "coordinator:"
+	keyListPrefix     = "keylist:"
 )
 
 var (
@@ -51,9 +52,8 @@ func CoordinatorCreator(name string) string { return coordinatorPrefix + name }
 // validCreator accepts "operator:<uid>" in canonical decimal or
 // "coordinator:<name>".
 func validCreator(s string) bool {
-	if uid, ok := strings.CutPrefix(s, operatorPrefix); ok {
-		n, err := strconv.ParseUint(uid, 10, 32)
-		return err == nil && OperatorCreator(uint32(n)) == s
+	if strings.HasPrefix(s, operatorPrefix) {
+		return ByOperator(Grant{CreatedBy: s})
 	}
 	name, ok := strings.CutPrefix(s, coordinatorPrefix)
 	return ok && name != ""
@@ -82,7 +82,7 @@ func (g Grant) Active(now time.Time) bool {
 // Covers is the one grant check: g lets principal reach b in mode at now. A
 // coordinator's grant also needs that coordinator still in the policy and b
 // within its ceiling, which includes b's labels having been set by its uid. An
-// operator's label grant covers any bench carrying the label.
+// operator's or key list's label grant covers any bench carrying the label.
 func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepolicy.Policy) bool {
 	if !g.Active(now) || g.Mode != mode || g.Principal != principal || principal == "" {
 		return false
@@ -102,5 +102,5 @@ func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepo
 		c, ok := p.ByName(name)
 		return ok && c.InCeiling(b.Labels, b.LabelsBy)
 	}
-	return validCreator(g.CreatedBy)
+	return validCreator(g.CreatedBy) || g.FromKeyList()
 }

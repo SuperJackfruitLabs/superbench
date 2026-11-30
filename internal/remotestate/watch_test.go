@@ -202,11 +202,11 @@ func TestAdmitWatcherRefusals(t *testing.T) {
 			t.Errorf("%s admitted: %v", name, err)
 		}
 	}
-	f.m.Policy = remotepolicy.Policy{}
+	f.m.Policy.Store(remotepolicy.Policy{})
 	refused("coordinator left the policy", bySuite)
-	f.m.Policy = policy(t, "board=z")
+	f.m.Policy.Store(policy(t, "board=z"))
 	refused("ceiling no longer covers", bySuite)
-	f.m.Policy = policy(t, "board=a")
+	f.m.Policy.Store(policy(t, "board=a"))
 	f.m.Watchers = false
 	refused("watchers off", byOp)
 	f.m.Watchers = true
