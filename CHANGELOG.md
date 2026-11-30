@@ -22,7 +22,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   place only: with `remote_watchers` on, benchd checks its mount table at start and, when another
   mount (a bind of the data root or of a directory above it, the volume mounted twice, an ostree
   `/sysroot`) shows the data root elsewhere, serves writers but no watcher and logs one line naming
-  that mount.
+  that mount. The namespace files a container runtime binds onto paths (Docker's
+  `/run/docker/netns/*`) show no filesystem and do not turn watchers off.
 - Workspace labels: `--label key=value` on `create` and `recover`, up to 8, immutable. A label grant
   covers every workspace with the label.
 - `bench workspace remote-status` sessions show `access`, `grant_id` and `principal`, and the reply

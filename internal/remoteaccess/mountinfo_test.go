@@ -21,6 +21,13 @@ const managed = `1693 111 8:1 / / ro,relatime shared:55 master:1 - ext4 /dev/sda
 1984 1693 7:1 / /snap/snapd/28332 ro,nodev,relatime shared:560 master:1092 - squashfs /dev/loop1 ro
 `
 
+// netns is what a container runtime adds: each network namespace it keeps is
+// a namespace file bound onto a path, and its root is not a path but the
+// namespace (nsfs, its own device).
+const netns = `283 33 0:5 net:[4026531833] /run/docker/netns/default rw shared:52 - nsfs nsfs rw
+918 33 0:5 net:[4026532503] /run/docker/netns/269e029ba409 rw shared:323 - nsfs nsfs rw
+`
+
 // onRoot is a data root on the root filesystem, which the unit's
 // ReadWritePaths binds onto itself.
 const onRoot = `1 0 8:1 / / ro,relatime - ext4 /dev/sda1 rw
@@ -56,6 +63,9 @@ func TestDataRootAlias(t *testing.T) {
 		"escaped mount point":              {managed + "2000 1693 7:7 / /mnt/my\\040data rw - xfs /dev/loop7 rw\n", data, "/mnt/my data"},
 		"bind into the data root itself":   {managed + "2000 1983 7:7 /benches /srv/superbench-data/view rw - xfs /dev/loop7 rw\n", data, ""},
 		"overmounted later, last one wins": {managed + "2000 1693 0:99 / /srv/superbench-data rw - tmpfs tmpfs rw\n", data, ""},
+		"namespace files":                  {managed + netns, data, ""},
+		"namespace files, data on root":    {onRoot + netns, data, ""},
+		"namespace files and a bind":       {managed + netns + "2000 1693 7:7 / /mnt/data rw - xfs /dev/loop7 rw\n", data, "/mnt/data"},
 	} {
 		alias, err := dataRootAlias([]byte(c.mountinfo), c.data)
 		if err != nil || alias != c.alias {
@@ -72,6 +82,11 @@ func TestDataRootAliasRefusesWhatItCannotRead(t *testing.T) {
 		"bad escape":          "1 0 8:1 / /mnt\\04 rw - ext4 /dev/sda1 rw\n",
 		"no device":           "1 0 x / / rw - ext4 /dev/sda1 rw\n",
 		"no mount containing": "1 0 8:1 / /home rw - ext4 /dev/sda1 rw\n",
+		"relative root":       "1 0 8:1 srv / rw - ext4 /dev/sda1 rw\n",
+		// A root that is not a path on the data root's device, or a mount
+		// with such a root holding the data root, cannot be placed.
+		"non-path root on the data device": onRoot + "4 1 8:1 net:[1] /run/x rw - nsfs nsfs rw\n",
+		"non-path root holding the data":   "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:5 net:[1] /srv rw - nsfs nsfs rw\n",
 	} {
 		if alias, err := dataRootAlias([]byte(mountinfo), "/srv/superbench-data"); err == nil {
 			t.Errorf("%s: accepted, alias %q", name, alias)
