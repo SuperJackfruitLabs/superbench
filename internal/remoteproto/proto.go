@@ -29,6 +29,12 @@ const (
 	OperationWatcher      = "watcher_certificate"
 	OperationPolicyShow   = "policy_show"
 	OperationPolicyReload = "policy_reload"
+	// OperationKeyCredential is the SSH door's reply to a listed key.
+	OperationKeyCredential = "key_credential"
+	// DoorUser is the SSH door's user for listed keys; MaxDoorCommand bounds
+	// its one exec command.
+	DoorUser       = "credential"
+	MaxDoorCommand = 512
 	// MaxGrantList bounds the grants one grant_list reply carries.
 	MaxGrantList = 200
 	maxPublicKey = 8 << 10
@@ -345,6 +351,38 @@ type WatchCredential struct {
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	GrantID            string `json:"grant_id"`
 	Principal          string `json:"principal"`
+	ValidBefore        string `json:"valid_before"`
+	WorkingDirectory   string `json:"working_directory"`
+	GrantExpiresAt     string `json:"grant_expires_at"`
+}
+
+// DoorCommand is the SSH door's one exec command: Mode "read" or "write" for
+// the workspace Key.
+type DoorCommand struct{ Mode, Key string }
+
+// ParseDoorCommand accepts exactly "read KEY" or "write KEY": one ASCII space
+// and a workspace key, nothing else, at most MaxDoorCommand bytes.
+func ParseDoorCommand(s string) (DoorCommand, error) {
+	mode, key, _ := strings.Cut(s, " ")
+	if len(s) > MaxDoorCommand || mode != "read" && mode != "write" || !keyPattern.MatchString(key) {
+		return DoorCommand{}, ErrInvalid
+	}
+	return DoorCommand{Mode: mode, Key: key}, nil
+}
+
+// KeyCredential is the SSH door's certificate for a listed key: a watcher's
+// (read) or a lease writer's (write), naming the grant and principal, never a
+// lease token. Times are whole seconds; GrantExpiresAt is "" for a grant that
+// never expires.
+type KeyCredential struct {
+	Certificate        string `json:"certificate"`
+	User               string `json:"user"`
+	Address            string `json:"address"`
+	HostKey            string `json:"host_key"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Mode               string `json:"mode"`
+	Principal          string `json:"principal"`
+	GrantID            string `json:"grant_id"`
 	ValidBefore        string `json:"valid_before"`
 	WorkingDirectory   string `json:"working_directory"`
 	GrantExpiresAt     string `json:"grant_expires_at"`

@@ -286,3 +286,30 @@ func TestPolicyWireNames(t *testing.T) {
 		t.Errorf("policy summary %s", raw)
 	}
 }
+
+func TestParseDoorCommand(t *testing.T) {
+	for raw, want := range map[string]DoorCommand{"read cp_ab12": {"read", "cp_ab12"}, "write k-1": {"write", "k-1"}} {
+		if got, err := ParseDoorCommand(raw); err != nil || got != want {
+			t.Errorf("%q: %v %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"", "read", "read ", "read  k", "read k ", "read k\n", "Read k", "delete k", "read k extra", "read " + strings.Repeat("k", MaxDoorCommand), "read k\x00", "read a/b", " read k", "read\tk"} {
+		if got, err := ParseDoorCommand(raw); !errors.Is(err, ErrInvalid) || got != (DoorCommand{}) {
+			t.Errorf("%q: accepted %v %v", raw, got, err)
+		}
+	}
+	if DoorUser != "credential" || MaxDoorCommand != 512 || OperationKeyCredential != "key_credential" {
+		t.Error("door constants")
+	}
+}
+
+func TestKeyCredentialWireNames(t *testing.T) {
+	var c KeyCredential
+	c.Certificate, c.User, c.Address, c.HostKey, c.HostKeyFingerprint = "c", "u", "a", "h", "f"
+	c.Mode, c.Principal, c.GrantID, c.ValidBefore, c.WorkingDirectory = "read", "p", "g", "v", "w"
+	raw, _ := json.Marshal(c)
+	want := `{"certificate":"c","user":"u","address":"a","host_key":"h","host_key_fingerprint":"f","mode":"read","principal":"p","grant_id":"g","valid_before":"v","working_directory":"w","grant_expires_at":""}`
+	if string(raw) != want {
+		t.Errorf("key credential %s", raw)
+	}
+}
