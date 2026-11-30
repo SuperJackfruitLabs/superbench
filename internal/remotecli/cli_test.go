@@ -261,6 +261,11 @@ func TestRemoteGrantAndWatchCLI(t *testing.T) {
 			t.Error(name, "accepted")
 		}
 	}
+	// M6: flags precede the key, so the usage shows --expires before it.
+	err = Run(context.Background(), "remote-grant", []string{"--socket", socket, "add", "--principal", "alice", "card", "--expires", "8h"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "add --principal P [--expires 8h] (--scope SCOPE | KEY)") {
+		t.Errorf("add with --expires after the key: %v", err)
+	}
 	if len(*seen) != sent {
 		t.Fatal("refused invocation reached the socket")
 	}

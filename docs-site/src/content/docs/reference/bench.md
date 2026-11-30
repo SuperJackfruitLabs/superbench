@@ -144,7 +144,7 @@ Operations: `create`, `recover`, `lease`, `setup`, `run`, `checkpoint`, `release
 ```sh
 bench workspace remote-credential --socket SOCKET --public-key FILE [--certificate-out FILE] [--token TOKEN] KEY
 bench workspace remote-status --socket SOCKET [KEY]
-bench workspace remote-grant --socket SOCKET add --principal P (--scope SCOPE | KEY) [--expires 8h]
+bench workspace remote-grant --socket SOCKET add --principal P [--expires 8h] (--scope SCOPE | KEY)
 bench workspace remote-grant --socket SOCKET list [--principal P] [KEY]
 bench workspace remote-grant --socket SOCKET remove GRANT_ID
 bench workspace remote-watch --socket SOCKET --principal P --public-key FILE [--certificate-out FILE] KEY

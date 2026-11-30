@@ -136,7 +136,7 @@ func grantRequest(verb string, args []string, stderr io.Writer) (remoteproto.Gra
 			return r, err
 		}
 		if *principal == "" || (*scope == "") == (f.NArg() == 0) || f.NArg() > 1 || *expires < 0 {
-			return r, errors.New("usage: bench workspace remote-grant --socket PATH add --principal P (--scope SCOPE | key) [--expires 8h]")
+			return r, errors.New("usage: bench workspace remote-grant --socket PATH add --principal P [--expires 8h] (--scope SCOPE | KEY)")
 		}
 		r = remoteproto.GrantRequest{Operation: remoteproto.OperationGrantAdd, Principal: *principal, Scope: *scope, Key: f.Arg(0)}
 		if *expires > 0 {
