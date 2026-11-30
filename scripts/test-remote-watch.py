@@ -15,7 +15,7 @@ It drives a stock OpenSSH client (ssh, sftp, scp, ssh-keygen) against the
 installed benchd, so watcher sessions go through the real sudo rule, the fixed
 payload policy, bench-payload session mode, a watch scope under the unit's
 delegated cgroup and bench-sftp. Everything it makes is named with
---name-prefix (default claude-sbm3-drill-): its workspaces, its origin
+--name-prefix (default sbdrill-): its workspaces, its origin
 repositories beside the state directory, and its client keys under
 /var/tmp/<prefix>keys. On exit it stops the unit and removes exactly those
 paths. Every lease token stays in this process and the last check searches all
@@ -511,12 +511,12 @@ def run(d, args):
     # 5. A writer on the same bench writes a file; the watcher's cat sees it.
     token = d.lease(watch)
     w = d.credential(watch, token)
-    r = d.ssh(w, "echo written-by-the-writer > api/claude-sbm3-drill-note.txt")
+    r = d.ssh(w, "echo written-by-the-writer > api/sbdrill-note.txt")
     assert r.returncode == 0, r.stderr
-    r = d.ssh(c, "cat api/claude-sbm3-drill-note.txt")
+    r = d.ssh(c, "cat api/sbdrill-note.txt")
     assert r.returncode == 0 and r.stdout == "written-by-the-writer\n", (r.stdout, r.stderr)
-    assert d.ssh(w, "rm api/claude-sbm3-drill-note.txt").returncode == 0
-    passed("a writer on the same bench wrote api/claude-sbm3-drill-note.txt and the watcher's cat printed it")
+    assert d.ssh(w, "rm api/sbdrill-note.txt").returncode == 0
+    passed("a writer on the same bench wrote api/sbdrill-note.txt and the watcher's cat printed it")
 
     # 6. release, stop and stop_admin leave a watcher's `sleep 20` running.
     audit = []
@@ -648,7 +648,7 @@ def main():
     parser.add_argument("--benchd", required=True, help="the installed benchd (its version is recorded)")
     parser.add_argument("--fleet-address", default="127.0.0.1:2222",
                         help="remote_fleet_address for the drill; loopback keeps it off every network")
-    parser.add_argument("--name-prefix", default="claude-sbm3-drill-", help="prefix of every name the drill creates")
+    parser.add_argument("--name-prefix", default="sbdrill-", help="prefix of every name the drill creates")
     parser.add_argument("--disposable", action="store_true",
                         help="confirm this machine is disposable: the drill rewrites its activation file")
     args = parser.parse_args()

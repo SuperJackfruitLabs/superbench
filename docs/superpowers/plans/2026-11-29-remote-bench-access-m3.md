@@ -76,7 +76,7 @@
   - AgentPod: `cd packages/contract && bun test`; `cd apps/hub && DATABASE_URL="postgres://agentpod:agentpod-dev-password@localhost:5434/agentpod" bun test`; `cd apps/node-agent && go test -race ./...`; `pnpm lint:ts`; `pnpm lint:go`.
 - Merge order is producer first: SuperBench → treaty (+ release) → AgentPod (pins that treaty release).
 - Shipped code and docs never name a local host, agent or team. The product word is "workspace". SuperBench docs pass `docs-site/scripts/honesty.mjs`. Names in test fixtures are fine.
-- On the staging host every file, directory and container an agent makes starts with `claude-sbm3-`, including the state backup (`/var/backups/claude-sbm3-backup-<timestamp>`). Record each name when you make it, and remove only your own, by that exact recorded name (never a glob). Check `df` for ≥ 2 GiB free before the builds and runs in Tasks 6, 12 and 18.
+- On the staging host every file, directory and container an agent makes starts with `sbm3-`, including the state backup (`/var/backups/sbm3-backup-<timestamp>`). Record each name when you make it, and remove only your own, by that exact recorded name (never a glob). Check `df` for ≥ 2 GiB free before the builds and runs in Tasks 6, 12 and 18.
 - **Upgrades:** schema 32 needs `bench migrate` with the unit stopped on **every activated host**, after a state backup (M1 precedent, schema 31). An activated daemon never migrates by itself. This one-time migration is accepted even with every flag off (F23): spec §8 is about runtime cost, and with the flags off no new table is read and no new code path runs.
 - **Releases:** only the operator pushes `v*` tags, and the guard asks before each.
   - A SuperBench tag only publishes binaries. Production install on the bench host is the documented manual upgrade, operator-approved for this goal.
@@ -181,7 +181,7 @@ Each is the planner's call where the design leaves a choice. The operator can ov
 | --- | --- | --- |
 | Ordinary CI (`check / check`, unprivileged Linux) | every PR | Tasks 1–5 and 7–10, including fuzz seeds, the stock OpenSSH tests (`ssh`, `scp`, `sftp` required; missing fails when `CI=true`) and the off-state test. **Standalone:** no suite product is installed or contacted. |
 | Privileged (`check / privileged-identity`, root on the staging host) | protected `main` pushes; by hand before merging Tasks 6 and 10 | Task 6 fixture `TestInstalledWatchSessionFixture` and Task 10 `TestInstalledWatcherWritesRefused` (tag `serviceidentityfixture`), added to `scripts/check-identity-ci.py` `TESTS` with their markers. Every kernel read-only proof lives here (F10); unprivileged CI proves the frame and the policy only. |
-| Throwaway-instance drill (staging host) | Task 12, Task 18 | `scripts/test-remote-watch.py` runs its own benchd (state, data, socket, port and unit all named `claude-sbm3-drill-*`) and never restarts or reconfigures the shared staging benchd (F17). Output, with placeholders, goes to `docs/remote-watch-output.txt`. |
+| Throwaway-instance drill (staging host) | Task 12, Task 18 | `scripts/test-remote-watch.py` runs its own benchd (state, data, socket, port and unit all named `sbdrill-*`) and never restarts or reconfigures the shared staging benchd (F17). Output, with placeholders, goes to `docs/remote-watch-output.txt`. |
 
 ---
 
@@ -514,7 +514,7 @@ func TestSessionEnterPassesAccessFromFrame(t *testing.T) // session_linux.go: En
 
 - [ ] **Step 2:** Run `go test ./internal/payloadwire ./internal/payloadsession ./internal/remotesession ./internal/architecture -v`. Expected: FAIL. (Unprivileged CI proves the frame and the environment only; the kernel proofs are the privileged fixture's, F10.)
 - [ ] **Step 3: Implement.** No new syscall: read-only is the existing remount with `MS_RDONLY` added.
-- [ ] **Step 4:** Run `go test -race ./internal/payloadwire ./internal/payloadsession ./internal/remotesession ./internal/payloadexec ./internal/remotestate ./internal/architecture` and `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/bench-payload`. Then run `wc -l internal/payloadexec/*.go | tail -1` (expected ≤ 3999) and `wc -l internal/payloadsession/*.go | tail -1` (expected ≤ 4000). On the staging host, run `df -h /` (≥ 2 GiB free), then `sudo python3 scripts/check-ci.py --privileged-only` in a `claude-sbm3-` worktree. Expected: PASS, with every M1 `SESSION_*` marker and each of `WATCH_ROOT_MOUNT_READ_ONLY`, `WATCH_WRITES_REFUSED_BY_KERNEL`, `WATCH_GIT_READS_WORK`, `WATCH_CANNOT_REMOUNT_WRITABLE`, `WATCH_SHOWS_ONLY_ITS_BENCH`, `WATCH_HOME_IS_PRIVATE_TMP`, `WATCH_SFTP_WRITE_FAILS` and `WRITER_SESSION_STILL_WRITABLE` (F26).
+- [ ] **Step 4:** Run `go test -race ./internal/payloadwire ./internal/payloadsession ./internal/remotesession ./internal/payloadexec ./internal/remotestate ./internal/architecture` and `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/bench-payload`. Then run `wc -l internal/payloadexec/*.go | tail -1` (expected ≤ 3999) and `wc -l internal/payloadsession/*.go | tail -1` (expected ≤ 4000). On the staging host, run `df -h /` (≥ 2 GiB free), then `sudo python3 scripts/check-ci.py --privileged-only` in a `sbm3-` worktree. Expected: PASS, with every M1 `SESSION_*` marker and each of `WATCH_ROOT_MOUNT_READ_ONLY`, `WATCH_WRITES_REFUSED_BY_KERNEL`, `WATCH_GIT_READS_WORK`, `WATCH_CANNOT_REMOUNT_WRITABLE`, `WATCH_SHOWS_ONLY_ITS_BENCH`, `WATCH_HOME_IS_PRIVATE_TMP`, `WATCH_SFTP_WRITE_FAILS` and `WRITER_SESSION_STILL_WRITABLE` (F26).
 - [ ] **Step 5: Review gate A.** A fresh reviewer on the most capable model reads spec §3, decisions 2–3, `internal/payloadexec/session_linux.go`, `internal/payloadsession`, `internal/payloadwire/session.go` and `internal/remotesession`. They answer yes or no with file:line:
   1. Can a read frame ever produce a writable bench mount?
   2. Can the payload remount it writable (no CAP_SYS_ADMIN, no user namespaces, locked mounts)?
@@ -793,11 +793,11 @@ func TestOffStateOpensNoPort(t *testing.T)           // M1 off-state test extend
 The drill runs its own throwaway benchd instance and never restarts or reconfigures the shared staging benchd (F17). Task 18 does the shared-host upgrade.
 
 **Files:**
-- Create: `scripts/test-remote-watch.py`, in the style of `scripts/test-remote-access.py`. It takes `--bench`, `--benchd`, `--fleet-address` and `--name-prefix` (default `claude-sbm3-drill-`).
-  - It starts its own benchd as a transient unit `claude-sbm3-drill-benchd`, with state `/var/tmp/claude-sbm3-drill-state`, data `/var/tmp/claude-sbm3-drill-data`, socket `/var/tmp/claude-sbm3-drill-state/benchd.sock`, its own activation file, its own `remote-policy.json` and its own fleet port.
-  - It makes its own throwaway workspaces and key pairs under `/var/tmp/claude-sbm3-drill-keys`.
+- Create: `scripts/test-remote-watch.py`, in the style of `scripts/test-remote-access.py`. It takes `--bench`, `--benchd`, `--fleet-address` and `--name-prefix` (default `sbdrill-`).
+  - It starts its own benchd as a transient unit `sbdrill-benchd`, with state `/var/tmp/sbdrill-state`, data `/var/tmp/sbdrill-data`, socket `/var/tmp/sbdrill-state/benchd.sock`, its own activation file, its own `remote-policy.json` and its own fleet port.
+  - It makes its own throwaway workspaces and key pairs under `/var/tmp/sbdrill-keys`.
   - It records every name it creates, and on exit stops its unit and removes exactly those names.
-- Create: `docs/remote-watch-output.txt` (captured output). The script writes placeholders, never real values: `<bench-id>`, `<address>`, `<fingerprint>`, `<grant-id>`, `<uid>` (F18). The committed file names no host, tailnet address or local path beyond the `claude-sbm3-drill-` prefix.
+- Create: `docs/remote-watch-output.txt` (captured output). The script writes placeholders, never real values: `<bench-id>`, `<address>`, `<fingerprint>`, `<grant-id>`, `<uid>` (F18). The committed file names no host, tailnet address or local path beyond the `sbdrill-` prefix.
 
 - [ ] **Step 1:** The drill asserts each of the following, printing a `PASS:` line:
   - a grant plus `remote-watch` issues a certificate whose window is ≤ 16 minutes (15 minutes plus the 1-minute backdate);
@@ -808,8 +808,8 @@ The drill runs its own throwaway benchd instance and never restarts or reconfigu
   - `remote-grant remove` cuts a running `sleep 60` within 2 s, and its watch scope directory is gone;
   - archive cuts a watcher; reclaim cuts a watcher;
   - a certificate for another bench, an expired certificate, and a watcher certificate after the drill's own instance is restarted with `remote_watchers` off are refused;
-  - a `nohup sleep 600 &` left by a watcher is gone after the drill restarts **its own** unit (`systemctl restart claude-sbm3-drill-benchd`).
-- [ ] **Step 2:** On the staging host, run `df -h /` (≥ 2 GiB free, F19). The drill uses the installed `bench-payload` and `bench-sftp`, so run it after Task 18 Steps 1–4 have installed this branch's build on the host. First confirm that the installed helper's fixed policy admits the drill instance's data and state roots; if it does not, stop and report. Then run `sudo python3 scripts/test-remote-watch.py --bench /var/tmp/claude-sbm3-build/bench --benchd /var/tmp/claude-sbm3-build/benchd --fleet-address 127.0.0.1:<free port> > docs/remote-watch-output.txt`. Expected: every `PASS:` line and exit 0. The shared `superbench` unit's `ActiveEnterTimestamp` is unchanged before and after.
+  - a `nohup sleep 600 &` left by a watcher is gone after the drill restarts **its own** unit (`systemctl restart sbdrill-benchd`).
+- [ ] **Step 2:** On the staging host, run `df -h /` (≥ 2 GiB free, F19). The drill uses the installed `bench-payload` and `bench-sftp`, so run it after Task 18 Steps 1–4 have installed this branch's build on the host. First confirm that the installed helper's fixed policy admits the drill instance's data and state roots; if it does not, stop and report. Then run `sudo python3 scripts/test-remote-watch.py --bench /var/tmp/sbm3-build/bench --benchd /var/tmp/sbm3-build/benchd --fleet-address 127.0.0.1:<free port> > docs/remote-watch-output.txt`. Expected: every `PASS:` line and exit 0. The shared `superbench` unit's `ActiveEnterTimestamp` is unchanged before and after.
 - [ ] **Step 3: Commit** `git commit -m "remote: privileged watcher drill and its recorded output"`
 
 ---
@@ -1027,10 +1027,10 @@ Staging only: the staging bench host (benchd installed there by M1/M2), the stag
 **Files:** none committed beyond Task 12's output. Record each command and its result (fingerprints and grant IDs only) in the session ledger.
 
 - [ ] **Step 1: Check the host.** Run `df -h /` (≥ 2 GiB free), `systemctl is-active superbench`, `sudo -u superbench sqlite3 /var/lib/superbench/state/<state db> 'PRAGMA user_version'` (expect 31; read the DB file name from `docs/pilot-installation.md`), and `grep -E 'remote_access|fresh_payload' /etc/superbench/activation.json`. Expected: active, 31, and both `true`.
-- [ ] **Step 2: Build the branch.** Run `df -h /` again (≥ 2 GiB free, F19). In a `claude-sbm3-` worktree of `origin/feat/remote-access-m3`, build the release archive as `.github/workflows/release.yml` does (read it and `.github/release/build.sh`; do not guess). Copy it to `/var/tmp/claude-sbm3-build/`. Expected: five static linux/amd64 executables.
+- [ ] **Step 2: Build the branch.** Run `df -h /` again (≥ 2 GiB free, F19). In a `sbm3-` worktree of `origin/feat/remote-access-m3`, build the release archive as `.github/workflows/release.yml` does (read it and `.github/release/build.sh`; do not guess). Copy it to `/var/tmp/sbm3-build/`. Expected: five static linux/amd64 executables.
 - [ ] **Step 3: Stop, back up, install, migrate.**
   1. `sudo systemctl stop superbench`.
-  2. `sudo cp -a /var/lib/superbench/state /var/backups/claude-sbm3-backup-<timestamp>` (for example `claude-sbm3-backup-20261129T1200Z`). Record the exact name (F19).
+  2. `sudo cp -a /var/lib/superbench/state /var/backups/sbm3-backup-<timestamp>` (for example `sbm3-backup-20261129T1200Z`). Record the exact name (F19).
   3. Run the new revision's `sudo python3 deploy/linux/install.py --upgrade`.
   4. `sudo -u superbench /usr/local/bin/bench migrate --state /var/lib/superbench/state --data /srv/superbench-data`.
 
@@ -1041,19 +1041,19 @@ Staging only: the staging bench host (benchd installed there by M1/M2), the stag
   3. Add `"remote_watchers": true` to `activation.json`, then `sudo systemctl start superbench`.
 
   Expected: `bench workspace remote-status --socket /run/superbench/benchd.sock` shows `features: ["labels","watchers"]`, and the log line shows `remote_watchers=true`.
-- [ ] **Step 5: SuperBench lanes.** Run `df -h /` (≥ 2 GiB free), then `sudo python3 scripts/check-ci.py --privileged-only` and Task 12's drill (its own `claude-sbm3-drill-*` instance; the shared unit is not restarted). Expected: every `WATCH_*`, `WATCHER_*` and `SESSION_*` marker and every drill `PASS:`.
+- [ ] **Step 5: SuperBench lanes.** Run `df -h /` (≥ 2 GiB free), then `sudo python3 scripts/check-ci.py --privileged-only` and Task 12's drill (its own `sbdrill-*` instance; the shared unit is not restarted). Expected: every `WATCH_*`, `WATCHER_*` and `SESSION_*` marker and every drill `PASS:`.
 - [ ] **Step 6: AgentPod on staging.** Merge order: SuperBench PR, then treaty PR and release, then AgentPod PR. A merge to `main` deploys the staging hub. Install the merged AgentPod node build on the staging bench host the way the staging node runbook in `estate/` says (read it). Expected: `fleet bench doctor` is clean for the staging stage, and the node advertises `bench.watch`.
 - [ ] **Step 7: Suite drill.** Send a new card through the staging bench stage (remote execution if staging has one, else one-shot with `--keep-bench`). Then:
   1. `bench workspace remote-status --socket … <bench key>` shows `labels {board, card}` with `labels_by` = the node uid.
-  2. On the staging host, `ssh-keygen -t ed25519 -N "" -f /var/tmp/claude-sbm3-watch/key`, then `fleet bench watch <card> --public-key /var/tmp/claude-sbm3-watch/key.pub --known-hosts-out /var/tmp/claude-sbm3-watch/kh` (the workbench CLI is staging). Expected: a certificate and the ssh line.
+  2. On the staging host, `ssh-keygen -t ed25519 -N "" -f /var/tmp/sbm3-watch/key`, then `fleet bench watch <card> --public-key /var/tmp/sbm3-watch/key.pub --known-hosts-out /var/tmp/sbm3-watch/kh` (the workbench CLI is staging). Expected: a certificate and the ssh line.
   3. Using the printed line: `git -C <member> log -1 --oneline` prints, `touch x` fails with "Read-only file system", and `sftp put` fails.
   4. While the agent works (remote stage), `cat` a file it wrote. Expected: the watcher sees it.
   5. With a watcher `ssh … sleep 120` open, run `fleet bench unwatch <card>`. Expected: ssh exits within 2 s, and `remote-status` shows the session ended `revoked`.
   6. Watch again, let the card finish, and let clearing reclaim the bench. Expected: the session is cut, and the same certificate is refused.
-- [ ] **Step 8: Ceiling check.** As root on the host, `bench workspace remote-grant --socket … add --principal claude-sbm3-x --scope bench:<id of a bench made by hand with no labels>` succeeds (operator). The same request sent as the node uid (`sudo -u <node user> bench …`) is `403`. Expected: both.
-- [ ] **Step 9: Clean up.** Remove, by the exact names recorded in this task (never a glob, F19): `/var/tmp/claude-sbm3-build`, `/var/tmp/claude-sbm3-watch`, the `claude-sbm3-` worktree, and the hand-made grant (`remote-grant remove <id>`). The drill already removed its own `claude-sbm3-drill-*` names. Keep `/var/backups/claude-sbm3-backup-<timestamp>` until Task 19 has passed, then remove it by its recorded name. Leave watchers on for staging.
+- [ ] **Step 8: Ceiling check.** As root on the host, `bench workspace remote-grant --socket … add --principal sbm3-x --scope bench:<id of a bench made by hand with no labels>` succeeds (operator). The same request sent as the node uid (`sudo -u <node user> bench …`) is `403`. Expected: both.
+- [ ] **Step 9: Clean up.** Remove, by the exact names recorded in this task (never a glob, F19): `/var/tmp/sbm3-build`, `/var/tmp/sbm3-watch`, the `sbm3-` worktree, and the hand-made grant (`remote-grant remove <id>`). The drill already removed its own `sbdrill-*` names. Keep `/var/backups/sbm3-backup-<timestamp>` until Task 19 has passed, then remove it by its recorded name. Leave watchers on for staging.
 
-**Rollback:** set `remote_watchers` to false and restart (watchers off; labels stay harmless). For a full rollback: stop, restore `/var/backups/claude-sbm3-backup-<timestamp>` (the recorded name) and the M2 binaries ("Rollback across schema 32"), then start.
+**Rollback:** set `remote_watchers` to false and restart (watchers off; labels stay harmless). For a full rollback: stop, restore `/var/backups/sbm3-backup-<timestamp>` (the recorded name) and the M2 binaries ("Rollback across schema 32"), then start.
 
 ---
 
