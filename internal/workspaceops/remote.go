@@ -4,16 +4,25 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacereclaim"
 )
 
 // remoteFor opens the remote state manager; tests count its calls.
 var remoteFor = remotestate.ForStore
+
+// reclaimWith runs a reclaim; tests stand in for the fixed helper's.
+var reclaimWith = workspacereclaim.Manager.Reclaim
+
+// warn writes to benchd's log (the service journal); tests capture it.
+var warn = log.Printf
 
 // fenceRemote closes the lease's remote writer sessions, killing their scope
 // and clearing the remote execution, before checkpoint, release, stop or
@@ -89,4 +98,18 @@ func (m Manager) fenceWatchers(key string) error {
 		}
 	}
 	return nil
+}
+
+// refenceWatchers fences key's watchers again once archive or reclaim has
+// committed (err nil). Admit refuses the bench from then on, so a watcher
+// admitted between the first fence and the mark does not survive this one.
+// The operation stands if it fails: the cause goes to benchd's log, and the
+// remote sweep closes any connection whose admission fails.
+func (m Manager) refenceWatchers(op, key string, err error) {
+	if err != nil {
+		return
+	}
+	if err := m.fenceWatchers(key); err != nil {
+		warn("remote access: watchers of %s not fenced after %s: %v", strconv.Quote(key), op, err)
+	}
 }

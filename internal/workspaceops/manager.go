@@ -254,6 +254,7 @@ func (m Manager) Execute(ctx context.Context, r protocolv2.Request, uid uint32) 
 			return nil, err
 		}
 		b, err := m.Store.ArchiveWorkspaceContext(ctx, r.Key, archivepolicy.DefaultGrace, nil)
+		m.refenceWatchers("archive", r.Key, err)
 		return result(b, "", false), err
 	case "reclaim":
 		return m.reclaim(ctx, r.Key, nil)
@@ -282,7 +283,8 @@ func (m Manager) reclaim(ctx context.Context, key string, eligible func(*model.B
 	if err != nil {
 		return nil, err
 	}
-	b, err := (workspacereclaim.Manager{State: admin.State, Data: admin.Data, Timeout: admin.Timeout, Within: admin.Within, Git: admin.Git, Eligible: eligible}).Reclaim(ctx, key)
+	b, err := reclaimWith(workspacereclaim.Manager{State: admin.State, Data: admin.Data, Timeout: admin.Timeout, Within: admin.Within, Git: admin.Git, Eligible: eligible}, ctx, key)
+	m.refenceWatchers("reclaim", key, err)
 	if errors.Is(err, workspacereclaim.ErrConflict) || errors.Is(err, workspacereclaim.ErrLegacy) {
 		err = errors.Join(ErrConflict, err)
 	}

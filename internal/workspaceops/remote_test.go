@@ -2,7 +2,9 @@ package workspaceops
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,6 +30,8 @@ type remoteScopes struct {
 	mu      sync.Mutex
 	fenced  []string
 	onFence func()
+	// fail, when set, decides each fence's outcome after it is recorded.
+	fail func(id string) error
 }
 
 func (*remoteScopes) Create(string, string) (execution.Identity, error) {
@@ -36,10 +40,13 @@ func (*remoteScopes) Create(string, string) (execution.Identity, error) {
 func (s *remoteScopes) Fence(e *execution.Execution) error {
 	s.mu.Lock()
 	s.fenced = append(s.fenced, e.ID)
-	hook := s.onFence
+	hook, fail := s.onFence, s.fail
 	s.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if fail != nil {
+		return fail(e.ID)
 	}
 	return nil
 }
@@ -298,6 +305,12 @@ func watched(t *testing.T, m Manager) (string, string) {
 	if err := os.Mkdir(filepath.Join(m.Store.State, "remote"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	return openWatch(t, m)
+}
+
+// openWatch admits one more watcher of the fixture's bench and opens its scope.
+func openWatch(t *testing.T, m Manager) (string, string) {
+	t.Helper()
 	r, err := remotestate.ForStore(m.Store, m.RemoteScopes)
 	if err != nil {
 		t.Fatal(err)
@@ -448,5 +461,147 @@ func TestStopAndStopAdminDoNotFenceWatchers(t *testing.T) {
 		if got := s.fences(); len(got) != 0 {
 			t.Fatal(op, "fenced watchers", got)
 		}
+	}
+}
+
+// late opens a second watcher while the first watcher fence runs, as one
+// admitted between that fence and the operation's mark would be, and records
+// at every fence whether the bench was marked yet.
+func late(t *testing.T, m Manager, s *remoteScopes, marked func(*model.Bench) bool) (*string, *[]bool) {
+	t.Helper()
+	var scope string
+	var seen []bool
+	s.onFence = func() {
+		seen = append(seen, marked(&snapshot(t, m)[0]))
+		if scope == "" {
+			_, scope = openWatch(t, m)
+		}
+	}
+	return &scope, &seen
+}
+
+func archived(b *model.Bench) bool  { return b.Workspace.Archive != nil }
+func reclaimed(b *model.Bench) bool { return b.Workspace.Phase == "reclaimed" }
+
+// fakeReclaim stands in for the fixed helper's reclaim, which this fixture
+// (a legacy workspace, no installed helper) cannot run: it applies the idle
+// condition, then commits the record reclaimed as the helper's last step does.
+func fakeReclaim(t *testing.T) {
+	t.Helper()
+	real := reclaimWith
+	reclaimWith = func(r workspacereclaim.Manager, ctx context.Context, key string) (*model.Bench, error) {
+		rows, err := (bench.Store{State: r.State, Data: r.Data}).Snapshot(key)
+		if err != nil {
+			return nil, err
+		}
+		if r.Eligible != nil {
+			if err := r.Eligible(&rows[0]); err != nil {
+				return nil, err
+			}
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(r.State, "bench.db"))
+		if err != nil {
+			return nil, err
+		}
+		defer db.Close()
+		if _, err = db.Exec(`UPDATE benches SET record=json_set(record, '$.Workspace.Phase', 'reclaimed', '$.ProjectID', 10007, '$.QuotaBytes', 1073741824, '$.QuotaInodes', 1000) WHERE key=?`, key); err != nil {
+			return nil, err
+		}
+		rows, err = (bench.Store{State: r.State, Data: r.Data}).Snapshot(key)
+		if err != nil {
+			return nil, err
+		}
+		return &rows[0], nil
+	}
+	t.Cleanup(func() { reclaimWith = real })
+}
+
+// warned captures the post-commit fence log line.
+func warned(t *testing.T) *[]string {
+	t.Helper()
+	var lines []string
+	real := warn
+	warn = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	t.Cleanup(func() { warn = real })
+	return &lines
+}
+
+type marking struct {
+	run    func(m Manager) (*Result, error)
+	marked func(*model.Bench) bool
+}
+
+func markings(t *testing.T) map[string]marking {
+	op := func(name string) func(m Manager) (*Result, error) {
+		return func(m Manager) (*Result, error) {
+			return m.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: name, Key: "card"}, 42)
+		}
+	}
+	return map[string]marking{
+		"archive": {op("archive"), archived},
+		"reclaim": {op("reclaim"), reclaimed},
+		"idle": {func(m Manager) (*Result, error) {
+			return m.ReclaimIdle(context.Background(), "card", func(*model.Bench) error { return nil })
+		}, reclaimed},
+	}
+}
+
+func fencesAgainAfterMark(t *testing.T, name string, k marking) {
+	m, s, _, first := watcher(t)
+	if name != "archive" {
+		fakeReclaim(t)
+	}
+	calls := countRemoteState(t)
+	second, seen := late(t, m, s, k.marked)
+	out, err := k.run(m)
+	if err != nil || out == nil || !k.marked(out.Workspace) || !k.marked(&snapshot(t, m)[0]) {
+		t.Fatal(name, out, err)
+	}
+	if got := s.fences(); !reflect.DeepEqual(got, []string{first, *second}) {
+		t.Fatal(name, "watch scope fences", got, "want", first, *second)
+	}
+	if !reflect.DeepEqual(*seen, []bool{false, true}) {
+		t.Fatal(name, "marked at each fence", *seen)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("%s: FenceWatchers ran %d times", name, n)
+	}
+}
+
+func TestArchiveFencesWatchersAgainAfterMark(t *testing.T) {
+	fencesAgainAfterMark(t, "archive", markings(t)["archive"])
+}
+
+func TestReclaimFencesWatchersAgainAfterMark(t *testing.T) {
+	for _, name := range []string{"reclaim", "idle"} {
+		t.Run(name, func(t *testing.T) { fencesAgainAfterMark(t, name, markings(t)[name]) })
+	}
+}
+
+// The operation has committed when the second fence runs: a failure there is
+// logged, the operation's result stands, and the remote sweep is the backstop.
+func TestSecondFenceFailureKeepsCompletedOp(t *testing.T) {
+	for name, k := range markings(t) {
+		t.Run(name, func(t *testing.T) {
+			m, s, _, _ := watcher(t)
+			if name != "archive" {
+				fakeReclaim(t)
+			}
+			lines := warned(t)
+			second, _ := late(t, m, s, k.marked)
+			s.fail = func(id string) error {
+				if id == *second {
+					return errors.New("cgroup.kill refused")
+				}
+				return nil
+			}
+			out, err := k.run(m)
+			if err != nil || out == nil || !k.marked(out.Workspace) || !k.marked(&snapshot(t, m)[0]) {
+				t.Fatal(name, "not completed", out, err)
+			}
+			if len(*lines) != 1 || !strings.Contains((*lines)[0], "cgroup.kill refused") || !strings.Contains((*lines)[0], `"card"`) {
+				t.Fatal(name, "fence failure not logged", *lines)
+			}
+		})
 	}
 }
