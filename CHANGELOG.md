@@ -23,7 +23,9 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   that mount.
 - Workspace labels: `--label key=value` on `create` and `recover`, up to 8, immutable. A label grant
   covers every workspace with the label.
-- `bench workspace remote-status` sessions show `access`, `grant_id` and `principal`.
+- `bench workspace remote-status` sessions show `access`, `grant_id` and `principal`, and the reply
+  carries `features` and, for a key, `workspace`. `remote_status` for a key with no workspace now
+  answers `404 not_found`, so `bench workspace remote-status KEY` exits non-zero for it.
 - **Upgrade step, required on every activated host, even with every flag off.** This release adds
   state schema 32. With the unit stopped: back up the state, install the executables, run
   `sudo -u superbench /usr/local/bin/bench migrate --state /var/lib/superbench/state --data

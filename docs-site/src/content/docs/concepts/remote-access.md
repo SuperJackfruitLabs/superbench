@@ -151,7 +151,8 @@ Nobody watches without a **grant**: a record that a principal may read some benc
 Two kinds of caller may add one, always over the Unix socket:
 
 - an **operator** (a uid in `BENCHD_OPERATOR_UIDS`): any grant, with or without an expiry, and may
-  list and remove any grant;
+  list and remove any grant. An operator's grant stays after that uid leaves
+  `BENCHD_OPERATOR_UIDS`; remove it with `remote-grant remove`;
 - a **suite coordinator**, named in the ceiling file below: only within its ceiling, always with an
   expiry no later than its `max_grant_hours`, and it sees and removes only the grants it made.
 
@@ -175,7 +176,7 @@ other labels keeps the stored ones. A label key is lowercase, starts with a lett
 
 A label grant covers every workspace with that label, now and later. The same-creator rule binds every
 coordinator grant, label or bench scope: the coordinator must itself have set the labels it grants
-on. No operator grant has such a rule, and an operator's label grant and covers any workspace with the label, one re-created
+on. No operator grant has such a rule, and an operator's label grant covers any workspace with the label, one re-created
 under the same label included.
 
 ### The coordinator ceiling file
@@ -183,7 +184,11 @@ under the same label included.
 A suite coordinator is a uid on the socket that the root-owned file `/etc/superbench/remote-policy.json`
 names, with the label selectors it may grant within. `benchd` reads it once at start, only when
 `remote_watchers` is on; a missing file means no coordinators. A grant outside the ceiling is
-refused with `forbidden`.
+refused with `forbidden`. A suite node whose uid is an operator and has no entry in the file grants
+as an operator, outside any ceiling, so give every coordinator an entry. A ceiling bounds which
+workspaces a coordinator may grant on, not where their contents came from: a coordinator that is
+also an operator can `recover` another workspace's checkpoint under its own labels and then grant on
+it.
 
 Coordinator grants bind by the coordinator's **name** in this file. Renaming a coordinator, or
 changing its uid, re-scopes its label grants, and a grant made under the old name stops covering
@@ -205,7 +210,9 @@ bench workspace remote-watch --socket /run/superbench/benchd.sock \
 The public key may be `ssh-ed25519` or `ecdsa-sha2-nistp256`. The certificate lasts **15 minutes**,
 backdated one minute for clock skew, and names the grant. Only an operator, or a coordinator under its own grants, may ask. The reply carries the address, the host
 key, `grant_id`, `grant_expires_at` and `working_directory`. Asking again with the same key renews
-connections that are already open, for as long as the grant stands. No lease token is needed and none
+connections that are already open, for as long as the grant stands. The new certificate names the
+longest-lived grant that covers the workspace now; a connection opened under another grant is not
+renewed by it and ends with its own certificate, so reconnect with the new one. No lease token is needed and none
 is looked at.
 
 ```sh

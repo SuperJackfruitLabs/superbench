@@ -867,7 +867,9 @@ coordinator, and only an operator can add grants. When present it must be a sing
 file of at most 64 KiB, owned by root:root with mode 0644 (not group- or world-writable), under root-owned
 directories, with the same checks as `activation.json`; otherwise benchd refuses to start. Edit it,
 then restart benchd: a changed ceiling is not re-read while it runs. With `remote_watchers` off the
-file is never opened.
+file is never opened. Give every suite coordinator an entry: a suite node whose uid is in
+`BENCHD_OPERATOR_UIDS` and has no entry grants as an operator, with no expiry required, no labels
+checked, and every grant listed and removable.
 
 <a id="watchers-host-requirement"></a>
 **Watchers need the data root reachable at one place only.** A watcher's session covers
