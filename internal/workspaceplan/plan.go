@@ -29,6 +29,8 @@ type Spec struct {
 	Key, CheckpointRepository string
 	Repositories              []Repository
 	QuotaBytes                uint64
+	Labels                    map[string]string
+	LabelsBy                  uint32
 }
 
 type Member struct {
@@ -43,6 +45,8 @@ type Member struct {
 type Plan struct {
 	Key, Root, CheckpointRepository string
 	QuotaBytes                      uint64
+	Labels                          map[string]string
+	LabelsBy                        uint32
 	Members                         []Member
 }
 
@@ -110,7 +114,7 @@ func (p Planner) Select(ctx context.Context, spec Spec) (Plan, error) {
 	if timeout < 0 || timeout > time.Hour {
 		return Plan{}, errors.New("invalid workspace source timeout")
 	}
-	plan := Plan{Key: s.Key, Root: filepath.Join(p.Mirrors.Data, "benches", s.Key), CheckpointRepository: s.CheckpointRepository, QuotaBytes: s.QuotaBytes}
+	plan := Plan{Key: s.Key, Root: filepath.Join(p.Mirrors.Data, "benches", s.Key), CheckpointRepository: s.CheckpointRepository, QuotaBytes: s.QuotaBytes, Labels: s.Labels, LabelsBy: s.LabelsBy}
 	for _, r := range s.Repositories {
 		if err := ctx.Err(); err != nil {
 			return Plan{}, err

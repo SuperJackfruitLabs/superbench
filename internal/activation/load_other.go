@@ -13,8 +13,18 @@ import (
 func Load() (Switches, error) { return loadAt(FixedPath) }
 
 func loadAt(path string) (Switches, error) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+	_, err := ReadFixed(path, MaxSize)
+	if errors.Is(err, fs.ErrNotExist) {
 		return Switches{}, nil
 	}
-	return Switches{}, refuse("the activation file requires the Linux installation")
+	return Switches{}, err
+}
+
+// ReadFixed gives fs.ErrNotExist for a missing file and refuses a present one:
+// off Linux nothing checks the installed ownership.
+func ReadFixed(path string, _ int) ([]byte, error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, fs.ErrNotExist
+	}
+	return nil, refuse("the installed file requires the Linux installation")
 }

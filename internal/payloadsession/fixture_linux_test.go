@@ -41,6 +41,8 @@ import (
 
 // TestMain doubles as the fixed bench-sftp: the session execs this binary
 // there with argv ["bench-sftp"] and it reports where it landed and as whom.
+// In a watcher's session (HOME=/tmp, which only a read frame produces) it is
+// the real server instead, so the kernel's refusal of SFTP writes is proven.
 // It is also bench-payload's main for the session's PID 1 stage, which the
 // root stage starts by re-executing this binary as ["bench-payload"].
 func TestMain(m *testing.M) {
@@ -51,6 +53,9 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintf(os.Stderr, "managed payload refused: %s\n", payloadexec.RefusalCode(err))
 		os.Exit(1)
+	}
+	if len(os.Args) == 1 && os.Args[0] == "bench-sftp" && os.Getenv("HOME") == "/tmp" {
+		os.Exit(serveSFTP())
 	}
 	if len(os.Args) == 1 && os.Args[0] == "bench-sftp" {
 		var st syscall.Stat_t
@@ -110,6 +115,18 @@ type fixture struct {
 var fixturePolicy = payloadpolicy.Policy{DaemonUID: 61001, DaemonGID: 61003, PayloadUID: 61002, PayloadGID: 61004}
 
 func TestInstalledRemoteSessionFixture(t *testing.T) {
+	f := installedFixture(t)
+	f.proveNamespace()
+	f.proveTerminal()
+	f.proveSFTP()
+	f.proveRefusals()
+	f.proveLifecycle()
+}
+
+// installedFixture lays out the installed helper's world in this test's
+// private namespaces: roots on a private tmpfs, the fixed policy and registry,
+// the fixed bench-sftp and an existing remote scope. Cleanups are exact.
+func installedFixture(t *testing.T) *fixture {
 	namespaceGuard(t) // Before any mount, file or child.
 	cgroupRoot := os.Getenv("SUPERBENCH_EXECUTION_CGROUP_ROOT")
 	if !strings.HasPrefix(cgroupRoot, "/sys/fs/cgroup/superbench-identity-ci-") {
@@ -129,11 +146,11 @@ func TestInstalledRemoteSessionFixture(t *testing.T) {
 	// The roots may not live under shared scratch (/tmp, /var/tmp, /dev/shm),
 	// which every session covers with its own tmpfs: use a private tmpfs.
 	must(t, syscall.Mount("tmpfs", "/mnt", "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0755,size=64m"))
-	defer func() {
+	t.Cleanup(func() {
 		if err := syscall.Unmount("/mnt", syscall.MNT_DETACH); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 	base, err := os.MkdirTemp("/mnt", "superbench-session-fixture-")
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +166,7 @@ func TestInstalledRemoteSessionFixture(t *testing.T) {
 	must(t, syscall.Mount("tmpfs", "/usr/local/libexec", "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0755,size=256m"))
 	scopeID := randomID(t)
 	scopePath := filepath.Join(cgroupRoot, scopeID)
-	defer func() {
+	t.Cleanup(func() {
 		_ = os.Remove(scopePath) // Empty by now: every child was waited for.
 		if err := syscall.Unmount("/usr/local/libexec", 0); err != nil {
 			t.Error(err)
@@ -171,7 +188,7 @@ func TestInstalledRemoteSessionFixture(t *testing.T) {
 		if err := os.Remove(base); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 	self, err := os.ReadFile("/proc/self/exe")
 	if err != nil {
 		t.Fatal(err)
@@ -192,11 +209,7 @@ func TestInstalledRemoteSessionFixture(t *testing.T) {
 	// superbench.service sets UMask=0077 and sudo keeps it: every session
 	// below starts with the umask the installed helper really gets.
 	syscall.Umask(0o077)
-	f.proveNamespace()
-	f.proveTerminal()
-	f.proveSFTP()
-	f.proveRefusals()
-	f.proveLifecycle()
+	return f
 }
 
 // proveLifecycle: SIGTERM to the root stage ends the session with 128+15 even
@@ -647,6 +660,9 @@ type launched struct {
 func (f *fixture) launch(r payloadwire.SessionRequest, send []*os.File) *launched {
 	t := f.t
 	r.Version, r.Key, r.LayoutID, r.PolicyDigest = payloadwire.SessionVersion, "example", f.layoutID, f.digest
+	if r.Access == "" {
+		r.Access = "write" // M1's sessions are the lease holder's; watchers say "read".
+	}
 	r.Scope = payloadwire.Scope{ID: f.scope.ID, HostID: f.scope.HostID, BootID: f.scope.BootID}
 	body, err := r.Bytes()
 	if err != nil {

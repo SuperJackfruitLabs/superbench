@@ -97,7 +97,7 @@ func (m Manager) Preflight(r protocolv2.Request) error {
 		return ErrInvalid
 	}
 	if creating {
-		spec := creationSpec(r)
+		spec := creationSpec(r, 0)
 		if r.Operation == "create" {
 			err = workspace.ValidateStage("preflight", spec)
 		} else {
@@ -159,7 +159,9 @@ func (m Manager) Preflight(r protocolv2.Request) error {
 }
 
 // CreationID binds retries to the authenticated peer and canonical request.
+// Labels are set once at creation, so they never change the identity.
 func CreationID(r protocolv2.Request, uid uint32) (string, error) {
+	r.Labels = nil
 	digest, err := r.Digest()
 	if err != nil {
 		return "", err
@@ -248,7 +250,11 @@ func (m Manager) Execute(ctx context.Context, r protocolv2.Request, uid uint32) 
 		}
 		return result(b, b.Lease.Token, true), nil
 	case "archive":
-		b, err := m.Store.ArchiveWorkspaceContext(ctx, r.Key, archivepolicy.DefaultGrace, nil)
+		if err := m.fenceWatchers(r.Key); err != nil {
+			return nil, err
+		}
+		b, err := archiveWith(m.Store, ctx, r.Key, archivepolicy.DefaultGrace, nil)
+		m.refenceWatchers("archive", r.Key)
 		return result(b, "", false), err
 	case "reclaim":
 		return m.reclaim(ctx, r.Key, nil)
@@ -270,11 +276,15 @@ func (m Manager) ReclaimIdle(ctx context.Context, key string, eligible func(*mod
 // project through the fixed helper, under the same host lock and managed Git
 // context as archive. A refusal from the workspace's own state is a conflict.
 func (m Manager) reclaim(ctx context.Context, key string, eligible func(*model.Bench) error) (*Result, error) {
+	if err := m.fenceWatchers(key); err != nil {
+		return nil, err
+	}
 	admin, ctx, err := m.Store.WorkspaceArchiveAdministration(ctx)
 	if err != nil {
 		return nil, err
 	}
-	b, err := (workspacereclaim.Manager{State: admin.State, Data: admin.Data, Timeout: admin.Timeout, Within: admin.Within, Git: admin.Git, Eligible: eligible}).Reclaim(ctx, key)
+	b, err := reclaimWith(workspacereclaim.Manager{State: admin.State, Data: admin.Data, Timeout: admin.Timeout, Within: admin.Within, Git: admin.Git, Eligible: eligible}, ctx, key)
+	m.refenceWatchers("reclaim", key)
 	if errors.Is(err, workspacereclaim.ErrConflict) || errors.Is(err, workspacereclaim.ErrLegacy) {
 		err = errors.Join(ErrConflict, err)
 	}

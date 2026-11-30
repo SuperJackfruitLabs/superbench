@@ -2,6 +2,8 @@
 // remote execution: one scope recorded on Lease.Execution, granted under the
 // lease token, re-checked on every admission and fenced before the lease moves.
 // Claims carry lease identity only; a lease token never leaves this package.
+// Read-only watchers need no lease: a grant admits them, and each connection
+// has its own watch scope, fenced when the grant or bench stops qualifying.
 package remotestate
 
 import (
@@ -19,6 +21,8 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadpolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspaceprep"
 )
 
@@ -41,6 +45,11 @@ type Manager struct {
 	Prep   workspaceprep.Manager
 	Scopes Scopes
 	Now    func() time.Time
+	// Grants, Policy and Watchers serve read-only watchers: the grant cache,
+	// the coordinator ceiling and the remote_watchers switch. Off by default.
+	Grants   *remotegrant.Cache
+	Policy   remotepolicy.Policy
+	Watchers bool
 }
 
 // ForStore binds the store's state authority. Nil scopes means the host.
@@ -187,7 +196,7 @@ func (m Manager) Grant(ctx context.Context, key, token string) (Grant, error) {
 			if !payloadpolicy.Directory(b.Path) {
 				return ErrUnavailable
 			}
-			g = Grant{Key: key, Holder: b.Lease.Holder, WorkingDirectory: b.Path, Claims: remoteca.Claims{BenchID: b.Workspace.ID, LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: b.Lease.Execution.ID}}
+			g = Grant{Key: key, Holder: b.Lease.Holder, WorkingDirectory: b.Path, Claims: remoteca.Claims{BenchID: b.Workspace.ID, Mode: "write", LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: b.Lease.Execution.ID}}
 			return nil
 		})
 		if err != nil && created != nil {

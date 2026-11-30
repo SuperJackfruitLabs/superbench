@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchlabels"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/client"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotecli"
@@ -32,7 +33,7 @@ func workspaceCLI(args []string, stdout, stderr io.Writer) error {
 
 func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: bench workspace <create|recover|lease|setup|run|checkpoint|release|stop|stop_admin|renew_admin|archive|reclaim|status|host_status|plan-reap|reap|inspect-history|reconcile-history|inspect-initialization|claim-initialization|continue-initialization|inspect-transfer|begin-transfer|continue-transfer|inspect-missing-transfer|begin-missing-transfer|continue-missing-transfer|inspect-root-removal|reconcile-root-removal|remote-credential|remote-status> [flags] [key]; flags precede key")
+		return errors.New("usage: bench workspace <create|recover|lease|setup|run|checkpoint|release|stop|stop_admin|renew_admin|archive|reclaim|status|host_status|plan-reap|reap|inspect-history|reconcile-history|inspect-initialization|claim-initialization|continue-initialization|inspect-transfer|begin-transfer|continue-transfer|inspect-missing-transfer|begin-missing-transfer|continue-missing-transfer|inspect-root-removal|reconcile-root-removal|remote-credential|remote-status|remote-grant|remote-watch> [flags] [key]; flags precede key")
 	}
 	op := args[0]
 	if op == "host-status" {
@@ -41,7 +42,7 @@ func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.W
 	if op == "stop-admin" || op == "renew-admin" {
 		op = op[:len(op)-6] + "_admin"
 	}
-	if op == "remote-credential" || op == "remote-status" {
+	if len(op) >= 7 && op[:7] == "remote-" { // strings.HasPrefix without a new import line
 		return remotecli.Run(ctx, op, args[1:], stdout, stderr)
 	}
 	repair := op == "inspect-initialization" || op == "claim-initialization" || op == "continue-initialization"
@@ -85,6 +86,7 @@ func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.W
 	rerunOnce := f.String("rerun-once", "", "review uncertain once hooks for these comma-separated members")
 	target := f.String("target", "", "fresh destination key for reviewed local transfer")
 	transferID := f.String("transfer-id", "", "explicit reviewed local transfer identity")
+	labels := benchlabels.Register(f)
 	dispositionID := f.String("disposition-id", "", "fresh identity for explicit current empty-directory removal")
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -218,6 +220,7 @@ func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.W
 	if *token != "" && (op == "run" || op == "setup" || op == "checkpoint" || op == "release" || op == "stop" || visited["token"]) {
 		fields["lease_token"] = *token
 	}
+	labels.Into(fields)
 	if visited["quota-bytes"] {
 		fields["quota_bytes"] = *quota
 	}

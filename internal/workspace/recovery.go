@@ -25,6 +25,8 @@ type RecoverySpec struct {
 	Repositories []Repository
 	Source       RecoverySource
 	QuotaBytes   uint64
+	Labels       map[string]string
+	LabelsBy     uint32
 }
 
 func recoveryHex(s string, width int) bool {
@@ -164,7 +166,7 @@ func (m Manager) recoveryPlanAuthorized(ctx context.Context, timeout time.Durati
 			}
 		}
 	}
-	plan := Plan{Key: spec.Key, Root: filepath.Join(m.Data, "benches", spec.Key), CheckpointRepository: manifest.CheckpointRepository, QuotaBytes: spec.QuotaBytes}
+	plan := Plan{Key: spec.Key, Root: filepath.Join(m.Data, "benches", spec.Key), CheckpointRepository: manifest.CheckpointRepository, QuotaBytes: spec.QuotaBytes, Labels: spec.Labels, LabelsBy: spec.LabelsBy}
 	for i, member := range manifest.Members {
 		mirror := configured[member.Repository]
 		quota, err := setup.QuotaAtContext(ctx, mirror, member.Commit)

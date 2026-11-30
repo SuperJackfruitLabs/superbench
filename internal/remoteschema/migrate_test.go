@@ -68,10 +68,10 @@ func assertCurrent(t *testing.T, db *sql.DB) {
 	if remoteschema.SchemaVersion != benchstate.SchemaVersion {
 		t.Fatal("remote schema and state schema disagree")
 	}
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 31 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 32 {
 		t.Fatal("version", version, err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('remote_certificates','remote_sessions')").Scan(&tables); err != nil || tables != 2 {
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('remote_certificates','remote_sessions','remote_grants','remote_watch_scopes')").Scan(&tables); err != nil || tables != 4 {
 		t.Fatal("audit tables", tables, err)
 	}
 	if err := benchstate.CheckVersion(db); err != nil {
@@ -87,9 +87,9 @@ func thirty(t *testing.T, rows ...*model.Bench) (*sql.DB, string) {
 	t.Helper()
 	state := t.TempDir()
 	db := open(t, state)
-	// A schema 30 database is the current one without the audit tables.
+	// A schema 30 database is the current one without the remote access tables.
 	migrate(t, db, state)
-	if _, err := db.Exec("DROP TABLE remote_certificates; DROP TABLE remote_sessions"); err != nil {
+	if _, err := db.Exec("DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes"); err != nil {
 		t.Fatal(err)
 	}
 	for i, b := range rows {
@@ -126,7 +126,7 @@ func TestUpgradeFromThirtyAssignsLeaseIdentity(t *testing.T) {
 	}
 }
 
-func TestUpgradeFromLegacyReachesThirtyOne(t *testing.T) {
+func TestUpgradeFromLegacyReachesThirtyTwo(t *testing.T) {
 	state := t.TempDir()
 	raw, err := json.Marshal(map[string]*model.Bench{"leased": scalar("leased", &model.Lease{Token: "legacy-token", Holder: "writer"}), "free": scalar("free", nil)})
 	if err != nil {
@@ -143,7 +143,7 @@ func TestUpgradeFromLegacyReachesThirtyOne(t *testing.T) {
 	}
 }
 
-func TestUpgradeIsIdempotentAtThirtyOne(t *testing.T) {
+func TestUpgradeIsIdempotentAtThirtyTwo(t *testing.T) {
 	db, state := thirty(t, scalar("leased", &model.Lease{Token: "t", Holder: "writer"}), scalar("free", nil))
 	migrate(t, db, state)
 	first := record(t, db, "leased")
@@ -155,7 +155,7 @@ func TestUpgradeIsIdempotentAtThirtyOne(t *testing.T) {
 }
 
 // A schema older than 30 takes the long path, which also ends in Upgrade31.
-func TestUpgradeFromTwentyNineReachesThirtyOne(t *testing.T) {
+func TestUpgradeFromTwentyNineReachesThirtyTwo(t *testing.T) {
 	db, state := thirty(t, scalar("leased", &model.Lease{Token: "t", Holder: "writer"}))
 	if _, err := db.Exec("UPDATE benches SET record=json_remove(record,'$.RegistrationID'); PRAGMA user_version=29"); err != nil {
 		t.Fatal(err)
@@ -192,5 +192,44 @@ func TestUpgradeRefusesRemoteTablesBelowThirtyOne(t *testing.T) {
 				t.Fatal(version, table, "refusal changed state", got, err)
 			}
 		}
+	}
+}
+
+// A v31 database holds old audit rows: the upgrade keeps them as write access.
+func TestUpgradeFromThirtyOneAddsGrantsAndWatchScopes(t *testing.T) {
+	db, state := thirty(t, scalar("leased", &model.Lease{Token: "t", Holder: "writer"}))
+	migrate(t, db, state)
+	if _, err := db.Exec(`DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_certificates; DROP TABLE remote_sessions;
+CREATE TABLE remote_certificates(serial INTEGER NOT NULL UNIQUE,key TEXT NOT NULL,bench_id TEXT NOT NULL,lease_id TEXT NOT NULL,generation INTEGER NOT NULL,execution_id TEXT NOT NULL,holder TEXT NOT NULL,fingerprint TEXT NOT NULL,issued_at TEXT NOT NULL,valid_before TEXT NOT NULL);
+CREATE TABLE remote_sessions(id INTEGER PRIMARY KEY,serial INTEGER NOT NULL,key TEXT NOT NULL,bench_id TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,command_name TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',bytes_in INTEGER NOT NULL DEFAULT 0,bytes_out INTEGER NOT NULL DEFAULT 0,end_reason TEXT NOT NULL DEFAULT '');
+INSERT INTO remote_certificates VALUES (1,'leased','b','l',1,'e','h','f','','');
+INSERT INTO remote_sessions(serial,key,bench_id,fingerprint,source,kind,command_name,started_at) VALUES (1,'leased','b','f','s','exec','git','');
+PRAGMA user_version=31`); err != nil {
+		t.Fatal(err)
+	}
+	migrate(t, db, state)
+	assertCurrent(t, db)
+	var mode, grant, principal, access string
+	if err := db.QueryRow("SELECT mode,grant_id,principal FROM remote_certificates").Scan(&mode, &grant, &principal); err != nil || mode != "write" || grant != "" || principal != "" {
+		t.Fatal("certificate row", mode, grant, principal, err)
+	}
+	if err := db.QueryRow("SELECT access,grant_id,principal FROM remote_sessions").Scan(&access, &grant, &principal); err != nil || access != "write" || grant != "" || principal != "" {
+		t.Fatal("session row", access, grant, principal, err)
+	}
+}
+
+func TestUpgradeIsIdempotentAtThirtyTwoNoOp(t *testing.T) {
+	db, state := thirty(t, scalar("leased", &model.Lease{Token: "t", Holder: "writer"}))
+	migrate(t, db, state)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = remoteschema.Upgrade(tx, 32); err != nil {
+		t.Fatal("upgrade at 32", err)
+	}
+	if err = remoteschema.Upgrade(tx, 33); !errors.Is(err, remoteschema.ErrAuthority) {
+		t.Fatal("upgrade at 33", err)
 	}
 }

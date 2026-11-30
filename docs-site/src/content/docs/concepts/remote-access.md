@@ -1,6 +1,6 @@
 ---
 title: Remote access
-description: An opt-in SSH door onto one bench, for the lease holder only. Off by default, certificate-only, 30-minute certificates, sessions cut with the lease. Not isolation of untrusted code.
+description: An opt-in SSH door onto one bench. The lease holder writes; read-only watchers need a grant. Off by default, certificate-only, sessions cut with the lease or the grant. Not isolation of untrusted code.
 status: wet paint
 ---
 
@@ -34,9 +34,9 @@ before the tailnet brings it up, and accepts connections from the moment the add
 other remote-access failure at start, such as an address already in use, also **stops `benchd`**:
 it does not start without the door it was told to open.
 
-The release that adds remote access also adds state schema 31, and an activated `benchd` never
-migrates. So **every activated host must migrate on this upgrade, whether or not remote access will
-be turned on**: with the unit stopped, run `bench migrate --state <state> --data <data>` as the
+The release that adds remote access also adds state schema 31, and the one that adds watchers adds
+schema 32. An activated `benchd` never migrates. So **every activated host must migrate on each of
+these upgrades, whether or not remote access or watchers will be turned on**: with the unit stopped, run `bench migrate --state <state> --data <data>` as the
 service account, then start it. Without that step an activated `benchd` refuses to start. The
 upgrade is one-way once the new `benchd` has started on schema 31, unless the state backup taken
 before it is restored. The pilot installation guide has the steps.
@@ -96,8 +96,8 @@ shell open across a release.
 
 ## Egress
 
-A session has the same network access a supervised run has, and supervised runs have no network
-isolation today. Remote access adds a way in; it does not add or remove any restriction on what the
+A writer's session has the same network access a supervised run has, and supervised runs have no
+network isolation today. A watcher's session has no network (see Watchers below). Remote access adds a way in; it does not add or remove any restriction on what the
 bench can reach.
 
 ## Audit and status
@@ -112,18 +112,182 @@ bench workspace remote-status --socket /run/superbench/benchd.sock [key]
 prints the listener address and host key fingerprint, the live remote executions, and those audit
 rows, for one key or for all of them.
 
+## Watchers
+
+A **watcher** looks at a bench without holding its lease. It can run commands such as `git log`,
+`ls` and `cat`, open a shell and read over SFTP, and it cannot write: the session is read-only at
+the kernel, so a write fails whatever the command is. It also has no network, so it cannot ask a
+service on the host to write for it. It is for a person or a tool that needs to see
+what an agent is doing, not for changing it.
+
+### Turning it on
+
+Watchers are off by default. Set `remote_watchers` to `true` in `/etc/superbench/activation.json`;
+it requires `remote_access`, and the file is refused without it. With it off, the grant and watch
+routes answer `watchers_off`, no certificate is issued and no policy file is read.
+Watchers also need state schema 32, so migrate before the first start of the new release (see the
+pilot installation guide).
+
+Watchers need the data root reachable at one place only. No other mount may show the data root, or
+part of it, outside its own path: not a bind mount of it or of a directory above it, not the same
+volume mounted twice, not an ostree host's `/sysroot`. A watcher runs as the payload account, which
+owns every bench, so through such a mount it could write its bench and read every other one. With
+`remote_watchers` on, `benchd` checks its mount table at start; if it finds such a mount, or cannot
+read the table, it serves writers but no watcher, the grant and watch routes answer
+`watchers_off`, and one log line names the mount.
+
+Two limits of that check, which are host requirements too. It runs only at start: a bind or mount
+made later reaches every later watcher session, so after changing mounts, restart `benchd`. And it
+compares device numbers, so it does not detect a view of the data under another device: a bindfs or
+other FUSE mount, an overlayfs with the data root or a directory above it in a layer, an NFS or
+virtiofs re-export of it, or a loop or snapshot mount of its volume. Do not make one.
+
+### Grants
+
+Nobody watches without a **grant**: a record that a principal may read some benches. A grant has:
+
+- a **principal**, the name of who watches, such as `agentpod:usr_1` or an email address (1 to 128
+  characters, starting with a letter or digit and otherwise using only letters, digits and `._@:+-`);
+- a **scope**, either `bench:<id>` for one workspace, or `label:<key>=<value>` for every workspace
+  that carries that label (see Labels below). On the command line, naming a workspace key instead
+  of a scope means `bench:` of that workspace;
+- a **mode**, which is `read`. A `write` grant is refused;
+- an **expiry**, a whole-second UTC time. An operator grant may have none.
+
+Two kinds of caller may add one, always over the Unix socket:
+
+- an **operator** (a uid in `BENCHD_OPERATOR_UIDS`): any grant, with or without an expiry, and may
+  list and remove any grant. An operator's grant stays after that uid leaves
+  `BENCHD_OPERATOR_UIDS`; remove it with `remote-grant remove`;
+- a **suite coordinator**, named in the ceiling file below: only within its ceiling, always with an
+  expiry no later than its `max_grant_hours`, and it sees and removes only the grants it made.
+
+```sh
+bench workspace remote-grant --socket /run/superbench/benchd.sock add \
+  --principal alice@example.com --expires 8h fix-login
+bench workspace remote-grant --socket /run/superbench/benchd.sock list [--principal P] [KEY]
+bench workspace remote-grant --socket /run/superbench/benchd.sock remove GRANT_ID
+```
+
+`--expires` is a duration counted from now. Adding a grant needs no lease. While `remote_watchers` is off, both the grant routes and the watch
+route answer `404 watchers_off`, so no grant can be added until it is on.
+
+### Labels
+
+A workspace may carry up to 8 **labels**, set when it is created or recovered with `--label
+key=value` (repeatable). Labels are immutable: a later create or recover of the same workspace with
+other labels keeps the stored ones. A label key is lowercase, starts with a letter, uses only `a-z`, digits and `_.-`, and has at most
+32 characters; a value starts with a letter or digit, uses letters, digits and `_.:-`, and has at most
+128 characters.
+
+A label grant covers every workspace with that label, now and later. The same-creator rule binds every
+coordinator grant, label or bench scope: the coordinator must itself have set the labels it grants
+on. No operator grant has such a rule, and an operator's label grant covers any workspace with the label, one re-created
+under the same label included.
+
+### The coordinator ceiling file
+
+A suite coordinator is a uid on the socket that the root-owned file `/etc/superbench/remote-policy.json`
+names, with the label selectors it may grant within. `benchd` reads it once at start, only when
+`remote_watchers` is on; a missing file means no coordinators. A grant outside the ceiling is
+refused with `forbidden`. A suite node whose uid is an operator and has no entry in the file grants
+as an operator, outside any ceiling, so give every coordinator an entry. A ceiling bounds which
+workspaces a coordinator may grant on, not where their contents came from: a coordinator that is
+also an operator can `recover` another workspace's checkpoint under its own labels and then grant on
+it.
+
+Coordinator grants bind by the coordinator's **name** in this file. Renaming a coordinator, or
+changing its uid, re-scopes its label grants, and a grant made under the old name stops covering
+anything it did before. A bench-scope grant made by a coordinator fails closed the same way: it
+stops covering once its coordinator no longer matches. An operator's grants do not depend on the
+file. The pilot installation guide has the file format.
+
+### Certificates and sessions
+
+`remote-watch` asks for a **watcher certificate** for one workspace and one principal, under the
+grant that covers them:
+
+```sh
+bench workspace remote-watch --socket /run/superbench/benchd.sock \
+  --principal alice@example.com --public-key ./watch_ed25519.pub \
+  --certificate-out ./watch_ed25519-cert.pub fix-login
+```
+
+The public key may be `ssh-ed25519` or `ecdsa-sha2-nistp256`. The certificate lasts **15 minutes**,
+backdated one minute for clock skew, and names the grant. Only an operator, or a coordinator under its own grants, may ask. The reply carries the address, the host
+key, `grant_id`, `grant_expires_at` and `working_directory`. Asking again with the same key renews
+connections that are already open, for as long as the grant stands. The new certificate names the
+longest-lived grant that covers the workspace now; a connection opened under another grant is not
+renewed by it and ends with its own certificate, so reconnect with the new one. No lease token is needed and none
+is looked at.
+
+```sh
+ssh -i ./watch_ed25519 -o CertificateFile=./watch_ed25519-cert.pub \
+  -o UserKnownHostsFile=./bench_known_hosts -p PORT b-<bench id>@ADDRESS 'git log --oneline -5'
+```
+
+A watcher session is the writer session with one fixed difference: its bench is mounted read-only.
+`scp` is refused and SFTP writes, renames and directory creation are refused. Its home and
+temporary directory are a private `/tmp`, and git runs with `GIT_OPTIONAL_LOCKS=0` so that
+`git status` does not try to write. A watcher never sees another bench.
+
+A watcher's session has its own network namespace with only loopback up. It reaches no service
+that listens on the host's loopback or on an abstract Unix socket: not another bench's, and not a
+writer's on the same bench, which could otherwise write for it. A read-only mount alone does not
+stop a connection to a Unix socket that has a file, so a watcher's session cannot create one that
+could: its seccomp filter refuses `socket` with `AF_UNIX` or `AF_VSOCK` (vsock ignores the network
+namespace), and allows `socketpair` only for an `AF_UNIX` stream pair, which cannot be pointed at a
+name. So it reaches no socket file, stream or datagram, neither one an agent's process created in
+the bench nor a host service's under `/run` or `/dev/log`. Pipes, stream socketpairs, the session's
+own SSH channel and SFTP are unaffected.
+
+**A watcher sees the whole workspace root, not only the checked-out files.** That includes the
+runtime homes and any file the agent left there. Grant watching only to people who may read all of
+it.
+
+At most 8 watcher sessions are open per bench, counted separately from writer sessions.
+
+### What cuts a watcher
+
+These end a watcher's open sessions, each within about a second:
+
+- the grant is removed, or expires;
+- a coordinator's ceiling no longer covers the bench (a narrowed ceiling takes effect when `benchd`
+  next starts, because the file is read at start);
+- the workspace is archived;
+- the workspace is reclaimed, including idle reclaim;
+- the workspace is transferred;
+- the certificate expires;
+- the workspace is in any other state that is not watchable (not ready, a pending transfer or an
+  initialization repair);
+- `benchd` stops or restarts, which ends every watcher.
+
+These do **not** cut a watcher: `release`, `stop` and `stop_admin`. The lease is not what a watcher
+holds.
+
+### Status and audit
+
+`bench workspace remote-status` shows each session with `access` (`read` or `write`), `grant_id` and
+`principal`, so an audit row says who watched and under which grant. For a writer, `access` is
+`write` and the other two are empty. Certificates carry no secret; principals and grant IDs are
+public.
+
 ## Known limits
 
 These are documented follow-ups, not built:
 
 - A supervised run shares the host's process view, so it can still reach a live session's bench
   through `/proc` and ptrace. The reverse direction is closed; this one is not.
-- Abstract Unix sockets and loopback networking are shared by processes of the same user.
+- A writer's session and every supervised run share abstract Unix sockets and loopback networking
+  with the payload account's other processes on the host. A watcher's session does not: it has its
+  own network namespace and no Unix socket that can reach a name. A writer is not kept from a Unix socket
+  file it can open, such as one under `/run`.
 - There is no per-bench connection cap, no per-source limit before authentication and no rate
   limiting. The listener serves the fleet address only; these are needed before a public one.
-- Session limits are not configurable yet. A bench takes at most 8 sessions at once, a fixed
-  number, and a session has no wall-clock limit: only the certificate's 30 minutes bounds a
-  connection, and renewal extends it without bound.
+- Session limits are not configurable yet. A bench takes at most 8 writer sessions at once, a fixed
+  number, and at most 8 watcher sessions, counted separately, and a session has no wall-clock limit. Only the certificate bounds a connection (30 minutes for a
+  writer, 15 for a watcher), and renewal extends it: without bound for a writer, and for a watcher
+  only while its grant stands.
 - The host key fingerprint is printed by `bench workspace remote-status` and returned with each
   certificate, not by `bench host-status`.
 - Renewal is a request on the Unix socket only; there is no renew request on the open SSH
@@ -131,7 +295,10 @@ These are documented follow-ups, not built:
 
 ## Not built yet
 
-Watchers with read-only access, the operator key list, OIDC authentication, the public listener, and
-the harness wiring that asks for certificates automatically. A suite coordinator can now ask
-through its node; the harness wiring ships in its own release. A caller needs socket access and
-the lease token to obtain a certificate.
+The operator key list (a remote caller with no access to the Unix socket), OIDC authentication, the
+public listener, and the harness wiring that asks for certificates automatically. A suite
+coordinator can ask through its node; the harness wiring ships in its own release. Today a caller
+needs access to the Unix socket to obtain any certificate. A writer certificate needs the lease
+token. A watcher certificate is issued only to an operator or a suite coordinator: a coordinator
+only under grants it made, and a uid in `--reader-uids` (which stays local-only status) cannot watch. `remote_access_public`, and a `keys` or
+`issuers` entry in the policy file, are refused as unknown.

@@ -13,13 +13,13 @@ import (
 var ErrSession = errors.New("managed payload session refused")
 
 // Session mode exists only on Linux; every entry point refuses elsewhere.
-func VerifyStdio(uint32) error                            { return ErrSession }
-func Receive(int, int, time.Duration) ([]*os.File, error) { return nil, ErrSession }
-func VerifyDescriptors([]*os.File, bool, uint32) error    { return ErrSession }
-func Enter(payloadpolicy.Policy, string, *os.File) error  { return ErrSession }
-func Prepare([]*os.File, bool, uint32, uint32) error      { return ErrSession }
-func Stdin() bool                                         { return false }
-func Child() bool                                         { return false }
+func VerifyStdio(uint32) error                                 { return ErrSession }
+func Receive(int, int, time.Duration) ([]*os.File, error)      { return nil, ErrSession }
+func VerifyDescriptors([]*os.File, bool, uint32) error         { return ErrSession }
+func Enter(payloadpolicy.Policy, string, *os.File, bool) error { return ErrSession }
+func Prepare([]*os.File, bool, uint32, uint32) error           { return ErrSession }
+func Stdin() bool                                              { return false }
+func Child() bool                                              { return false }
 
 type Handoff struct {
 	Path        string

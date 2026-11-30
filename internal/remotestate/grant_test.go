@@ -27,7 +27,7 @@ func TestGrantRecordsRemoteExecution(t *testing.T) {
 	if got := f.scopes.log(); !reflect.DeepEqual(got, []string{"create:" + e.ID}) {
 		t.Fatal("scope calls", got)
 	}
-	want := remoteca.Claims{BenchID: b.Workspace.ID, LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: e.ID}
+	want := remoteca.Claims{BenchID: b.Workspace.ID, Mode: "write", LeaseID: b.Lease.ID, Generation: b.Lease.Generation, ExecutionID: e.ID}
 	if g.Claims != want || g.Key != "card" || g.Holder != "worker" || want.LeaseID == "" || want.Generation == 0 {
 		t.Fatal("grant claims", g, want)
 	}

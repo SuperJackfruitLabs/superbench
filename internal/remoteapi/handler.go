@@ -1,6 +1,7 @@
 // Package remoteapi serves benchd's /v2/remote/* socket routes: a writer
-// certificate for an operator holding the lease token, and remote status for
-// operators and readers. The service owns peer authentication; this handler
+// certificate for an operator holding the lease token, remote status for
+// operators and readers, and, while remote_watchers is on, watch grants and
+// read-only watcher certificates for operators and coordinators. The service owns peer authentication; this handler
 // owns authorization by uid. A lease token read here is passed only to
 // remotestate.Grant and never written to a reply, a log or an audit row.
 package remoteapi
@@ -30,6 +31,10 @@ type Handler struct {
 	Operators, Readers map[uint32]bool
 	Extend             func(fingerprint string, c remoteca.Claims, until time.Time) // registry hook
 	Now                func() time.Time
+	Watchers           bool // remote_watchers is on
+	// Caller names a uid's role for the grant and watch routes; nil refuses
+	// every uid.
+	Caller func(uid uint32) (remotestate.Caller, bool)
 }
 
 // Serve routes one request. admit, when set, reserves the connection's normal
@@ -40,6 +45,10 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, uid uint32, admit
 		h.credential(w, r, uid, admit)
 	case "/v2/remote/status":
 		h.status(w, r, uid, admit)
+	case "/v2/remote/grants":
+		h.grants(w, r, uid, admit)
+	case "/v2/remote/watch":
+		h.watch(w, r, uid, admit)
 	default:
 		reply(w, "", 404, nil, "not_found", "unknown endpoint")
 	}
@@ -184,11 +193,21 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		return
 	}
 	s, err := m.Status(req.Key, StatusLimit)
+	if errors.Is(err, bench.ErrNotFound) {
+		reply(w, op, 404, nil, "not_found", "unknown workspace")
+		return
+	}
 	if err != nil {
 		reply(w, op, 503, nil, "unavailable", "remote status unavailable")
 		return
 	}
-	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}}
+	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
+	if h.Watchers {
+		out.Features = append(out.Features, "watchers")
+	}
+	if w := s.Workspace; w != nil {
+		out.Workspace = &remoteproto.WorkspaceLabels{Key: w.Key, BenchID: w.BenchID, Labels: w.Labels, LabelsBy: w.LabelsBy}
+	}
 	for _, e := range s.Remote {
 		out.Remote = append(out.Remote, remoteproto.RemoteExecution(e))
 	}
@@ -196,7 +215,12 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		out.Certificates = append(out.Certificates, remoteproto.Certificate{Serial: c.Serial, Key: c.Key, BenchID: c.BenchID, LeaseID: c.LeaseID, Generation: c.Generation, ExecutionID: c.ExecutionID, Holder: c.Holder, Fingerprint: c.Fingerprint, IssuedAt: stamp(c.IssuedAt), ValidBefore: stamp(c.ValidBefore)})
 	}
 	for _, x := range s.Sessions {
-		out.Sessions = append(out.Sessions, remoteproto.Session{ID: x.ID, Serial: x.Serial, Key: x.Key, BenchID: x.BenchID, Fingerprint: x.Fingerprint, Source: x.Source, Kind: x.Kind, CommandName: x.CommandName, StartedAt: stamp(x.StartedAt), EndedAt: stamp(x.EndedAt), BytesIn: x.BytesIn, BytesOut: x.BytesOut, EndReason: x.EndReason})
+		// A row from before schema 32 is a writer's: M1 and M2 had no other.
+		access := x.Access
+		if access == "" {
+			access = "write"
+		}
+		out.Sessions = append(out.Sessions, remoteproto.Session{ID: x.ID, Serial: x.Serial, Key: x.Key, BenchID: x.BenchID, Fingerprint: x.Fingerprint, Source: x.Source, Kind: x.Kind, Access: access, GrantID: x.GrantID, Principal: x.Principal, CommandName: x.CommandName, StartedAt: stamp(x.StartedAt), EndedAt: stamp(x.EndedAt), BytesIn: x.BytesIn, BytesOut: x.BytesOut, EndReason: x.EndReason})
 	}
 	reply(w, op, 200, out, "", "")
 }

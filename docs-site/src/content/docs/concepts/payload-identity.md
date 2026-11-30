@@ -60,3 +60,11 @@ its bench, with its own PID, IPC and temporary directories. `bench-sftp`, instal
 `/usr/local/libexec/bench-sftp`, serves SFTP for those sessions and is confined to the bench's
 workspace root. Both are part of remote access, which is off by default; neither changes what the
 paragraph above says about the payload-user path on `main`.
+
+The session request frame is version 2 and carries one more fixed field, `access`, set only by
+`benchd` and never an argument or an environment variable: `write` for a lease holder, `read` for a
+[watcher](/concepts/remote-access/#watchers). A frame without it, or with any other value, is
+refused. For `read`, the helper mounts the bench read-only and verifies the mount is read-only
+before it runs anything, sets the session's home and temporary directory to its private `/tmp`, and
+adds `GIT_OPTIONAL_LOCKS=0`. Install `bench-payload` and `benchd` from the same release together: an
+older helper refuses the version 2 frame.

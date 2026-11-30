@@ -23,6 +23,9 @@ type CertificateRecord struct {
 	Generation                       uint64
 	ExecutionID, Holder, Fingerprint string
 	IssuedAt, ValidBefore            time.Time
+	// Mode is "write" or "read" (empty records as write). A read certificate
+	// names the grant and principal it was issued under.
+	Mode, GrantID, Principal string
 }
 type SessionRecord struct {
 	ID                                                   int64
@@ -31,6 +34,9 @@ type SessionRecord struct {
 	StartedAt, EndedAt                                   time.Time
 	BytesIn, BytesOut                                    uint64
 	EndReason                                            string
+	// Access is "write" or "read" (empty records as write). A watcher's row
+	// names the principal and grant it ran under.
+	Access, GrantID, Principal string
 }
 
 // Reader is a transaction or database handle.
@@ -75,12 +81,24 @@ func ending(reason string) bool {
 	return false
 }
 
+// access normalizes a mode: empty means write.
+func access(v string) (string, bool) {
+	switch v {
+	case "", "write":
+		return "write", true
+	case "read":
+		return v, true
+	}
+	return "", false
+}
+
 func RecordCertificate(tx *sql.Tx, r CertificateRecord) error {
-	if !signed(r.Serial, r.Generation) || r.Key == "" {
+	mode, ok := access(r.Mode)
+	if !signed(r.Serial, r.Generation) || r.Key == "" || !ok {
 		return errAudit
 	}
-	if _, err := tx.Exec(`INSERT INTO remote_certificates(serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		int64(r.Serial), r.Key, r.BenchID, r.LeaseID, int64(r.Generation), r.ExecutionID, r.Holder, r.Fingerprint, stamp(r.IssuedAt), stamp(r.ValidBefore)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO remote_certificates(serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before,mode,grant_id,principal) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		int64(r.Serial), r.Key, r.BenchID, r.LeaseID, int64(r.Generation), r.ExecutionID, r.Holder, r.Fingerprint, stamp(r.IssuedAt), stamp(r.ValidBefore), mode, r.GrantID, r.Principal); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM remote_certificates WHERE rowid IN (SELECT rowid FROM remote_certificates ORDER BY rowid LIMIT max(0,(SELECT count(*) FROM remote_certificates)-?))`, MaxAuditRows)
@@ -89,11 +107,12 @@ func RecordCertificate(tx *sql.Tx, r CertificateRecord) error {
 
 // StartSession records an open session and returns its row ID.
 func StartSession(tx *sql.Tx, r SessionRecord) (int64, error) {
-	if !signed(r.Serial) || r.Key == "" || r.BenchID == "" || r.Kind != "shell" && r.Kind != "exec" && r.Kind != "sftp" || CommandName(r.CommandName) != r.CommandName {
+	mode, ok := access(r.Access)
+	if !ok || !signed(r.Serial) || r.Key == "" || r.BenchID == "" || r.Kind != "shell" && r.Kind != "exec" && r.Kind != "sftp" || CommandName(r.CommandName) != r.CommandName {
 		return 0, errAudit
 	}
-	result, err := tx.Exec(`INSERT INTO remote_sessions(serial,key,bench_id,fingerprint,source,kind,command_name,started_at) VALUES (?,?,?,?,?,?,?,?)`,
-		int64(r.Serial), r.Key, r.BenchID, r.Fingerprint, r.Source, r.Kind, r.CommandName, stamp(r.StartedAt))
+	result, err := tx.Exec(`INSERT INTO remote_sessions(serial,key,bench_id,fingerprint,source,kind,command_name,started_at,access,grant_id,principal) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		int64(r.Serial), r.Key, r.BenchID, r.Fingerprint, r.Source, r.Kind, r.CommandName, stamp(r.StartedAt), mode, r.GrantID, r.Principal)
 	if err != nil {
 		return 0, err
 	}
@@ -122,18 +141,30 @@ func EndSession(tx *sql.Tx, id int64, at time.Time, in, out uint64, reason strin
 	return nil
 }
 
-// EndOpenSessions ends every open session on one bench.
+// EndOpenSessions ends every open writer session on one bench. A watcher's
+// session is not the lease's: only its own watch scope ends it.
 func EndOpenSessions(tx *sql.Tx, benchID string, at time.Time, reason string) error {
 	if !ending(reason) {
 		return errAudit
 	}
-	_, err := tx.Exec(`UPDATE remote_sessions SET ended_at=?,end_reason=? WHERE bench_id=? AND end_reason=''`, stamp(at), reason, benchID)
+	_, err := tx.Exec(`UPDATE remote_sessions SET ended_at=?,end_reason=? WHERE bench_id=? AND access='write' AND end_reason=''`, stamp(at), reason, benchID)
 	return err
 }
 
-// OpenSessions lists the ids of one bench's open sessions.
+// EndOpenReadSessions ends every open watcher session on every bench. It is
+// for start, after the fence of every watch scope: no watcher of an earlier
+// process is live then, but an unclean stop never recorded its end.
+func EndOpenReadSessions(tx *sql.Tx, at time.Time, reason string) error {
+	if !ending(reason) {
+		return errAudit
+	}
+	_, err := tx.Exec(`UPDATE remote_sessions SET ended_at=?,end_reason=? WHERE access='read' AND end_reason=''`, stamp(at), reason)
+	return err
+}
+
+// OpenSessions lists the ids of one bench's open writer sessions.
 func OpenSessions(r Reader, benchID string) ([]int64, error) {
-	rows, err := r.Query(`SELECT id FROM remote_sessions WHERE bench_id=? AND end_reason='' ORDER BY id`, benchID)
+	rows, err := r.Query(`SELECT id FROM remote_sessions WHERE bench_id=? AND access='write' AND end_reason='' ORDER BY id`, benchID)
 	if err != nil {
 		return nil, err
 	}
@@ -149,9 +180,9 @@ func OpenSessions(r Reader, benchID string) ([]int64, error) {
 	return ids, err
 }
 
-// FenceSessions ends a fence: every open session on the bench ends "fenced",
-// and so does each session in open (the ones OpenSessions listed before the
-// kill) that has ended since. The kill makes a session's own end, "exit" or
+// FenceSessions ends a writer's fence: every open writer session on the bench
+// ends "fenced" (a watcher's never does), and so does each session in open
+// (the ones OpenSessions listed before the kill) that has ended since. The kill makes a session's own end, "exit" or
 // "closed", race the fence's write; the fence's reason wins. A relabelled
 // session keeps its end time and byte counts.
 func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error {
@@ -159,7 +190,7 @@ func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error
 		return err
 	}
 	for _, id := range open {
-		if _, err := tx.Exec(`UPDATE remote_sessions SET end_reason='fenced' WHERE id=? AND bench_id=?`, id, benchID); err != nil {
+		if _, err := tx.Exec(`UPDATE remote_sessions SET end_reason='fenced' WHERE id=? AND bench_id=? AND access='write'`, id, benchID); err != nil {
 			return err
 		}
 	}
@@ -169,7 +200,7 @@ func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error
 // Recent returns the newest rows first, for one key or, when key is empty, all.
 func Recent(r Reader, key string, limit int) ([]CertificateRecord, []SessionRecord, error) {
 	limit = max(1, min(limit, MaxAuditRows))
-	rows, err := r.Query(`SELECT serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before FROM remote_certificates WHERE ?='' OR key=? ORDER BY rowid DESC LIMIT ?`, key, key, limit)
+	rows, err := r.Query(`SELECT serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before,mode,grant_id,principal FROM remote_certificates WHERE ?='' OR key=? ORDER BY rowid DESC LIMIT ?`, key, key, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -178,7 +209,7 @@ func Recent(r Reader, key string, limit int) ([]CertificateRecord, []SessionReco
 		var c CertificateRecord
 		var serial, generation int64
 		var issued, valid string
-		if err := rows.Scan(&serial, &c.Key, &c.BenchID, &c.LeaseID, &generation, &c.ExecutionID, &c.Holder, &c.Fingerprint, &issued, &valid); err != nil {
+		if err := rows.Scan(&serial, &c.Key, &c.BenchID, &c.LeaseID, &generation, &c.ExecutionID, &c.Holder, &c.Fingerprint, &issued, &valid, &c.Mode, &c.GrantID, &c.Principal); err != nil {
 			return err
 		}
 		c.Serial, c.Generation = uint64(serial), uint64(generation)
@@ -191,7 +222,7 @@ func Recent(r Reader, key string, limit int) ([]CertificateRecord, []SessionReco
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err = r.Query(`SELECT id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason FROM remote_sessions WHERE ?='' OR key=? ORDER BY id DESC LIMIT ?`, key, key, limit)
+	rows, err = r.Query(`SELECT id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason,access,grant_id,principal FROM remote_sessions WHERE ?='' OR key=? ORDER BY id DESC LIMIT ?`, key, key, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -200,7 +231,7 @@ func Recent(r Reader, key string, limit int) ([]CertificateRecord, []SessionReco
 		var s SessionRecord
 		var serial, in, out int64
 		var started, ended string
-		if err := rows.Scan(&s.ID, &serial, &s.Key, &s.BenchID, &s.Fingerprint, &s.Source, &s.Kind, &s.CommandName, &started, &ended, &in, &out, &s.EndReason); err != nil {
+		if err := rows.Scan(&s.ID, &serial, &s.Key, &s.BenchID, &s.Fingerprint, &s.Source, &s.Kind, &s.CommandName, &started, &ended, &in, &out, &s.EndReason, &s.Access, &s.GrantID, &s.Principal); err != nil {
 			return err
 		}
 		s.Serial, s.BytesIn, s.BytesOut = uint64(serial), uint64(in), uint64(out)

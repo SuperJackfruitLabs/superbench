@@ -17,7 +17,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacepolicy"
 )
 
-const SchemaVersion = 31
+const SchemaVersion = 32
 
 type Database map[string]*model.Bench
 

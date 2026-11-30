@@ -39,8 +39,10 @@ const (
 )
 
 // Handoff carries what the namespace hides from PID 1 (the layout's paths)
-// and what the root stage already decided and verified.
+// and what the root stage already decided and verified. Read is set by Run
+// from Enter alone: true only after a watcher's Enter.
 type Handoff struct {
+	Read        bool
 	Path        string
 	Argv, Env   []string
 	PTY         bool
@@ -59,7 +61,7 @@ func Run(fds []*os.File, pinned *os.File, h Handoff, uid, gid uint32, release fu
 	if err := syscall.Fstat(int(pinned.Fd()), &st); err != nil {
 		return errors.Join(ErrSession, err)
 	}
-	h.Device, h.Ino = st.Dev, st.Ino
+	h.Device, h.Ino, h.Read = st.Dev, st.Ino, enteredRead
 	if err := release(); err != nil {
 		return err
 	}
@@ -156,7 +158,9 @@ func Begin() (Handoff, error) {
 	if _, err := io.ReadFull(reader, raw); err != nil || length > maxHandoff || json.Unmarshal(raw, &h) != nil {
 		return h, errors.Join(ErrSession, err)
 	}
-	if !fixedTarget(h) || !filepath.IsAbs(h.Directory) {
+	// The watcher environment (GIT_OPTIONAL_LOCKS=0) and Read both come from
+	// the frame's one Access field, through Enter: they must agree.
+	if !fixedTarget(h) || !filepath.IsAbs(h.Directory) || h.Read != slices.Contains(h.Env, "GIT_OPTIONAL_LOCKS=0") {
 		return Handoff{}, ErrSession
 	}
 	if err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "hidepid=2"); err != nil {
@@ -173,14 +177,15 @@ func Begin() (Handoff, error) {
 }
 
 // fixedTarget: one of the three fixed argvs, and only the environment the
-// root stage builds (payloadexec.Environment's names, once each).
+// root stage builds (payloadexec.Environment's names, once each, and a
+// watcher's GIT_OPTIONAL_LOCKS=0 from WatcherEnvironment).
 func fixedTarget(h Handoff) bool {
 	bash := h.Path == "/usr/bin/bash" && (slices.Equal(h.Argv, []string{"bash", "-l"}) || len(h.Argv) == 3 && h.Argv[0] == "bash" && h.Argv[1] == "-c")
 	sftp := h.Path == "/usr/local/libexec/bench-sftp" && slices.Equal(h.Argv, []string{"bench-sftp"})
-	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_NOSYSTEM": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true, "CI": true}
+	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_NOSYSTEM": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true, "CI": true, "GIT_OPTIONAL_LOCKS": true}
 	for _, item := range h.Env {
 		key, _, ok := strings.Cut(item, "=")
-		if !ok || !allowed[key] || key == "PATH" && item != "PATH=/usr/local/bin:/usr/bin:/bin" {
+		if !ok || !allowed[key] || key == "PATH" && item != "PATH=/usr/local/bin:/usr/bin:/bin" || key == "GIT_OPTIONAL_LOCKS" && item != "GIT_OPTIONAL_LOCKS=0" {
 			return false
 		}
 		delete(allowed, key)
@@ -198,14 +203,15 @@ func Init(h Handoff, verify func() error) error {
 	// ptrace PID 1 or read its descriptors. The drop changed credentials,
 	// which clears the parent-death signal: set it again, then make sure the
 	// root stage did not exit in between (it holds the handoff open until it
-	// exits). Then the session filter: no user namespace, no setns.
+	// exits). Then the session filter: no user namespace, no setns, and for a
+	// watcher no AF_UNIX socket.
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_DUMPABLE, 0, 0); errno != 0 {
 		return errors.Join(ErrSession, errno)
 	}
 	if _, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, syscall.PR_SET_PDEATHSIG, uintptr(syscall.SIGKILL), 0); errno != 0 {
 		return errors.Join(ErrSession, errno)
 	}
-	if err := payloadconfine.InstallSession(); err != nil {
+	if err := payloadconfine.InstallSession(h.Read); err != nil {
 		return errors.Join(ErrSession, err)
 	}
 	var probe [1]byte

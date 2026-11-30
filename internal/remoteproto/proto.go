@@ -12,15 +12,25 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchlabels"
 )
 
 const (
 	Version = "superbench.remote.v1"
 	MaxBody = 16 << 10
 
-	OperationCredential = "writer_certificate"
-	OperationStatus     = "remote_status"
-	maxPublicKey        = 8 << 10
+	OperationCredential  = "writer_certificate"
+	OperationStatus      = "remote_status"
+	OperationGrantAdd    = "grant_add"
+	OperationGrantRemove = "grant_remove"
+	OperationGrantList   = "grant_list"
+	OperationWatcher     = "watcher_certificate"
+	// MaxGrantList bounds the grants one grant_list reply carries.
+	MaxGrantList = 200
+	maxPublicKey = 8 << 10
+	maxScope     = 256
 )
 
 // CertificateAlgorithms are the OpenSSH certificate types a reply's
@@ -105,6 +115,8 @@ type Certificate struct {
 }
 
 // Session is one session audit row; EndedAt and EndReason are empty while open.
+// Access is "write" or "read", always set; a watcher's row names the grant
+// and principal it ran under, which are "" for a writer.
 type Session struct {
 	ID          int64  `json:"id"`
 	Serial      uint64 `json:"serial,string"`
@@ -113,6 +125,9 @@ type Session struct {
 	Fingerprint string `json:"fingerprint"`
 	Source      string `json:"source"`
 	Kind        string `json:"kind"`
+	Access      string `json:"access"`
+	GrantID     string `json:"grant_id"`
+	Principal   string `json:"principal"`
 	CommandName string `json:"command_name"`
 	StartedAt   string `json:"started_at"`
 	EndedAt     string `json:"ended_at"`
@@ -127,6 +142,19 @@ type Status struct {
 	Remote             []RemoteExecution `json:"remote"`
 	Certificates       []Certificate     `json:"certificates"`
 	Sessions           []Session         `json:"sessions"`
+	// Features lists what this host supports, sorted. It is "labels", plus
+	// "watchers" when remote_watchers is on.
+	Features []string `json:"features"`
+	// Workspace is set only when the request named a key.
+	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
+}
+
+// WorkspaceLabels is a workspace's immutable labels and the uid that set them.
+type WorkspaceLabels struct {
+	Key      string            `json:"key"`
+	BenchID  string            `json:"bench_id"`
+	Labels   map[string]string `json:"labels"`
+	LabelsBy uint32            `json:"labels_by"`
 }
 
 // APIError is a refused request. Messages are static and never echo a token.
@@ -212,6 +240,126 @@ func ParseStatusRequest(raw []byte) (StatusRequest, error) {
 		return StatusRequest{}, ErrInvalid
 	}
 	return StatusRequest{Version: Version, Operation: OperationStatus, Key: key}, nil
+}
+
+// GrantRequest adds, removes or lists watch grants. Only the fields its
+// operation names are set: grant_add a principal, exactly one of Scope and
+// Key, and an optional ExpiresAt; grant_remove a GrantID; grant_list an
+// optional Principal and Key. Times are RFC 3339 UTC to whole seconds.
+type GrantRequest struct {
+	Version   string `json:"version"`
+	Operation string `json:"operation"`
+	Principal string `json:"principal,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	Key       string `json:"key,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+	GrantID   string `json:"grant_id,omitempty"`
+}
+
+// Grant is one watch grant. Empty times are ""; every time is RFC 3339 UTC
+// to whole seconds.
+type Grant struct {
+	GrantID   string `json:"grant_id"`
+	Principal string `json:"principal"`
+	Scope     string `json:"scope"`
+	Mode      string `json:"mode"`
+	CreatedBy string `json:"created_by"`
+	CreatedAt string `json:"created_at"`
+	ExpiresAt string `json:"expires_at"`
+	RemovedAt string `json:"removed_at"`
+}
+
+// GrantList is grant_list's result: active grants, newest first, at most
+// MaxGrantList.
+type GrantList struct {
+	Grants []Grant `json:"grants"`
+}
+
+// WatchRequest asks for a read-only watcher certificate for PublicKey on Key's
+// bench, under a grant that covers Principal.
+type WatchRequest struct {
+	Version   string `json:"version"`
+	Operation string `json:"operation"`
+	Key       string `json:"key"`
+	Principal string `json:"principal"`
+	PublicKey string `json:"public_key"`
+}
+
+// WatchCredential is a signed watcher certificate and what a client needs to
+// use it. It names the grant, never a lease. GrantExpiresAt is "" for a grant
+// that never expires.
+type WatchCredential struct {
+	Certificate        string `json:"certificate"`
+	User               string `json:"user"`
+	Address            string `json:"address"`
+	HostKey            string `json:"host_key"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	GrantID            string `json:"grant_id"`
+	Principal          string `json:"principal"`
+	ValidBefore        string `json:"valid_before"`
+	WorkingDirectory   string `json:"working_directory"`
+	GrantExpiresAt     string `json:"grant_expires_at"`
+}
+
+// Stamp is t as RFC 3339 UTC to whole seconds, or "" for the zero time.
+func Stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// WholeSecond reports whether s is RFC 3339 UTC to whole seconds, exactly as
+// Stamp writes it.
+func WholeSecond(s string) bool {
+	t, err := time.Parse(time.RFC3339, s)
+	return err == nil && s != "" && Stamp(t) == s
+}
+
+// scoped bounds a grant scope: "bench:" or "label:" and printable text.
+func scoped(s string) bool {
+	return (strings.HasPrefix(s, "bench:") || strings.HasPrefix(s, "label:")) && len(s) <= maxScope && printable(s) && !strings.Contains(s, " ")
+}
+
+// ParseGrantRequest accepts exactly the fields of one grant operation. A
+// scope is only bounded here; remotegrant decides whether it is a scope.
+func ParseGrantRequest(raw []byte) (GrantRequest, error) {
+	f, ok := fields(raw, []string{"version", "operation"}, []string{"principal", "scope", "key", "expires_at", "grant_id"})
+	if !ok || f["version"] != Version {
+		return GrantRequest{}, ErrInvalid
+	}
+	r := GrantRequest{Version: Version, Operation: f["operation"], Principal: f["principal"], Scope: f["scope"], Key: f["key"], ExpiresAt: f["expires_at"], GrantID: f["grant_id"]}
+	has := func(name string) bool { _, ok := f[name]; return ok }
+	principal := !has("principal") || benchlabels.ValidPrincipal(r.Principal)
+	key := !has("key") || keyPattern.MatchString(r.Key)
+	switch r.Operation {
+	case OperationGrantAdd:
+		ok = has("principal") && principal && key && has("scope") != has("key") && !has("grant_id") &&
+			(!has("scope") || scoped(r.Scope)) &&
+			(!has("expires_at") || WholeSecond(r.ExpiresAt))
+	case OperationGrantRemove:
+		ok = len(f) == 3 && tokenPattern.MatchString(r.GrantID)
+	case OperationGrantList:
+		ok = principal && key && !has("scope") && !has("expires_at") && !has("grant_id")
+	default:
+		ok = false
+	}
+	if !ok {
+		return GrantRequest{}, ErrInvalid
+	}
+	return r, nil
+}
+
+// ParseWatchRequest accepts exactly the five string fields: the version, the
+// watcher_certificate operation, a workspace key, a principal and a bounded
+// public key, which remoteca decides on.
+func ParseWatchRequest(raw []byte) (WatchRequest, error) {
+	f, ok := fields(raw, []string{"version", "operation", "key", "principal", "public_key"}, nil)
+	if !ok || f["version"] != Version || f["operation"] != OperationWatcher || !keyPattern.MatchString(f["key"]) ||
+		!benchlabels.ValidPrincipal(f["principal"]) || !printable(f["public_key"]) {
+		return WatchRequest{}, ErrInvalid
+	}
+	return WatchRequest{Version: Version, Operation: OperationWatcher, Key: f["key"], Principal: f["principal"], PublicKey: f["public_key"]}, nil
 }
 
 // ParseResponse checks a reply envelope against its HTTP status and operation.

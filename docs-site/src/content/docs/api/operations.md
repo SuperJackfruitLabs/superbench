@@ -24,8 +24,8 @@ Besides `version` and `operation`:
 
 | Operation | Required | Optional | What it does |
 | --- | --- | --- | --- |
-| `create` | `key`, `repositories`, `checkpoint_repository`, `initialize`, `request_id` | `quota_bytes` | Create a workspace from its member vector, prepare every member and confirm its genesis checkpoint. On a key whose workspace is `reclaimed`, a new `request_id` creates a new workspace there, with a new `bench_id`. So it does on a key whose create failed at `materializing` once the host operator has retired that create's storage, and on one stalled at `initializing` once its initialization was stopped (`stop` or `stop_admin`): the create then has the host reclaim it first. Until then it is a conflict. |
-| `recover` | `key`, `repositories`, `source`, `initialize`, `request_id` | `quota_bytes` | Rebuild a fresh workspace with distinct task refs from an exact historical seal. |
+| `create` | `key`, `repositories`, `checkpoint_repository`, `initialize`, `request_id` | `quota_bytes`, `labels` | Create a workspace from its member vector, prepare every member and confirm its genesis checkpoint. On a key whose workspace is `reclaimed`, a new `request_id` creates a new workspace there, with a new `bench_id`. So it does on a key whose create failed at `materializing` once the host operator has retired that create's storage, and on one stalled at `initializing` once its initialization was stopped (`stop` or `stop_admin`): the create then has the host reclaim it first. Until then it is a conflict. |
+| `recover` | `key`, `repositories`, `source`, `initialize`, `request_id` | `quota_bytes`, `labels` | Rebuild a fresh workspace with distinct task refs from an exact historical seal. |
 | `status` | (none) | `key` | Read one workspace, or the whole inventory. Read-only. |
 | `host_status` | (none) | (none) | Read the host's storage and admission state. Read-only. |
 | `lease` | `key`, `holder`, `request_id` | (none) | Grant the workspace to one holder and prepare it. |
@@ -58,6 +58,7 @@ operator. See [The local API](/api/overview/).
 | `repository_name` | The member to run or set up. Omitted, `run` uses the workspace root and `setup` prepares every member. |
 | `offline` | For `setup`: offline frozen setup. |
 | `quota_bytes` | One total workspace budget, within host policy: 1024 to 2^50 bytes, a multiple of 1024. |
+| `labels` | Up to 8 `key: value` labels, set once at creation and never changed. A later `create` or `recover` of the same workspace keeps the stored labels. A label grant can cover every workspace that carries one (see [Remote access](/concepts/remote-access/#watchers)). |
 
 ## The response envelope
 

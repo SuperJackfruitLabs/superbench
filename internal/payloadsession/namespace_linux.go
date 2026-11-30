@@ -46,7 +46,10 @@ var sharedTmp = map[string]string{
 // StateRoot are read-only tmpfs and the only bench is bench, at its own path.
 // The caller must exec from this goroutine. bench is the pinned, verified
 // workspace root; no step resolves a name an unprivileged user can change.
-func Enter(p payloadpolicy.Policy, key string, bench *os.File) error {
+// readOnly (a watcher's frame) also makes the bench mount read-only, which the
+// payload, with no CAP_SYS_ADMIN and no user namespace, cannot undo, and
+// gives the thread a network namespace with only loopback (isolateNetwork).
+func Enter(p payloadpolicy.Policy, key string, bench *os.File, readOnly bool) error {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" || p.Validate() != nil || !benchKey.MatchString(key) || bench == nil {
 		return ErrSession
 	}
@@ -131,9 +134,18 @@ func Enter(p payloadpolicy.Policy, key string, bench *os.File) error {
 	if !same(mounted, pinned) {
 		return ErrSession
 	}
-	// Exactly nosuid,nodev: a host noexec on the data filesystem is dropped,
-	// as for supervised runs, so the bench's own tools run.
-	if err := syscall.Mount("", fdPath(mounted), "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_NOSUID|syscall.MS_NODEV, ""); err != nil {
+	// Exactly nosuid,nodev (and rdonly for a watcher): a host noexec on the data
+	// filesystem is dropped, as for supervised runs, so the bench's tools run.
+	// A watcher also gets a network of its own with only loopback, so no
+	// local service (a writer's included) can write for it.
+	flags := uintptr(syscall.MS_REMOUNT | syscall.MS_BIND | syscall.MS_NOSUID | syscall.MS_NODEV)
+	if readOnly {
+		flags |= syscall.MS_RDONLY
+		if err := isolateNetwork(); err != nil {
+			return err
+		}
+	}
+	if err := syscall.Mount("", fdPath(mounted), "", flags, ""); err != nil {
 		return errors.Join(ErrSession, err)
 	}
 	for _, root := range roots {
@@ -141,8 +153,15 @@ func Enter(p payloadpolicy.Policy, key string, bench *os.File) error {
 			return errors.Join(ErrSession, err)
 		}
 	}
-	return verify(p, key, pinned, roots)
+	if err := verify(p, key, pinned, roots, mounted, readOnly); err != nil {
+		return err
+	}
+	enteredRead = readOnly // Run hands it to PID 1, which installs a watcher's filter.
+	return nil
 }
+
+// enteredRead is set by a successful Enter, true only for a watcher's frame.
+var enteredRead bool
 
 // tmpfs mounts a fresh tmpfs over the verified physical directory at path,
 // through its descriptor, and returns the new tmpfs root found again by path.
@@ -175,8 +194,9 @@ func tmpfs(path string, daemonUID uint32, flags uintptr, options string, mode ui
 
 // verify: by descriptor and again by name, DataRoot holds only benches, which
 // holds only key, which is the pinned bench; StateRoot is empty; both are
-// read-only. The session's chdir resolves this same path.
-func verify(p payloadpolicy.Policy, key string, pinned syscall.Stat_t, roots []*os.File) error {
+// read-only. A watcher's bench is read-only by descriptor and by name. The
+// session's chdir resolves this same path.
+func verify(p payloadpolicy.Policy, key string, pinned syscall.Stat_t, roots []*os.File, mounted *os.File, readOnly bool) error {
 	want := map[string][]string{p.DataRoot: {"benches"}, filepath.Join(p.DataRoot, "benches"): {key}, p.StateRoot: nil}
 	for path, names := range want {
 		directory, err := registeredinspection.OpenPhysicalDirectory(path, p.DaemonUID)
@@ -198,6 +218,12 @@ func verify(p payloadpolicy.Policy, key string, pinned syscall.Stat_t, roots []*
 	var named syscall.Stat_t
 	if err := syscall.Stat(filepath.Join(p.DataRoot, "benches", key), &named); err != nil || named.Dev != pinned.Dev || named.Ino != pinned.Ino {
 		return errors.Join(ErrSession, err)
+	}
+	if readOnly {
+		var byFD, byName syscall.Statfs_t
+		if err := errors.Join(syscall.Fstatfs(int(mounted.Fd()), &byFD), syscall.Statfs(filepath.Join(p.DataRoot, "benches", key), &byName)); err != nil || byFD.Flags&stRdonly == 0 || byName.Flags&stRdonly == 0 {
+			return errors.Join(ErrSession, err)
+		}
 	}
 	return nil
 }

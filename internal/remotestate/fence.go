@@ -12,8 +12,9 @@ import (
 )
 
 // Fence kills the lease's remote scope, waits for it to empty, then in one
-// transaction clears the execution and ends its sessions as "fenced": those
-// still open, and those the kill ended first, whose own "exit" raced it.
+// transaction clears the execution and ends its writer sessions as "fenced":
+// those still open, and those the kill ended first, whose own "exit" raced
+// it. A watcher's session on the bench is not the lease's and stays open.
 // It clears a remote execution in any phase: workspaceprep's stop leaves one
 // stopped, and release would otherwise wait on history it never has. Without
 // a remote execution it touches nothing. A failed kill changes no state.

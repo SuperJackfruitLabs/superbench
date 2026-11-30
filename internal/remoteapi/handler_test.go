@@ -30,6 +30,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
 )
@@ -73,6 +74,7 @@ type extension struct {
 }
 
 type fixture struct {
+	state   string // the state directory, for direct record edits
 	h       Handler
 	m       remotestate.Manager
 	token   string
@@ -123,7 +125,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{m: m, token: held.Lease.Token, now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
+	f := &fixture{state: store.State, m: m, token: held.Lease.Token, now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
 	m.Now = func() time.Time { return f.now }
 	f.m = m
 	f.h = Handler{
@@ -452,5 +454,107 @@ func TestRemoteRequestShape(t *testing.T) {
 		if status, body := serve(c.method, c.path, c.media, c.body, c.admit); status != c.status {
 			t.Error(name, status, string(body))
 		}
+	}
+}
+
+func (f *fixture) status(t *testing.T, key string) (int, []byte) {
+	t.Helper()
+	return f.call(t, reader, "/v2/remote/status", remoteproto.StatusRequest{Version: remoteproto.Version, Operation: "remote_status", Key: key})
+}
+
+func TestStatusAdvertisesFeatures(t *testing.T) {
+	f := newFixture(t)
+	for watchers, want := range map[bool][]string{false: {"labels"}, true: {"labels", "watchers"}} {
+		f.h.Watchers = watchers
+		status, body := f.status(t, "")
+		result, err := remoteproto.ParseResponse(body, status, "remote_status")
+		var st remoteproto.Status
+		if err != nil || remoteproto.Decode(result, &st) != nil || strings.Join(st.Features, ",") != strings.Join(want, ",") || st.Workspace != nil {
+			t.Fatalf("watchers=%v: %d %s %v", watchers, status, body, err)
+		}
+	}
+}
+
+func TestStatusShowsWorkspaceLabels(t *testing.T) {
+	f := newFixture(t)
+	status, body := f.status(t, "card")
+	var st remoteproto.Status
+	result, err := remoteproto.ParseResponse(body, status, "remote_status")
+	if err != nil || remoteproto.Decode(result, &st) != nil || st.Workspace == nil || st.Workspace.Labels == nil || len(st.Workspace.Labels) != 0 || !strings.Contains(string(body), `"labels":{}`) {
+		t.Fatal("unlabelled", status, string(body), err)
+	}
+	want := map[string]string{"agentpod.card": "c1"}
+	if err := f.m.Prep.Update(func(rows benchstate.Database, _ *sql.Tx) error {
+		rows["card"].Workspace.Labels, rows["card"].Workspace.LabelsBy = want, 4321
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, body = f.status(t, "card")
+	result, err = remoteproto.ParseResponse(body, status, "remote_status")
+	st = remoteproto.Status{}
+	if err != nil || remoteproto.Decode(result, &st) != nil {
+		t.Fatal("labelled", status, string(body), err)
+	}
+	w := st.Workspace
+	if w == nil || w.Key != "card" || w.BenchID != f.record(t).Workspace.ID || w.LabelsBy != 4321 || len(w.Labels) != 1 || w.Labels["agentpod.card"] != "c1" {
+		t.Fatal("workspace", string(body))
+	}
+	status, body = f.status(t, "nope")
+	if status != 404 {
+		t.Fatal("unknown key", status, string(body))
+	}
+	refusal(t, body, "remote_status", "not_found")
+}
+
+// TestStatusOldFieldsUnchanged decodes a reply with the M2 node's lenient
+// reader: only the fields it knew, so a new field (features, a session's
+// access, grant and principal) must not disturb them.
+func TestStatusOldFieldsUnchanged(t *testing.T) {
+	f := newFixture(t)
+	if status, body := f.credential(t, operator, ed25519Line(t)); status != 200 {
+		t.Fatal(status, string(body))
+	}
+	g, err := f.m.Grant(context.Background(), "card", f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.m.Admit(g.Claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.SessionStarted(a, remoteschema.SessionRecord{Serial: 9, Fingerprint: "SHA256:client", Kind: "exec", CommandName: "git"}); err != nil {
+		t.Fatal(err)
+	}
+	f.h.Watchers = true
+	status, body := f.status(t, "card")
+	result, err := remoteproto.ParseResponse(body, status, "remote_status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The M2 node's session type: no access, grant or principal.
+	type m2Session struct {
+		ID          int64  `json:"id"`
+		Serial      uint64 `json:"serial,string"`
+		Key         string `json:"key"`
+		BenchID     string `json:"bench_id"`
+		Fingerprint string `json:"fingerprint"`
+		Kind        string `json:"kind"`
+		CommandName string `json:"command_name"`
+		StartedAt   string `json:"started_at"`
+		EndReason   string `json:"end_reason"`
+	}
+	var m2 struct {
+		Address            string                        `json:"address"`
+		HostKeyFingerprint string                        `json:"host_key_fingerprint"`
+		Remote             []remoteproto.RemoteExecution `json:"remote"`
+		Certificates       []remoteproto.Certificate     `json:"certificates"`
+		Sessions           []m2Session                   `json:"sessions"`
+	}
+	if err := json.Unmarshal(result, &m2); err != nil || m2.Address != address || m2.HostKeyFingerprint == "" || len(m2.Remote) != 1 || len(m2.Certificates) != 1 || len(m2.Sessions) != 1 {
+		t.Fatal("old fields", string(body), err)
+	}
+	if x := m2.Sessions[0]; x.ID < 1 || x.Serial != 9 || x.Key != "card" || x.BenchID != a.BenchID || x.Fingerprint != "SHA256:client" || x.Kind != "exec" || x.CommandName != "git" || x.StartedAt == "" || x.EndReason != "" {
+		t.Fatal("old session fields", string(body))
 	}
 }

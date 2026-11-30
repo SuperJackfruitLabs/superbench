@@ -6,6 +6,41 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Read-only watchers, off by default. With `remote_watchers` on (it requires `remote_access`), an
+  operator, or a suite coordinator within its ceiling, adds a grant with `bench workspace
+  remote-grant`, and the principal it names gets a 15-minute read certificate with `bench workspace
+  remote-watch`. A watcher can run commands and read over SFTP but cannot write: the session is
+  read-only at the kernel, and it has no network: its session has its own network namespace with
+  only loopback up, and its seccomp filter refuses `AF_UNIX` and `AF_VSOCK` sockets and every
+  `socketpair` but an `AF_UNIX` stream pair, so it reaches no local service: none on the host's
+  loopback, an abstract socket or a stream or datagram socket file, a writer's included. No lease is
+  needed. Removing the grant, its expiry, a narrowed ceiling,
+  archive, reclaim, transfer or certificate expiry cuts a watcher within about a second; release, stop
+  and stop_admin do not. A bench takes at most 8 watcher sessions, counted apart from writers. A
+  watcher sees the whole workspace root. Coordinator ceilings live in the optional root-owned
+  `/etc/superbench/remote-policy.json`, read at start. Watchers need the data root reachable at one
+  place only: with `remote_watchers` on, benchd checks its mount table at start and, when another
+  mount (a bind of the data root or of a directory above it, the volume mounted twice, an ostree
+  `/sysroot`) shows the data root elsewhere, serves writers but no watcher and logs one line naming
+  that mount.
+- Workspace labels: `--label key=value` on `create` and `recover`, up to 8, immutable. A label grant
+  covers every workspace with the label.
+- `bench workspace remote-status` sessions show `access`, `grant_id` and `principal`, and the reply
+  carries `features` and, for a key, `workspace`. `remote_status` for a key with no workspace now
+  answers `404 not_found`, so `bench workspace remote-status KEY` exits non-zero for it.
+- **Upgrade step, required on every activated host, even with every flag off.** This release adds
+  state schema 32. With the unit stopped: back up the state, install the executables, run
+  `sudo -u superbench /usr/local/bin/bench migrate --state /var/lib/superbench/state --data
+  /srv/superbench-data`, then start it (docs/pilot-installation.md, "From v0.0.3"). An activated
+  benchd never migrates and refuses schema 31. The upgrade is one-way: rolling back to v0.0.3 means
+  restoring the pre-32 state backup, which loses every grant and watch audit row, and removing the
+  `remote_watchers` key from `/etc/superbench/activation.json` before v0.0.3 starts: v0.0.3 refuses
+  any key it does not know, even `"remote_watchers": false`. With `remote_watchers` off benchd still
+  fences leftover watch scopes, one read of `remote_watch_scopes` each time: at start whenever
+  `remote_access` is on, and around every archive and reclaim whenever `<state>/remote` exists.
+- The session frame is now version 2 and carries a fixed access field. Install `bench-payload` and
+  `benchd` together; an older `bench-payload` refuses the new frame.
+
 ## v0.0.3 — 2026-11-26
 
 - The remote credential reply carries `working_directory`, the absolute path a remote session

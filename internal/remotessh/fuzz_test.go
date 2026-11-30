@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
 // clientFirstFlight is what a real client sends first: its version line and
@@ -152,40 +154,55 @@ func FuzzSessionRequests(f *testing.F) {
 	f.Add(encodeRequests(fuzzRequest{"subsystem", true, ssh.Marshal(subsystemMsg{"sftp"})}, fuzzRequest{"shell", true, nil}))
 	f.Add(encodeRequests(fuzzRequest{"env", true, ssh.Marshal(struct{ K, V string }{"A", "B"})}, fuzzRequest{"x11-req", true, nil}, fuzzRequest{"auth-agent-req@openssh.com", true, nil}, fuzzRequest{"signal", false, ssh.Marshal(struct{ S string }{"KILL"})}))
 	f.Add(encodeRequests(fuzzRequest{"pty-req", true, ssh.Marshal(ptyRequestMsg{Term: "x", Cols: 1001, Rows: 1})}, fuzzRequest{"exec", true, []byte{0, 0, 0, 1, 0}}))
-	h := NewHarness(f, nil)
+	// Every input runs under both identities: a writer's certificate and a
+	// watcher's (read) one, whose sessions must all launch read-only in its
+	// one watch scope.
+	h, w := NewHarness(f, nil), NewWatcher(f, nil)
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		recovered := panics.Load()
-		defer noPanics(t, recovered)
-		c, done := h.Connect(t)
-		ch, reqs, err := c.OpenChannel("session", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		go ssh.DiscardRequests(reqs)
-		before := len(h.Launches.Started())
-		for _, r := range decodeRequests(raw) {
-			if _, err := ch.SendRequest(r.kind, r.wantReply, r.payload); err != nil {
-				break // the server closed the channel after a failed start
-			}
-		}
-		// A request without a reply is handled before the channel's close.
-		_ = ch.Close()
-		_ = c.Close()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("HandleConn still running after the client left")
-		}
-		started := h.Launches.Started()[before:]
-		if len(started) > 1 {
-			t.Fatalf("started %d times on one channel: %+v", len(started), started)
-		}
-		for _, s := range started {
-			if !validSpec(s) {
-				t.Fatalf("started an invalid session %+v", s)
+		fuzzSession(t, h.Launches, raw, func() (*ssh.Client, <-chan struct{}) { return h.Connect(t) })
+		before := len(w.Launches.Admissions())
+		fuzzSession(t, w.Launches, raw, func() (*ssh.Client, <-chan struct{}) { return w.ConnectWatcher(t) })
+		for _, a := range w.Launches.Admissions()[before:] {
+			if a.Access != "read" || a.Execution.Kind != remotestate.KindWatch {
+				t.Fatalf("a watcher session launched with %+v", a)
 			}
 		}
 	})
+}
+
+// fuzzSession sends raw's requests on one session channel of a connection.
+func fuzzSession(t *testing.T, l *Launches, raw []byte, connect func() (*ssh.Client, <-chan struct{})) {
+	recovered := panics.Load()
+	defer noPanics(t, recovered)
+	c, done := connect()
+	ch, reqs, err := c.OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ssh.DiscardRequests(reqs)
+	before := len(l.Started())
+	for _, r := range decodeRequests(raw) {
+		if _, err := ch.SendRequest(r.kind, r.wantReply, r.payload); err != nil {
+			break // the server closed the channel after a failed start
+		}
+	}
+	// A request without a reply is handled before the channel's close.
+	_ = ch.Close()
+	_ = c.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HandleConn still running after the client left")
+	}
+	started := l.Started()[before:]
+	if len(started) > 1 {
+		t.Fatalf("started %d times on one channel: %+v", len(started), started)
+	}
+	for _, s := range started {
+		if !validSpec(s) {
+			t.Fatalf("started an invalid session %+v", s)
+		}
+	}
 }
 
 func noPanics(t *testing.T, before uint64) {

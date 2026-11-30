@@ -40,15 +40,16 @@ func Install() error {
 	return install(nr, Program(arch))
 }
 
-// InstallSession stacks the session filter (SessionProgram) on every thread.
-// Like Install it needs no_new_privs and never falls back to no filter.
-func InstallSession() error {
+// InstallSession stacks the session filter on every thread: a watcher's
+// (ReadSessionProgram) when read, else a writer's (SessionProgram). Like
+// Install it needs no_new_privs and never falls back to no filter.
+func InstallSession(read bool) error {
 	arch, nr, ok := native()
 	set, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prGetNoNewPrivs, 0, 0)
 	if !ok || errno != 0 || set != 1 {
 		return ErrConfine
 	}
-	prog := SessionProgram(arch)
+	prog := sessionProgram(arch, read)
 	if len(prog) == 0 {
 		return ErrConfine
 	}

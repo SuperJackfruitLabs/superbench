@@ -130,7 +130,7 @@ func TestSessionReachesPayloadUIDOnlyThroughDropCredentials(t *testing.T) {
 		t.Fatal("Session must enter the mount namespace, then fork PID 1, which mounts its /proc, drops, then starts the target")
 	}
 	pidns := read("internal/payloadsession/pidns_linux.go")
-	for _, pin := range []string{"Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC, Pdeathsig: syscall.SIGKILL", "syscall.PR_SET_DUMPABLE, 0", "payloadconfine.InstallSession()", `syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "hidepid=2")`, "syscall.PR_SET_PDEATHSIG"} {
+	for _, pin := range []string{"Cloneflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC, Pdeathsig: syscall.SIGKILL", "syscall.PR_SET_DUMPABLE, 0", "payloadconfine.InstallSession(h.Read)", "h.Device, h.Ino, h.Read = st.Dev, st.Ino, enteredRead", `syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "hidepid=2")`, "syscall.PR_SET_PDEATHSIG"} {
 		if !strings.Contains(pidns, pin) {
 			t.Fatalf("the session's PID namespace lost %s", pin)
 		}
@@ -141,10 +141,38 @@ func TestSessionReachesPayloadUIDOnlyThroughDropCredentials(t *testing.T) {
 			t.Fatalf("the session no longer gets its own %s", shared)
 		}
 	}
+	// FR-SB-1: a watcher's session, and only a watcher's, has its own network.
+	if strings.Count(namespace, "isolateNetwork()") != 1 || !strings.Contains(namespace, "flags |= syscall.MS_RDONLY\n\t\tif err := isolateNetwork(); err != nil {") || !strings.Contains(read("internal/payloadsession/network_linux.go"), "syscall.Unshare(syscall.CLONE_NEWNET)") {
+		t.Fatal("a read session must enter its own network namespace, in Enter's read-only branch")
+	}
+	// FR-SB-4: only a watcher's Enter marks the handoff read, so only a watcher's PID 1 gets the AF_UNIX rule.
+	if strings.Count(namespace, "enteredRead = ") != 1 || !strings.Contains(namespace, "enteredRead = readOnly") {
+		t.Fatal("Read must come from Enter's readOnly alone")
+	}
 	if strings.Count(pidns, "syscall.ForkExec(") != 2 || strings.Count(pidns, "syscall.Exec(") != 0 {
 		t.Fatal("payloadsession forks exactly PID 1 and the target")
 	}
 	if lines := strings.Count(session, "\n"); lines > 150 {
 		t.Fatalf("session_linux.go is %d lines; payloadexec's budget allows 150", lines)
+	}
+}
+
+// Read access comes only from the benchd-written frame: Enter's fourth
+// argument and the watcher environment are exactly the frame's Access.
+func TestSessionEnterPassesAccessFromFrame(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "internal/payloadexec/session_linux.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := string(raw)
+	if strings.Count(session, "payloadsession.Enter(") != 1 || !strings.Contains(session, `payloadsession.Enter(p, s.Key, b.cwd, s.Access == "read")`) {
+		t.Fatal(`Session must call Enter once, with exactly s.Access == "read"`)
+	}
+	frame, watch, env := strings.Index(session, "payloadwire.ReadSessionFrame(os.Stdin"), strings.Index(session, `payloadsession.WatcherEnvironment(environment, s.Access == "read")`), strings.Index(session, "Environment(home, tmp, ambient)")
+	if strings.Count(session, "WatcherEnvironment(") != 1 || frame < 0 || env < frame || watch < env {
+		t.Fatal(`Session must apply WatcherEnvironment(environment, s.Access == "read") once, after Environment`)
+	}
+	if strings.Count(session, "s.Access") != 2 || strings.Contains(session, "os.Args") || strings.Contains(session, "Getenv") {
+		t.Fatal("read access must come from the frame only, never argv or the environment")
 	}
 }

@@ -24,10 +24,32 @@ type host struct {
 	shared         []string
 	// mountSetattr reports whether the kernel has mount_setattr (Linux 5.12).
 	mountSetattr func() error
+	// mountinfo reads benchd's mount table, which every session's copies.
+	mountinfo func() ([]byte, error)
 }
 
 // installedHost is the real host.
-var installedHost = host{varTmp: "/var/tmp", devShm: "/dev/shm", shared: []string{"/tmp", "/var/tmp", "/dev/shm"}, mountSetattr: probeMountSetattr}
+var installedHost = host{varTmp: "/var/tmp", devShm: "/dev/shm", shared: []string{"/tmp", "/var/tmp", "/dev/shm"}, mountSetattr: probeMountSetattr, mountinfo: func() ([]byte, error) { return os.ReadFile("/proc/self/mountinfo") }}
+
+// watchable says why watchers may not be served on this host, or "": a
+// mount table it cannot read, or another mount that exposes the data root
+// (dataRootAlias). Writers are unaffected.
+func (h host) watchable(data string) string {
+	if h.mountinfo == nil {
+		return "no mount table to check /proc/self/mountinfo against"
+	}
+	table, err := h.mountinfo()
+	if err == nil {
+		var alias string
+		if alias, err = dataRootAlias(table, data); err == nil && alias != "" {
+			return fmt.Sprintf("%s is another mount of the data root's filesystem and shows %s outside it; remove it to serve watchers", alias, data)
+		}
+	}
+	if err != nil {
+		return fmt.Sprintf("cannot check /proc/self/mountinfo for another mount of the data root %s: %v", data, err)
+	}
+	return ""
+}
 
 // check refuses, naming the first requirement the host misses.
 func (h host) check(store bench.Store) error {

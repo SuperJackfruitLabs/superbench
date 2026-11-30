@@ -36,8 +36,8 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 	if version == SchemaVersion {
 		return nil
 	}
-	if version == 30 {
-		return remoteschema.Upgrade31(tx)
+	if version == 30 || version == 31 {
+		return remoteschema.Upgrade(tx, version)
 	}
 	if version < 29 {
 		if err := handoffjournal.RejectHistorical(tx); err != nil {
@@ -149,7 +149,7 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 		if err != nil {
 			return err
 		}
-		return remoteschema.Upgrade31(tx)
+		return remoteschema.Upgrade(tx, 30)
 	}
 	if version != 0 {
 		return fmt.Errorf("unsupported state schema %d", version)
@@ -206,7 +206,7 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 	if err = operationcontrol.Schema(tx); err != nil {
 		return err
 	}
-	return remoteschema.Upgrade31(tx)
+	return remoteschema.Upgrade(tx, 30)
 }
 
 func historicalTransfers(r Reader) error {

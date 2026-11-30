@@ -2,6 +2,7 @@ package remoteschema
 
 import (
 	"database/sql"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -239,5 +240,136 @@ func TestFenceSessionsWinsOverARacingEnd(t *testing.T) {
 		if s.EndReason != w.EndReason || !s.EndedAt.Equal(w.EndedAt) || s.BytesIn != w.BytesIn || s.BytesOut != w.BytesOut {
 			t.Fatalf("session %d: %+v, want %+v", s.ID, s, w)
 		}
+	}
+}
+
+func TestAuditRecordsCarryMode(t *testing.T) {
+	db := audited(t)
+	at := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	c := CertificateRecord{Serial: 9, Key: "card", BenchID: strings.Repeat("c", 32), LeaseID: strings.Repeat("5", 32), Generation: 1, ExecutionID: strings.Repeat("7", 32), Holder: "w", Fingerprint: "SHA256:x", IssuedAt: at, ValidBefore: at.Add(time.Minute), Mode: "read", GrantID: "grt_1", Principal: "alice"}
+	w := c
+	w.Serial, w.Mode, w.GrantID, w.Principal = 10, "", "", ""
+	bad := c
+	bad.Serial, bad.Mode = 11, "admin"
+	if err := within(t, db, func(tx *sql.Tx) error { return errors.Join(RecordCertificate(tx, c), RecordCertificate(tx, w)) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return RecordCertificate(tx, bad) }); err == nil {
+		t.Fatal("bad mode accepted")
+	}
+	certs, _, err := Recent(db, "card", 10)
+	if err != nil || len(certs) != 2 {
+		t.Fatal(certs, err)
+	}
+	if got := certs[1]; got.Mode != "read" || got.GrantID != "grt_1" || got.Principal != "alice" {
+		t.Fatal("watch certificate", got)
+	}
+	if got := certs[0]; got.Mode != "write" || got.GrantID != "" || got.Principal != "" {
+		t.Fatal("writer certificate", got)
+	}
+}
+
+// F27: a watcher's session row names who watched and under which grant.
+func TestWatcherSessionRowsNameWho(t *testing.T) {
+	db := audited(t)
+	watcher, writer, bad := session(1), session(2), session(3)
+	watcher.Access, watcher.GrantID, watcher.Principal = "read", "grt_1", "alice"
+	bad.Access = "root"
+	if err := within(t, db, func(tx *sql.Tx) error {
+		_, e1 := StartSession(tx, watcher)
+		_, e2 := StartSession(tx, writer)
+		return errors.Join(e1, e2)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { _, err := StartSession(tx, bad); return err }); err == nil {
+		t.Fatal("bad access accepted")
+	}
+	_, sessions, err := Recent(db, "card", 10)
+	if err != nil || len(sessions) != 2 {
+		t.Fatal(sessions, err)
+	}
+	if s := sessions[1]; s.Access != "read" || s.GrantID != "grt_1" || s.Principal != "alice" {
+		t.Fatal("watcher session", s)
+	}
+	if s := sessions[0]; s.Access != "write" || s.GrantID != "" || s.Principal != "" {
+		t.Fatal("writer session", s)
+	}
+}
+
+// A writer's fence lists and ends writer sessions only: a watcher's open
+// session on the same bench is neither listed nor ended (its watch scope
+// ends it, with its own reason).
+func TestFenceSessionsLeavesWatchers(t *testing.T) {
+	db := audited(t)
+	bench := strings.Repeat("c", 32)
+	at := time.Date(2026, 11, 24, 10, 0, 1, 0, time.UTC)
+	var writer, watcher int64
+	if err := within(t, db, func(tx *sql.Tx) (err error) {
+		if writer, err = StartSession(tx, session(10)); err != nil {
+			return err
+		}
+		read := session(11)
+		read.Access, read.GrantID, read.Principal = "read", strings.Repeat("a", 32), "alice"
+		watcher, err = StartSession(tx, read)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var open []int64
+	if err := within(t, db, func(tx *sql.Tx) (err error) { open, err = OpenSessions(tx, bench); return }); err != nil || len(open) != 1 || open[0] != writer {
+		t.Fatal("open writer sessions", open, err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return FenceSessions(tx, bench, append(open, watcher), at) }); err != nil {
+		t.Fatal(err)
+	}
+	_, sessions, err := Recent(db, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessions {
+		if want := map[int64]string{writer: "fenced", watcher: ""}[s.ID]; s.EndReason != want {
+			t.Errorf("session %d (%s) ended %q, want %q", s.ID, s.Access, s.EndReason, want)
+		}
+	}
+}
+
+// N2: at start no watcher session from an earlier process is live (the
+// start fence killed every watch scope), so every open read row ends, and
+// writer rows are left to the writer's own fence.
+func TestEndOpenReadSessions(t *testing.T) {
+	db := audited(t)
+	at := time.Date(2026, 11, 24, 10, 0, 1, 0, time.UTC)
+	var writer, watcher, other int64
+	if err := within(t, db, func(tx *sql.Tx) (err error) {
+		if writer, err = StartSession(tx, session(10)); err != nil {
+			return err
+		}
+		read := session(11)
+		read.Access, read.GrantID, read.Principal = "read", strings.Repeat("a", 32), "alice"
+		if watcher, err = StartSession(tx, read); err != nil {
+			return err
+		}
+		read.BenchID = strings.Repeat("d", 32)
+		other, err = StartSession(tx, read)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return EndOpenReadSessions(tx, at, "closed") }); err != nil {
+		t.Fatal(err)
+	}
+	_, sessions, err := Recent(db, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessions {
+		want := map[int64]string{writer: "", watcher: "closed", other: "closed"}[s.ID]
+		if s.EndReason != want || (want != "") != !s.EndedAt.IsZero() {
+			t.Errorf("session %d (%s) ended %q at %v, want %q", s.ID, s.Access, s.EndReason, s.EndedAt, want)
+		}
+	}
+	if err := within(t, db, func(tx *sql.Tx) error { return EndOpenReadSessions(tx, at, "restart") }); err == nil {
+		t.Error("an unknown reason was accepted")
 	}
 }

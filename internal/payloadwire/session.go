@@ -10,8 +10,10 @@ import (
 
 // SessionVersion is the helper's second fixed mode: a remote session in the
 // bench's private mount namespace. It names no executable, path, uid or policy;
-// Mode selects one of the helper's fixed argvs. It is never a payload.v1 frame.
-const SessionVersion = "superbench.payload-session.v1"
+// Mode selects one of the helper's fixed argvs; Access "read" gives the
+// session a read-only bench. It is never a payload.v1 frame, and v1 frames
+// (which carry no Access) refuse.
+const SessionVersion = "superbench.payload-session.v2"
 
 // MaxSessionCommand bounds an exec request's command, as the SSH server does.
 const MaxSessionCommand = 64 << 10
@@ -23,14 +25,18 @@ var sessionTerm = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 // SessionRequest: Mode is "shell", "exec" or "sftp". A non-empty Term means the
 // session's one descriptor is a PTY; otherwise it receives three pipes.
+// Access is required: "write" (the lease holder) or "read" (a watcher).
 type SessionRequest struct {
 	Version, Key, LayoutID, PolicyDigest string
 	Scope                                Scope
-	Mode, Command, Term                  string
+	Mode, Command, Term, Access          string
 }
 
 func (r SessionRequest) Validate() error {
 	if r.Version != SessionVersion || !logical.MatchString(r.Key) || !identity.MatchString(r.LayoutID) || !hostIdentity.MatchString(r.PolicyDigest) || !identity.MatchString(r.Scope.ID) || !hostIdentity.MatchString(r.Scope.HostID) || !bootIdentity.MatchString(r.Scope.BootID) {
+		return ErrRequest
+	}
+	if r.Access != "write" && r.Access != "read" {
 		return ErrRequest
 	}
 	switch r.Mode {

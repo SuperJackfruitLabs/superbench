@@ -95,7 +95,7 @@ func recordPlan(p Plan, creationID string, explicit uint64) (*model.Bench, error
 	if err != nil {
 		return nil, err
 	}
-	b := &model.Bench{Key: p.Key, Path: p.Root, RequestedQuotaBytes: p.QuotaBytes, Lease: lease, Workspace: &model.Workspace{ID: id, CreationID: creationID, CheckpointRepository: p.CheckpointRepository, Phase: "materializing", ExplicitQuotaBytes: explicit}}
+	b := &model.Bench{Key: p.Key, Path: p.Root, RequestedQuotaBytes: p.QuotaBytes, Lease: lease, Workspace: &model.Workspace{ID: id, CreationID: creationID, CheckpointRepository: p.CheckpointRepository, Phase: "materializing", ExplicitQuotaBytes: explicit, Labels: p.Labels, LabelsBy: p.LabelsBy}}
 	for _, v := range p.Members {
 		b.Workspace.Members = append(b.Workspace.Members, model.WorkspaceMember{Name: v.Name, Repository: v.Repository, Branch: v.Branch, Base: v.Base, Path: v.Path, Mirror: v.Mirror, Source: v.Source, ObjectFormat: v.ObjectFormat, RequestedQuotaBytes: v.RepositoryQuotaBytes})
 	}

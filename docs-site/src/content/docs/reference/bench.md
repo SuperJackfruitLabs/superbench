@@ -138,17 +138,32 @@ Operations: `create`, `recover`, `lease`, `setup`, `run`, `checkpoint`, `release
 
 ### Remote access operations
 
-`remote-credential` and `remote-status` talk to the daemon's `/v2/remote/*` routes and need
-`--socket`; see [Remote access](/concepts/remote-access/).
+`remote-credential`, `remote-status`, `remote-grant` and `remote-watch` talk to the daemon's
+`/v2/remote/*` routes and need `--socket`; see [Remote access](/concepts/remote-access/).
 
 ```sh
 bench workspace remote-credential --socket SOCKET --public-key FILE [--certificate-out FILE] [--token TOKEN] KEY
 bench workspace remote-status --socket SOCKET [KEY]
+bench workspace remote-grant --socket SOCKET add --principal P [--expires 8h] (--scope SCOPE | KEY)
+bench workspace remote-grant --socket SOCKET list [--principal P] [KEY]
+bench workspace remote-grant --socket SOCKET remove GRANT_ID
+bench workspace remote-watch --socket SOCKET --principal P --public-key FILE [--certificate-out FILE] KEY
 ```
 
 `remote-credential` takes the lease token from `--token` or `BENCH_LEASE_TOKEN`, writes the
 certificate to `--certificate-out` (mode 0644) when given, and prints the certificate, address and
-host key as JSON. `remote-status` prints the listener, the live remote executions and the audit.
+host key as JSON. `remote-status` prints the listener, the live remote executions and the audit; each
+session row names its `access`, `grant_id` and `principal`.
+
+`remote-grant add` takes a principal and either `--scope` (`bench:ID` or `label:KEY=VALUE`) or a
+workspace key, never both. `--expires` is a duration, so `8h` expires eight hours from now; without it
+the grant never expires, which only an operator may ask for. `remove` takes the grant ID. While
+`remote_watchers` is off, all three `remote-grant` verbs and `remote-watch` answer `watchers_off`. `remote-watch`
+asks for a 15-minute read-only certificate for one principal on one workspace under a grant that
+covers it, takes no lease token, and accepts an `ssh-ed25519` or `ecdsa-sha2-nistp256` key.
+
+`create` and `recover` take `--label key=value`, repeatable up to 8 times. Labels are set once and
+never change; a label grant can then cover every workspace that carries one.
 
 ### A stopped lease that cannot release
 

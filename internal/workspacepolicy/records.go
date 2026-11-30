@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchlabels"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/checkpointset"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/quotapolicy"
@@ -61,6 +62,9 @@ func Validate(b *model.Bench) error {
 		return invalid
 	}
 	if err := validateGeneration(b); err != nil {
+		return invalid
+	}
+	if benchlabels.Validate(w.Labels) != nil || w.Labels == nil && w.LabelsBy != 0 {
 		return invalid
 	}
 	if !filepath.IsAbs(b.Path) || filepath.Clean(b.Path) != b.Path || !validIdleSince(b.Workspace.IdleSince) {

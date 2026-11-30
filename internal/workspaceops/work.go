@@ -15,7 +15,7 @@ func (m Manager) create(ctx context.Context, r protocolv2.Request, uid uint32) (
 	if err != nil {
 		return nil, err
 	}
-	spec := creationSpec(r)
+	spec := creationSpec(r, uid)
 	retired := false // a different create on a create that never completed
 	if rows, readErr := m.Store.Snapshot(r.Key); readErr == nil {
 		// A reclaimed record gives way to a different create: its next
@@ -47,6 +47,11 @@ func (m Manager) create(ctx context.Context, r protocolv2.Request, uid uint32) (
 	if b.Workspace == nil || b.Workspace.CreationID != id || b.Workspace.InitializationRepair != nil || b.Workspace.Transfer != nil || b.Workspace.TransferredFrom != nil {
 		return nil, errors.Join(err, ErrConflict)
 	}
+	if err == nil && r.Labels != nil && b.Workspace.Labels == nil {
+		if b, err = m.recordLabels(b, r.Labels, uid); err != nil {
+			return nil, err
+		}
+	}
 	grant := ""
 	root := b.Workspace.Phase == "ready" && b.Lease == nil
 	if b.Lease != nil && b.Lease.Holder == "initialization" && (b.Workspace.Phase == "materializing" || b.Workspace.Phase == "initializing" || b.Workspace.Phase == "prepared") {
@@ -55,8 +60,11 @@ func (m Manager) create(ctx context.Context, r protocolv2.Request, uid uint32) (
 	return result(b, grant, root), err
 }
 
-func creationSpec(r protocolv2.Request) workspace.Spec {
+func creationSpec(r protocolv2.Request, uid uint32) workspace.Spec {
 	spec := workspace.Spec{Key: r.Key, CheckpointRepository: r.CheckpointRepository}
+	if r.Labels != nil {
+		spec.Labels, spec.LabelsBy = r.Labels, uid
+	}
 	if r.QuotaBytes != nil {
 		spec.QuotaBytes = *r.QuotaBytes
 	}
@@ -68,7 +76,7 @@ func creationSpec(r protocolv2.Request) workspace.Spec {
 
 func recoverySpec(r protocolv2.Request, spec workspace.Spec) workspace.RecoverySpec {
 	s := r.Source
-	return workspace.RecoverySpec{Key: r.Key, Repositories: spec.Repositories, QuotaBytes: spec.QuotaBytes, Source: workspace.RecoverySource{Repository: s.Repository, BenchID: s.BenchID, Commit: s.Commit, ManifestSHA256: s.ManifestSHA256}}
+	return workspace.RecoverySpec{Key: r.Key, Repositories: spec.Repositories, QuotaBytes: spec.QuotaBytes, Labels: spec.Labels, LabelsBy: spec.LabelsBy, Source: workspace.RecoverySource{Repository: s.Repository, BenchID: s.BenchID, Commit: s.Commit, ManifestSHA256: s.ManifestSHA256}}
 }
 
 func (m Manager) work(ctx context.Context, r protocolv2.Request) (out *Result, operationErr error) {
