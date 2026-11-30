@@ -141,7 +141,9 @@ func TestRemoteCredentialCLIRefusals(t *testing.T) {
 }
 
 func TestRemoteStatusCLI(t *testing.T) {
-	status := remoteproto.Status{Address: "100.64.0.1:2222", HostKeyFingerprint: "SHA256:host", Remote: []remoteproto.RemoteExecution{{Key: "card", Generation: 1}}, Certificates: []remoteproto.Certificate{{Serial: 1 << 62, Key: "card"}}, Sessions: []remoteproto.Session{}}
+	grantID := strings.Repeat("c", 32)
+	status := remoteproto.Status{Address: "100.64.0.1:2222", HostKeyFingerprint: "SHA256:host", Remote: []remoteproto.RemoteExecution{{Key: "card", Generation: 1}}, Certificates: []remoteproto.Certificate{{Serial: 1 << 62, Key: "card"}},
+		Sessions: []remoteproto.Session{{ID: 2, Key: "card", Kind: "shell", Access: "read", GrantID: grantID, Principal: "alice"}, {ID: 1, Key: "card", Kind: "exec", Access: "write"}}}
 	socket, seen := serve(t, func(path string, body []byte) (int, any) { return 200, status })
 	var stdout bytes.Buffer
 	if err := Run(context.Background(), "remote-status", []string{"--socket", socket, "card"}, &stdout, io.Discard); err != nil {
@@ -153,6 +155,10 @@ func TestRemoteStatusCLI(t *testing.T) {
 	var printed remoteproto.Status
 	if err := json.Unmarshal(stdout.Bytes(), &printed); err != nil || printed.Certificates[0].Serial != 1<<62 || printed.Address != status.Address {
 		t.Fatal("printed", stdout.String(), err)
+	}
+	// Each session's access, and a watcher's grant and principal, are shown.
+	if len(printed.Sessions) != 2 || printed.Sessions[0] != status.Sessions[0] || printed.Sessions[1] != status.Sessions[1] || !strings.Contains(stdout.String(), `"access": "read"`) && !strings.Contains(stdout.String(), `"access":"read"`) {
+		t.Fatal("printed sessions", stdout.String())
 	}
 	if err := Run(context.Background(), "remote-status", []string{"--socket", socket}, io.Discard, io.Discard); err != nil {
 		t.Fatal("status for every key", err)

@@ -115,6 +115,8 @@ type Certificate struct {
 }
 
 // Session is one session audit row; EndedAt and EndReason are empty while open.
+// Access is "write" or "read", always set; a watcher's row names the grant
+// and principal it ran under, which are "" for a writer.
 type Session struct {
 	ID          int64  `json:"id"`
 	Serial      uint64 `json:"serial,string"`
@@ -123,6 +125,9 @@ type Session struct {
 	Fingerprint string `json:"fingerprint"`
 	Source      string `json:"source"`
 	Kind        string `json:"kind"`
+	Access      string `json:"access"`
+	GrantID     string `json:"grant_id"`
+	Principal   string `json:"principal"`
 	CommandName string `json:"command_name"`
 	StartedAt   string `json:"started_at"`
 	EndedAt     string `json:"ended_at"`

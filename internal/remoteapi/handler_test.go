@@ -30,6 +30,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
 )
@@ -507,11 +508,23 @@ func TestStatusShowsWorkspaceLabels(t *testing.T) {
 }
 
 // TestStatusOldFieldsUnchanged decodes a reply with the M2 node's lenient
-// reader: only the fields it knew, so a new field must not disturb them.
+// reader: only the fields it knew, so a new field (features, a session's
+// access, grant and principal) must not disturb them.
 func TestStatusOldFieldsUnchanged(t *testing.T) {
 	f := newFixture(t)
 	if status, body := f.credential(t, operator, ed25519Line(t)); status != 200 {
 		t.Fatal(status, string(body))
+	}
+	g, err := f.m.Grant(context.Background(), "card", f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.m.Admit(g.Claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.SessionStarted(a, remoteschema.SessionRecord{Serial: 9, Fingerprint: "SHA256:client", Kind: "exec", CommandName: "git"}); err != nil {
+		t.Fatal(err)
 	}
 	f.h.Watchers = true
 	status, body := f.status(t, "card")
@@ -519,14 +532,29 @@ func TestStatusOldFieldsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The M2 node's session type: no access, grant or principal.
+	type m2Session struct {
+		ID          int64  `json:"id"`
+		Serial      uint64 `json:"serial,string"`
+		Key         string `json:"key"`
+		BenchID     string `json:"bench_id"`
+		Fingerprint string `json:"fingerprint"`
+		Kind        string `json:"kind"`
+		CommandName string `json:"command_name"`
+		StartedAt   string `json:"started_at"`
+		EndReason   string `json:"end_reason"`
+	}
 	var m2 struct {
 		Address            string                        `json:"address"`
 		HostKeyFingerprint string                        `json:"host_key_fingerprint"`
 		Remote             []remoteproto.RemoteExecution `json:"remote"`
 		Certificates       []remoteproto.Certificate     `json:"certificates"`
-		Sessions           []remoteproto.Session         `json:"sessions"`
+		Sessions           []m2Session                   `json:"sessions"`
 	}
-	if err := json.Unmarshal(result, &m2); err != nil || m2.Address != address || m2.HostKeyFingerprint == "" || len(m2.Remote) != 1 || len(m2.Certificates) != 1 || m2.Sessions == nil {
+	if err := json.Unmarshal(result, &m2); err != nil || m2.Address != address || m2.HostKeyFingerprint == "" || len(m2.Remote) != 1 || len(m2.Certificates) != 1 || len(m2.Sessions) != 1 {
 		t.Fatal("old fields", string(body), err)
+	}
+	if x := m2.Sessions[0]; x.ID < 1 || x.Serial != 9 || x.Key != "card" || x.BenchID != a.BenchID || x.Fingerprint != "SHA256:client" || x.Kind != "exec" || x.CommandName != "git" || x.StartedAt == "" || x.EndReason != "" {
+		t.Fatal("old session fields", string(body))
 	}
 }

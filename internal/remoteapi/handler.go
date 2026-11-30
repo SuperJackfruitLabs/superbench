@@ -215,7 +215,12 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		out.Certificates = append(out.Certificates, remoteproto.Certificate{Serial: c.Serial, Key: c.Key, BenchID: c.BenchID, LeaseID: c.LeaseID, Generation: c.Generation, ExecutionID: c.ExecutionID, Holder: c.Holder, Fingerprint: c.Fingerprint, IssuedAt: stamp(c.IssuedAt), ValidBefore: stamp(c.ValidBefore)})
 	}
 	for _, x := range s.Sessions {
-		out.Sessions = append(out.Sessions, remoteproto.Session{ID: x.ID, Serial: x.Serial, Key: x.Key, BenchID: x.BenchID, Fingerprint: x.Fingerprint, Source: x.Source, Kind: x.Kind, CommandName: x.CommandName, StartedAt: stamp(x.StartedAt), EndedAt: stamp(x.EndedAt), BytesIn: x.BytesIn, BytesOut: x.BytesOut, EndReason: x.EndReason})
+		// A row from before schema 32 is a writer's: M1 and M2 had no other.
+		access := x.Access
+		if access == "" {
+			access = "write"
+		}
+		out.Sessions = append(out.Sessions, remoteproto.Session{ID: x.ID, Serial: x.Serial, Key: x.Key, BenchID: x.BenchID, Fingerprint: x.Fingerprint, Source: x.Source, Kind: x.Kind, Access: access, GrantID: x.GrantID, Principal: x.Principal, CommandName: x.CommandName, StartedAt: stamp(x.StartedAt), EndedAt: stamp(x.EndedAt), BytesIn: x.BytesIn, BytesOut: x.BytesOut, EndReason: x.EndReason})
 	}
 	reply(w, op, 200, out, "", "")
 }

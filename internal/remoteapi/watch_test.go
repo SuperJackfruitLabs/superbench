@@ -2,6 +2,7 @@ package remoteapi
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
@@ -152,5 +154,55 @@ func TestGrantRefusalCodes(t *testing.T) {
 			t.Error(err, w.Code)
 		}
 		refusal(t, w.Body.Bytes(), "grant_add", want.code)
+	}
+}
+
+// Status names each session's access, and a watcher's grant and principal
+// from its certificate's claims; a writer's are "".
+func TestStatusNamesSessionAccess(t *testing.T) {
+	f := newFixture(t)
+	watching(t, f)
+	g := f.added(t, operator, "principal", "alice", "key", "card")
+	writer, err := f.m.Grant(context.Background(), "card", f.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.m.Admit(writer.Claims)
+	if err == nil {
+		_, err = f.m.SessionStarted(a, remoteschema.SessionRecord{Serial: 1, Kind: "exec", CommandName: "git"})
+	}
+	if err != nil {
+		t.Fatal("writer session", err)
+	}
+	w, err := f.m.WatchGrant(remotestate.Caller{UID: operator}, "card", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.m.Admit(w.Claims)
+	if err == nil {
+		r, err = f.m.OpenWatch(r, 2)
+	}
+	if err == nil {
+		_, err = f.m.SessionStarted(r, remoteschema.SessionRecord{Serial: 2, Kind: "shell"})
+	}
+	if err != nil {
+		t.Fatal("watcher session", err)
+	}
+	status, body := f.status(t, "card")
+	var st remoteproto.Status
+	decoded(t, status, body, "remote_status", &st)
+	if len(st.Sessions) != 2 {
+		t.Fatal("sessions", string(body))
+	}
+	if x := st.Sessions[0]; x.Serial != 2 || x.Access != "read" || x.GrantID != g.GrantID || x.Principal != "alice" {
+		t.Fatalf("watcher session %+v", x)
+	}
+	if x := st.Sessions[1]; x.Serial != 1 || x.Access != "write" || x.GrantID != "" || x.Principal != "" {
+		t.Fatalf("writer session %+v", x)
+	}
+	for _, field := range []string{`"access":"write"`, `"grant_id":""`, `"principal":""`, `"access":"read"`} {
+		if !bytes.Contains(body, []byte(field)) {
+			t.Fatalf("status reply lacks %s: %s", field, body)
+		}
 	}
 }
