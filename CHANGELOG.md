@@ -31,8 +31,9 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   benchd never migrates and refuses schema 31. The upgrade is one-way: rolling back to v0.0.3 means
   restoring the pre-32 state backup, which loses every grant and watch audit row, and removing the
   `remote_watchers` key from `/etc/superbench/activation.json` before v0.0.3 starts: v0.0.3 refuses
-  any key it does not know, even `"remote_watchers": false`. With the flags off
-  no new table is read.
+  any key it does not know, even `"remote_watchers": false`. With `remote_watchers` off benchd still
+  fences leftover watch scopes, one read of `remote_watch_scopes` each time: at start whenever
+  `remote_access` is on, and around every archive and reclaim whenever `<state>/remote` exists.
 - The session frame is now version 2 and carries a fixed access field. Install `bench-payload` and
   `benchd` together; an older `bench-payload` refuses the new frame.
 

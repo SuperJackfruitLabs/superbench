@@ -804,7 +804,7 @@ settings:
 | `cancellation` | v2 `cancel` and the operation reconciler ([cancellation](operation-cancellation.md)) |
 | `registration_observation` | `POST /v2/registrations/observe` |
 | `remote_access` | The certificate-only SSH listener on `remote_fleet_address`, the `/v2/remote/*` socket routes and `bench-sftp` sessions (the "Remote access" docs page). Off, benchd opens no TCP listener. |
-| `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off`, no policy file is read and no watcher table is touched. |
+| `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off` and no policy file is read; benchd still fences leftover watch scopes, which reads `remote_watch_scopes` at every start with `remote_access` on and around every archive and reclaim while `<state>/remote` exists. |
 
 | Setting | Means |
 | --- | --- |
@@ -913,9 +913,13 @@ current, adding `remote_access` and `remote_fleet_address` needs only a restart.
 **Schema 32.** Watchers come with state schema 32, which adds the grant and watch scope tables and
 the mode, access, grant and principal columns on the certificate and session audit tables (labels
 live in the workspace record). The upgrade to it is a one-time migration on **every activated host, even with every
-flag off**: an activated benchd never migrates, so without it benchd refuses to start. With the
-flags off no new table is read and no remote code path runs (`create --label` is the one
-new input, and it only records labels); the cost is the one migration step. See
+flag off**: an activated benchd never migrates, so without it benchd refuses to start. With every
+flag off on a host that never had remote access, nothing new runs but `create --label` (it only
+records labels) and one `stat` of `<state>/remote` per archive and reclaim; the cost is the one
+migration step. With `remote_watchers` off, benchd still fences any leftover watch scopes, one read
+of `remote_watch_scopes` each time: at start whenever `remote_access` is on, and around every
+archive and reclaim (idle reclaim included) whenever `<state>/remote` exists, that is whenever remote
+access is or was enabled. See
 [From v0.0.3](#upgrade-the-executables). Once the state is current, adding `remote_watchers` needs
 only a restart.
 
