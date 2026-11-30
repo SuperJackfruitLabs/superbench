@@ -73,6 +73,7 @@ type extension struct {
 }
 
 type fixture struct {
+	state   string // the state directory, for direct record edits
 	h       Handler
 	m       remotestate.Manager
 	token   string
@@ -123,7 +124,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{m: m, token: held.Lease.Token, now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
+	f := &fixture{state: store.State, m: m, token: held.Lease.Token, now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
 	m.Now = func() time.Time { return f.now }
 	f.m = m
 	f.h = Handler{

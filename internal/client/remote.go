@@ -61,6 +61,55 @@ func RemoteStatus(ctx context.Context, socket string, r remoteproto.StatusReques
 	return s, nil
 }
 
+// Grant adds, removes or lists watch grants and returns the result as sent:
+// a grant, or for grant_list {"grants":[...]}. It is decoded strictly first.
+func Grant(ctx context.Context, socket string, r remoteproto.GrantRequest) (json.RawMessage, error) {
+	r.Version = remoteproto.Version
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := remoteproto.ParseGrantRequest(raw); err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	if err := remoteCall(ctx, socket, "/v2/remote/grants", r.Operation, raw, &result); err != nil {
+		return nil, err
+	}
+	var shape any = &remoteproto.Grant{}
+	if r.Operation == remoteproto.OperationGrantList {
+		shape = &remoteproto.GrantList{}
+	}
+	if err := remoteproto.Decode(result, shape); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// WatcherCertificate asks benchd for a read-only watcher certificate for
+// r.PublicKey on r.Key's bench under a grant covering r.Principal.
+func WatcherCertificate(ctx context.Context, socket string, r remoteproto.WatchRequest) (remoteproto.WatchCredential, error) {
+	var zero remoteproto.WatchCredential
+	r.Version, r.Operation = remoteproto.Version, remoteproto.OperationWatcher
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return zero, err
+	}
+	if _, err := remoteproto.ParseWatchRequest(raw); err != nil {
+		return zero, err
+	}
+	var c remoteproto.WatchCredential
+	if err := remoteCall(ctx, socket, "/v2/remote/watch", r.Operation, raw, &c); err != nil {
+		return zero, err
+	}
+	if !remoteproto.WholeSecond(c.ValidBefore) || c.GrantExpiresAt != "" && !remoteproto.WholeSecond(c.GrantExpiresAt) || !remoteproto.IsCertificateLine(c.Certificate) ||
+		!strings.HasPrefix(c.User, "b-") || !strings.HasPrefix(c.HostKeyFingerprint, "SHA256:") || c.HostKey == "" || c.Address == "" ||
+		!hex32.MatchString(c.GrantID) || c.Principal != r.Principal || c.WorkingDirectory == "" {
+		return zero, remoteproto.ErrResponse
+	}
+	return c, nil
+}
+
 func remoteCall(ctx context.Context, socket, path, operation string, raw []byte, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()

@@ -136,3 +136,123 @@ func TestStatusWireNames(t *testing.T) {
 		t.Error("workspace emitted without a key")
 	}
 }
+
+const testGrant = "fedcba9876543210fedcba9876543210"
+
+func grantJSON(fields map[string]string) []byte { return credentialJSON(fields) }
+
+func TestParseGrantRequestStrict(t *testing.T) {
+	head := func(op string, kv ...string) map[string]string {
+		f := map[string]string{"version": Version, "operation": op}
+		for i := 0; i+1 < len(kv); i += 2 {
+			f[kv[i]] = kv[i+1]
+		}
+		return f
+	}
+	accepted := map[string]struct {
+		fields map[string]string
+		want   GrantRequest
+	}{
+		"add-scope":   {head("grant_add", "principal", "alice@example.com", "scope", "label:board=a"), GrantRequest{Version: Version, Operation: "grant_add", Principal: "alice@example.com", Scope: "label:board=a"}},
+		"add-key":     {head("grant_add", "principal", "agentpod:usr_1", "key", "card", "expires_at", "2026-11-29T20:00:00Z"), GrantRequest{Version: Version, Operation: "grant_add", Principal: "agentpod:usr_1", Key: "card", ExpiresAt: "2026-11-29T20:00:00Z"}},
+		"remove":      {head("grant_remove", "grant_id", testGrant), GrantRequest{Version: Version, Operation: "grant_remove", GrantID: testGrant}},
+		"list":        {head("grant_list"), GrantRequest{Version: Version, Operation: "grant_list"}},
+		"list-filter": {head("grant_list", "principal", "alice@example.com", "key", "card"), GrantRequest{Version: Version, Operation: "grant_list", Principal: "alice@example.com", Key: "card"}},
+	}
+	for name, c := range accepted {
+		got, err := ParseGrantRequest(grantJSON(c.fields))
+		if err != nil || got != c.want {
+			t.Errorf("%s: %+v %v", name, got, err)
+		}
+		again, _ := json.Marshal(got)
+		if back, err := ParseGrantRequest(again); err != nil || back != got {
+			t.Errorf("%s: does not round-trip: %s", name, again)
+		}
+	}
+	refused := map[string][]byte{
+		"duplicate": []byte(`{"version":"` + Version + `","operation":"grant_add","principal":"a","principal":"b","key":"card"}`),
+		"number":    []byte(`{"version":"` + Version + `","operation":"grant_list","key":1}`),
+		"trailing":  append(grantJSON(head("grant_list")), []byte(` {}`)...),
+		"empty":     nil,
+	}
+	for name, f := range map[string]map[string]string{
+		"both-scope-and-key": head("grant_add", "principal", "a", "scope", "label:board=a", "key", "card"),
+		"neither":            head("grant_add", "principal", "a"),
+		"no-principal":       head("grant_add", "key", "card"),
+		"bad-principal":      head("grant_add", "principal", "a b", "key", "card"),
+		"write-mode":         head("grant_add", "principal", "a", "key", "card", "mode", "write"),
+		"read-mode":          head("grant_add", "principal", "a", "key", "card", "mode", "read"),
+		"unknown-field":      head("grant_add", "principal", "a", "key", "card", "holder", "x"),
+		"bad-key":            head("grant_add", "principal", "a", "key", "-card"),
+		"bad-scope":          head("grant_add", "principal", "a", "scope", "card"),
+		"not-utc":            head("grant_add", "principal", "a", "key", "card", "expires_at", "2026-11-29T20:00:00+01:00"),
+		"fraction":           head("grant_add", "principal", "a", "key", "card", "expires_at", "2026-11-29T20:00:00.5Z"),
+		"not-rfc3339":        head("grant_add", "principal", "a", "key", "card", "expires_at", "2026-11-29 20:00:00"),
+		"empty-expiry":       head("grant_add", "principal", "a", "key", "card", "expires_at", ""),
+		"remove-no-id":       head("grant_remove"),
+		"remove-bad-id":      head("grant_remove", "grant_id", strings.ToUpper(testGrant)),
+		"remove-extra":       head("grant_remove", "grant_id", testGrant, "principal", "a"),
+		"list-scope":         head("grant_list", "scope", "label:board=a"),
+		"list-expiry":        head("grant_list", "expires_at", "2026-11-29T20:00:00Z"),
+		"list-empty-key":     head("grant_list", "key", ""),
+		"list-grant-id":      head("grant_list", "grant_id", testGrant),
+		"wrong-version":      {"version": "superbench.v2", "operation": "grant_list"},
+		"wrong-op":           head("writer_certificate"),
+	} {
+		refused[name] = grantJSON(f)
+	}
+	for name, raw := range refused {
+		if r, err := ParseGrantRequest(raw); !errors.Is(err, ErrInvalid) || r != (GrantRequest{}) {
+			t.Errorf("%s: accepted %+v %v", name, r, err)
+		}
+	}
+}
+
+func watchFields() map[string]string {
+	return map[string]string{"version": Version, "operation": "watcher_certificate", "key": "card", "principal": "alice@example.com", "public_key": "ssh-ed25519 AAAA comment"}
+}
+
+func TestParseWatchRequestStrict(t *testing.T) {
+	r, err := ParseWatchRequest(grantJSON(watchFields()))
+	if err != nil || r != (WatchRequest{Version: Version, Operation: "watcher_certificate", Key: "card", Principal: "alice@example.com", PublicKey: "ssh-ed25519 AAAA comment"}) {
+		t.Fatal("valid request refused", r, err)
+	}
+	refused := map[string][]byte{
+		"duplicate": []byte(`{"version":"` + Version + `","operation":"watcher_certificate","key":"card","key":"x","principal":"a","public_key":"k"}`),
+		"array":     []byte(`[]`),
+	}
+	for name, change := range map[string]func(map[string]string){
+		"unknown-field":     func(f map[string]string) { f["mode"] = "read" },
+		"lease-token":       func(f map[string]string) { f["lease_token"] = testToken },
+		"wrong-op":          func(f map[string]string) { f["operation"] = "writer_certificate" },
+		"wrong-version":     func(f map[string]string) { f["version"] = "superbench.v2" },
+		"missing-key":       func(f map[string]string) { delete(f, "key") },
+		"missing-principal": func(f map[string]string) { delete(f, "principal") },
+		"missing-public":    func(f map[string]string) { delete(f, "public_key") },
+		"bad-principal":     func(f map[string]string) { f["principal"] = " a" },
+		"bad-key":           func(f map[string]string) { f["key"] = "-card" },
+		"multiline":         func(f map[string]string) { f["public_key"] = "ssh-ed25519 AAAA\nssh-ed25519 BBBB" },
+	} {
+		f := watchFields()
+		change(f)
+		refused[name] = grantJSON(f)
+	}
+	for name, raw := range refused {
+		if r, err := ParseWatchRequest(raw); !errors.Is(err, ErrInvalid) || r != (WatchRequest{}) {
+			t.Errorf("%s: accepted %v %v", name, r, err)
+		}
+	}
+}
+
+func TestGrantAndWatchWireNames(t *testing.T) {
+	raw, _ := json.Marshal(GrantList{Grants: []Grant{{GrantID: testGrant, Mode: "read"}}})
+	want := `{"grants":[{"grant_id":"` + testGrant + `","principal":"","scope":"","mode":"read","created_by":"","created_at":"","expires_at":"","removed_at":""}]}`
+	if string(raw) != want {
+		t.Errorf("grant list %s", raw)
+	}
+	raw, _ = json.Marshal(WatchCredential{})
+	want = `{"certificate":"","user":"","address":"","host_key":"","host_key_fingerprint":"","grant_id":"","principal":"","valid_before":"","working_directory":"","grant_expires_at":""}`
+	if string(raw) != want {
+		t.Errorf("watch credential %s", raw)
+	}
+}

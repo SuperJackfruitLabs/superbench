@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 )
@@ -161,5 +162,100 @@ func TestRemoteStatusCLI(t *testing.T) {
 	}
 	if err := Run(context.Background(), "remote-other", nil, io.Discard, io.Discard); err == nil {
 		t.Fatal("unknown operation accepted")
+	}
+}
+
+func TestRemoteGrantAndWatchCLI(t *testing.T) {
+	grantID := strings.Repeat("c", 32)
+	grant := remoteproto.Grant{GrantID: grantID, Principal: "alice", Scope: "label:board=a", Mode: "read", CreatedBy: "operator:1000", CreatedAt: "2026-11-24T12:00:00Z"}
+	watcher := remoteproto.WatchCredential{Certificate: "ssh-ed25519-cert-v01@openssh.com AAAAwatch", User: "b-" + strings.Repeat("b", 32), Address: "100.64.0.1:2222", HostKey: "ssh-ed25519 AAAAhost", HostKeyFingerprint: "SHA256:host",
+		GrantID: grantID, Principal: "alice", ValidBefore: "2026-11-24T12:15:00Z", WorkingDirectory: "/data/benches/card", GrantExpiresAt: ""}
+	socket, seen := serve(t, func(path string, body []byte) (int, any) {
+		var op struct{ Operation string }
+		_ = json.Unmarshal(body, &op)
+		switch {
+		case path == "/v2/remote/watch":
+			return 200, watcher
+		case path == "/v2/remote/grants" && op.Operation == "grant_list":
+			return 200, remoteproto.GrantList{Grants: []remoteproto.Grant{grant}}
+		case path == "/v2/remote/grants":
+			return 200, grant
+		}
+		return 404, &remoteproto.APIError{Code: "not_found", Message: "unknown endpoint"}
+	})
+	dir := t.TempDir()
+	public, out := filepath.Join(dir, "id.pub"), filepath.Join(dir, "id-cert.pub")
+	if err := os.WriteFile(public, []byte("ssh-ed25519 AAAAkey agent@hub\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v := `{"version":"` + remoteproto.Version + `",`
+	for _, c := range []struct {
+		op   string
+		args []string
+		body string
+		want any
+	}{
+		{"remote-grant", []string{"--socket", socket, "add", "--principal", "alice", "--scope", "label:board=a"}, v + `"operation":"grant_add","principal":"alice","scope":"label:board=a"}`, grant},
+		{"remote-grant", []string{"--socket", socket, "add", "--principal", "alice", "card"}, v + `"operation":"grant_add","principal":"alice","key":"card"}`, grant},
+		{"remote-grant", []string{"--socket", socket, "remove", grantID}, v + `"operation":"grant_remove","grant_id":"` + grantID + `"}`, grant},
+		{"remote-grant", []string{"--socket", socket, "list"}, v + `"operation":"grant_list"}`, remoteproto.GrantList{Grants: []remoteproto.Grant{grant}}},
+		{"remote-grant", []string{"--socket", socket, "list", "--principal", "alice", "card"}, v + `"operation":"grant_list","principal":"alice","key":"card"}`, remoteproto.GrantList{Grants: []remoteproto.Grant{grant}}},
+		{"remote-watch", []string{"--socket", socket, "--principal", "alice", "--public-key", public, "--certificate-out", out, "card"}, v + `"operation":"watcher_certificate","key":"card","principal":"alice","public_key":"ssh-ed25519 AAAAkey agent@hub"}`, watcher},
+	} {
+		var stdout, stderr bytes.Buffer
+		if err := Run(context.Background(), c.op, c.args, &stdout, &stderr); err != nil {
+			t.Fatal(c.args, err, stderr.String())
+		}
+		if got := string((*seen)[len(*seen)-1]); got != c.body {
+			t.Errorf("%v sent %s, want %s", c.args, got, c.body)
+		}
+		want, _ := json.Marshal(c.want)
+		if stdout.String() != string(want)+"\n" {
+			t.Errorf("%v printed %s, want %s", c.args, stdout.String(), want)
+		}
+	}
+	if written, err := os.ReadFile(out); err != nil || string(written) != watcher.Certificate+"\n" {
+		t.Fatal("certificate file", string(written), err)
+	}
+
+	before := time.Now().UTC().Truncate(time.Second)
+	if err := Run(context.Background(), "remote-grant", []string{"--socket", socket, "add", "--principal", "alice", "--expires", "8h", "card"}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now().UTC()
+	r, err := remoteproto.ParseGrantRequest((*seen)[len(*seen)-1])
+	expires, perr := time.Parse(time.RFC3339, r.ExpiresAt)
+	if err != nil || perr != nil || expires.Before(before.Add(8*time.Hour)) || expires.After(after.Add(8*time.Hour)) {
+		t.Fatal("--expires", r, err, perr)
+	}
+
+	sent := len(*seen)
+	for name, c := range map[string]struct {
+		op   string
+		args []string
+	}{
+		"no-socket":       {"remote-grant", []string{"list"}},
+		"no-verb":         {"remote-grant", []string{"--socket", socket}},
+		"unknown-verb":    {"remote-grant", []string{"--socket", socket, "grant"}},
+		"scope-and-key":   {"remote-grant", []string{"--socket", socket, "add", "--principal", "alice", "--scope", "label:board=a", "card"}},
+		"neither":         {"remote-grant", []string{"--socket", socket, "add", "--principal", "alice"}},
+		"no-principal":    {"remote-grant", []string{"--socket", socket, "add", "card"}},
+		"negative-expiry": {"remote-grant", []string{"--socket", socket, "add", "--principal", "alice", "--expires", "-1h", "card"}},
+		"remove-no-id":    {"remote-grant", []string{"--socket", socket, "remove"}},
+		"remove-bad-id":   {"remote-grant", []string{"--socket", socket, "remove", "nothex"}},
+		"list-two-keys":   {"remote-grant", []string{"--socket", socket, "list", "a", "b"}},
+		"watch-no-key":    {"remote-watch", []string{"--socket", socket, "--principal", "alice", "--public-key", public}},
+		"watch-no-public": {"remote-watch", []string{"--socket", socket, "--principal", "alice", "card"}},
+		"watch-no-princ":  {"remote-watch", []string{"--socket", socket, "--public-key", public, "card"}},
+		"watch-bad-princ": {"remote-watch", []string{"--socket", socket, "--principal", "a b", "--public-key", public, "card"}},
+		"watch-two-keys":  {"remote-watch", []string{"--socket", socket, "--principal", "alice", "--public-key", public, "a", "b"}},
+		"watch-no-socket": {"remote-watch", []string{"--principal", "alice", "--public-key", public, "card"}},
+	} {
+		if err := Run(context.Background(), c.op, c.args, io.Discard, io.Discard); err == nil {
+			t.Error(name, "accepted")
+		}
+	}
+	if len(*seen) != sent {
+		t.Fatal("refused invocation reached the socket")
 	}
 }

@@ -1,6 +1,7 @@
 // Package remoteapi serves benchd's /v2/remote/* socket routes: a writer
-// certificate for an operator holding the lease token, and remote status for
-// operators and readers. The service owns peer authentication; this handler
+// certificate for an operator holding the lease token, remote status for
+// operators and readers, and, while remote_watchers is on, watch grants and
+// read-only watcher certificates for operators and coordinators. The service owns peer authentication; this handler
 // owns authorization by uid. A lease token read here is passed only to
 // remotestate.Grant and never written to a reply, a log or an audit row.
 package remoteapi
@@ -31,6 +32,9 @@ type Handler struct {
 	Extend             func(fingerprint string, c remoteca.Claims, until time.Time) // registry hook
 	Now                func() time.Time
 	Watchers           bool // remote_watchers is on
+	// Caller names a uid's role for the grant and watch routes; nil refuses
+	// every uid.
+	Caller func(uid uint32) (remotestate.Caller, bool)
 }
 
 // Serve routes one request. admit, when set, reserves the connection's normal
@@ -41,6 +45,10 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, uid uint32, admit
 		h.credential(w, r, uid, admit)
 	case "/v2/remote/status":
 		h.status(w, r, uid, admit)
+	case "/v2/remote/grants":
+		h.grants(w, r, uid, admit)
+	case "/v2/remote/watch":
+		h.watch(w, r, uid, admit)
 	default:
 		reply(w, "", 404, nil, "not_found", "unknown endpoint")
 	}

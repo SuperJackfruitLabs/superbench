@@ -33,3 +33,49 @@ func FuzzParseCredentialRequest(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParseGrantRequest(f *testing.F) {
+	f.Add(grantJSON(map[string]string{"version": Version, "operation": "grant_add", "principal": "a", "key": "card", "expires_at": "2026-11-29T20:00:00Z"}))
+	f.Add(grantJSON(map[string]string{"version": Version, "operation": "grant_remove", "grant_id": testGrant}))
+	f.Add(grantJSON(map[string]string{"version": Version, "operation": "grant_list", "principal": "a"}))
+	f.Add([]byte(`{"version":"` + Version + `","operation":"grant_add","principal":"a","scope":"label:a=b","expires_at":"2026-11-29T20:00:00.5Z"}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		r, err := ParseGrantRequest(raw)
+		if err != nil {
+			return
+		}
+		if r.Operation == OperationGrantAdd && (r.Scope == "") == (r.Key == "") || r.Operation != OperationGrantAdd && (r.Scope != "" || r.ExpiresAt != "") {
+			t.Fatal("scope and expiry rules broken", r)
+		}
+		again, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back, err := ParseGrantRequest(again); err != nil || back != r {
+			t.Fatal("accepted request does not round-trip", r, back, err)
+		}
+	})
+}
+
+func FuzzParseWatchRequest(f *testing.F) {
+	f.Add(grantJSON(watchFields()))
+	f.Add([]byte(`{"version":"` + Version + `","operation":"watcher_certificate","key":"card","principal":"a","principal":"b","public_key":"k"}`))
+	f.Add([]byte(`{}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		r, err := ParseWatchRequest(raw)
+		if err != nil {
+			return
+		}
+		again, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(again, &fields); err != nil || len(fields) != 5 {
+			t.Fatal("accepted request does not re-marshal to its field set", string(again))
+		}
+		if back, err := ParseWatchRequest(again); err != nil || back != r {
+			t.Fatal("accepted request does not round-trip", r, back, err)
+		}
+	})
+}

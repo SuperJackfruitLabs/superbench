@@ -1,5 +1,5 @@
-// Package remotecli is `bench workspace remote-credential` and
-// `bench workspace remote-status`: thin clients of benchd's /v2/remote/*
+// Package remotecli is `bench workspace remote-credential`, `remote-status`,
+// `remote-grant` and `remote-watch`: thin clients of benchd's /v2/remote/*
 // socket routes. The lease token is read from --token or BENCH_LEASE_TOKEN,
 // sent only in the request body and never printed.
 package remotecli
@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/client"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
@@ -70,8 +71,98 @@ func Run(ctx context.Context, op string, args []string, stdout, stderr io.Writer
 			return err
 		}
 		return emit(stdout, s)
+	case "remote-grant":
+		if err := f.Parse(args); err != nil {
+			return err
+		}
+		if *socket == "" || f.NArg() < 1 {
+			return errors.New("usage: bench workspace remote-grant --socket PATH <add|remove|list> ...")
+		}
+		r, err := grantRequest(f.Arg(0), f.Args()[1:], stderr)
+		if err != nil {
+			return err
+		}
+		result, err := client.Grant(ctx, *socket, r)
+		if errors.Is(err, remoteproto.ErrInvalid) {
+			return errors.New("invalid remote grant request: check the principal, the scope or key and the grant ID")
+		}
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(append(result, '\n'))
+		return err
+	case "remote-watch":
+		principal := f.String("principal", "", "who watches (required)")
+		public := f.String("public-key", "", "file holding one ssh-ed25519 or ecdsa-sha2-nistp256 public key (required)")
+		out := f.String("certificate-out", "", "write the certificate here (0644), as OpenSSH's <key>-cert.pub")
+		if err := f.Parse(args); err != nil {
+			return err
+		}
+		if *socket == "" || *principal == "" || *public == "" || f.NArg() != 1 {
+			return errors.New("usage: bench workspace remote-watch --socket PATH --principal P --public-key FILE [--certificate-out FILE] key")
+		}
+		key, err := readPublicKey(*public)
+		if err != nil {
+			return err
+		}
+		c, err := client.WatcherCertificate(ctx, *socket, remoteproto.WatchRequest{Key: f.Arg(0), Principal: *principal, PublicKey: key})
+		if errors.Is(err, remoteproto.ErrInvalid) {
+			return errors.New("invalid remote watch request: check the key, the principal and the public key")
+		}
+		if err != nil {
+			return err
+		}
+		if *out != "" {
+			if err := writeCertificate(*out, c.Certificate); err != nil {
+				return err
+			}
+		}
+		return emit(stdout, c)
 	}
 	return fmt.Errorf("unknown remote operation %q", op)
+}
+
+// grantRequest reads remote-grant's verb and its own flags.
+func grantRequest(verb string, args []string, stderr io.Writer) (remoteproto.GrantRequest, error) {
+	f := flag.NewFlagSet("workspace remote-grant "+verb, flag.ContinueOnError)
+	f.SetOutput(stderr)
+	var r remoteproto.GrantRequest
+	switch verb {
+	case "add":
+		principal := f.String("principal", "", "who may watch (required)")
+		scope := f.String("scope", "", "bench:<id> or label:<k>=<v>, instead of a key")
+		expires := f.Duration("expires", 0, "grant lifetime, such as 8h; default never")
+		if err := f.Parse(args); err != nil {
+			return r, err
+		}
+		if *principal == "" || (*scope == "") == (f.NArg() == 0) || f.NArg() > 1 || *expires < 0 {
+			return r, errors.New("usage: bench workspace remote-grant --socket PATH add --principal P (--scope SCOPE | key) [--expires 8h]")
+		}
+		r = remoteproto.GrantRequest{Operation: remoteproto.OperationGrantAdd, Principal: *principal, Scope: *scope, Key: f.Arg(0)}
+		if *expires > 0 {
+			r.ExpiresAt = remoteproto.Stamp(time.Now().Add(*expires))
+		}
+	case "remove":
+		if err := f.Parse(args); err != nil {
+			return r, err
+		}
+		if f.NArg() != 1 {
+			return r, errors.New("usage: bench workspace remote-grant --socket PATH remove grant_id")
+		}
+		r = remoteproto.GrantRequest{Operation: remoteproto.OperationGrantRemove, GrantID: f.Arg(0)}
+	case "list":
+		principal := f.String("principal", "", "only this principal's grants")
+		if err := f.Parse(args); err != nil {
+			return r, err
+		}
+		if f.NArg() > 1 {
+			return r, errors.New("usage: bench workspace remote-grant --socket PATH list [--principal P] [key]")
+		}
+		r = remoteproto.GrantRequest{Operation: remoteproto.OperationGrantList, Principal: *principal, Key: f.Arg(0)}
+	default:
+		return r, fmt.Errorf("unknown remote-grant verb %q: want add, remove or list", verb)
+	}
+	return r, nil
 }
 
 func readPublicKey(path string) (string, error) {
