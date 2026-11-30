@@ -605,3 +605,108 @@ func TestSecondFenceFailureKeepsCompletedOp(t *testing.T) {
 		})
 	}
 }
+
+func reclaiming(b *model.Bench) bool { return b.Workspace.Phase != "ready" }
+
+// fakeFailedReclaim saves the reclaiming mark, as the reclaim does before
+// it runs the fixed helper, and then fails as a failed helper would.
+func fakeFailedReclaim(t *testing.T) {
+	t.Helper()
+	real := reclaimWith
+	reclaimWith = func(r workspacereclaim.Manager, ctx context.Context, key string) (*model.Bench, error) {
+		if r.Eligible != nil {
+			rows, err := (bench.Store{State: r.State, Data: r.Data}).Snapshot(key)
+			if err != nil {
+				return nil, err
+			}
+			if err = r.Eligible(&rows[0]); err != nil {
+				return nil, err
+			}
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(r.State, "bench.db"))
+		if err != nil {
+			return nil, err
+		}
+		defer db.Close()
+		if _, err = db.Exec(`UPDATE benches SET record=json_set(record, '$.Workspace.Phase', 'reclaiming', '$.ProjectID', 10007, '$.QuotaBytes', 1073741824, '$.QuotaInodes', 1000) WHERE key=?`, key); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("fixed helper reclaim failed")
+	}
+	t.Cleanup(func() { reclaimWith = real })
+}
+
+// fakeFailedFreeze runs the real archive, which saves the archive mark, and
+// then reports a failure as a failed freeze after that save would.
+func fakeFailedFreeze(t *testing.T) {
+	t.Helper()
+	real := archiveWith
+	archiveWith = func(s bench.Store, ctx context.Context, key string, grace time.Duration, check func(context.Context, *bench.Bench) error) (*bench.Bench, error) {
+		b, err := real(s, ctx, key, grace, check)
+		if err != nil {
+			return b, err
+		}
+		return b, errors.New("applying the freeze failed")
+	}
+	t.Cleanup(func() { archiveWith = real })
+}
+
+// fencesAgainAfterFailure: the mark is saved and the operation then fails.
+// Its error stands, and the watcher admitted in the window is still fenced.
+func fencesAgainAfterFailure(t *testing.T, run func(Manager) (*Result, error), marked func(*model.Bench) bool, cause string) {
+	t.Helper()
+	m, s, _, first := watcher(t)
+	lines := warned(t)
+	second, seen := late(t, m, s, marked)
+	if _, err := run(m); err == nil || !strings.Contains(err.Error(), cause) {
+		t.Fatal("operation error not kept", err)
+	}
+	if !marked(&snapshot(t, m)[0]) {
+		t.Fatal("mark not saved")
+	}
+	if got := s.fences(); !reflect.DeepEqual(got, []string{first, *second}) {
+		t.Fatal("watch scope fences", got, "want", first, *second)
+	}
+	if !reflect.DeepEqual(*seen, []bool{false, true}) || len(*lines) != 0 {
+		t.Fatal("marked at each fence", *seen, "log", *lines)
+	}
+}
+
+func TestReclaimFencesWatchersAgainAfterFailedReclaim(t *testing.T) {
+	for name, k := range markings(t) {
+		if name == "archive" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			fakeFailedReclaim(t)
+			fencesAgainAfterFailure(t, k.run, reclaiming, "fixed helper reclaim failed")
+		})
+	}
+}
+
+func TestArchiveFencesWatchersAgainAfterFailedFreeze(t *testing.T) {
+	fakeFailedFreeze(t)
+	fencesAgainAfterFailure(t, markings(t)["archive"].run, archived, "applying the freeze failed")
+}
+
+// A failed second fence after a failed operation is logged and never
+// replaces the operation's own error.
+func TestSecondFenceFailureKeepsTheOperationError(t *testing.T) {
+	m, s, _, _ := watcher(t)
+	fakeFailedReclaim(t)
+	lines := warned(t)
+	second, _ := late(t, m, s, reclaiming)
+	s.fail = func(id string) error {
+		if id == *second {
+			return errors.New("cgroup.kill refused")
+		}
+		return nil
+	}
+	_, err := m.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "reclaim", Key: "card"}, 42)
+	if err == nil || !strings.Contains(err.Error(), "fixed helper reclaim failed") || strings.Contains(err.Error(), "cgroup.kill refused") {
+		t.Fatal("operation error", err)
+	}
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], "cgroup.kill refused") {
+		t.Fatal("fence failure not logged", *lines)
+	}
+}

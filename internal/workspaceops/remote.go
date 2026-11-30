@@ -21,6 +21,9 @@ var remoteFor = remotestate.ForStore
 // reclaimWith runs a reclaim; tests stand in for the fixed helper's.
 var reclaimWith = workspacereclaim.Manager.Reclaim
 
+// archiveWith runs an archive; tests make one fail after its mark is saved.
+var archiveWith = bench.Store.ArchiveWorkspaceContext
+
 // warn writes to benchd's log (the service journal); tests capture it.
 var warn = log.Printf
 
@@ -100,15 +103,13 @@ func (m Manager) fenceWatchers(key string) error {
 	return nil
 }
 
-// refenceWatchers fences key's watchers again once archive or reclaim has
-// committed (err nil). Admit refuses the bench from then on, so a watcher
-// admitted between the first fence and the mark does not survive this one.
-// The operation stands if it fails: the cause goes to benchd's log, and the
-// remote sweep closes any connection whose admission fails.
-func (m Manager) refenceWatchers(op, key string, err error) {
-	if err != nil {
-		return
-	}
+// refenceWatchers fences key's watchers again after archive or reclaim,
+// whatever the store call returned: both save their mark before steps that
+// can still fail (the freeze, the fixed helper). Admit refuses a marked
+// bench, so a watcher admitted between the first fence and the mark does not
+// survive this one. The operation's own result and error stand; a failure
+// here goes to benchd's log, and the remote sweep is the backstop.
+func (m Manager) refenceWatchers(op, key string) {
 	if err := m.fenceWatchers(key); err != nil {
 		warn("remote access: watchers of %s not fenced after %s: %v", strconv.Quote(key), op, err)
 	}
