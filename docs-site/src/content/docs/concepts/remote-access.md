@@ -132,7 +132,7 @@ pilot installation guide).
 Nobody watches without a **grant**: a record that a principal may read some benches. A grant has:
 
 - a **principal**, the name of who watches, such as `agentpod:usr_1` or an email address (1 to 128
-  characters, no spaces);
+  characters, starting with a letter or digit and otherwise using only letters, digits and `._@:+-`);
 - a **scope**, either `bench:<id>` for one workspace, or `label:<key>=<value>` for every workspace
   that carries that label (see Labels below). On the command line, naming a workspace key instead
   of a scope means `bench:` of that workspace;
@@ -153,19 +153,20 @@ bench workspace remote-grant --socket /run/superbench/benchd.sock list [--princi
 bench workspace remote-grant --socket /run/superbench/benchd.sock remove GRANT_ID
 ```
 
-`--expires` is a duration counted from now. Adding a grant needs no lease, and a grant can be added
-before `remote_watchers` is turned on.
+`--expires` is a duration counted from now. Adding a grant needs no lease. While `remote_watchers` is off, both the grant routes and the watch
+route answer `404 watchers_off`, so no grant can be added until it is on.
 
 ### Labels
 
 A workspace may carry up to 8 **labels**, set when it is created or recovered with `--label
 key=value` (repeatable). Labels are immutable: a later create or recover of the same workspace with
-other labels keeps the stored ones. A label key is lowercase, starts with a letter and has at most
-32 characters; a value has at most 128 characters.
+other labels keeps the stored ones. A label key is lowercase, starts with a letter, uses only `a-z`, digits and `_.-`, and has at most
+32 characters; a value starts with a letter or digit, uses letters, digits and `_.:-`, and has at most
+128 characters.
 
-A label grant covers every workspace with that label, now and later. The same-creator rule binds a
-coordinator's label grants only: the coordinator must itself have set the labels it grants on. An
-operator's label grant has no such rule and covers any workspace with the label, one re-created
+A label grant covers every workspace with that label, now and later. The same-creator rule binds every
+coordinator grant, label or bench scope: the coordinator must itself have set the labels it grants
+on. No operator grant has such a rule, and an operator's label grant and covers any workspace with the label, one re-created
 under the same label included.
 
 ### The coordinator ceiling file
@@ -193,7 +194,7 @@ bench workspace remote-watch --socket /run/superbench/benchd.sock \
 ```
 
 The public key may be `ssh-ed25519` or `ecdsa-sha2-nistp256`. The certificate lasts **15 minutes**,
-backdated one minute for clock skew, and names the grant. The reply carries the address, the host
+backdated one minute for clock skew, and names the grant. Only an operator, or a coordinator under its own grants, may ask. The reply carries the address, the host
 key, `grant_id`, `grant_expires_at` and `working_directory`. Asking again with the same key renews
 connections that are already open, for as long as the grant stands. No lease token is needed and none
 is looked at.
@@ -224,7 +225,10 @@ These end a watcher's open sessions, each within about a second:
 - the workspace is archived;
 - the workspace is reclaimed, including idle reclaim;
 - the workspace is transferred;
-- the certificate expires.
+- the certificate expires;
+- the workspace is in any other state that is not watchable (not ready, a pending transfer or an
+  initialization repair);
+- `benchd` stops or restarts, which ends every watcher.
 
 These do **not** cut a watcher: `release`, `stop` and `stop_admin`. The lease is not what a watcher
 holds.
@@ -246,8 +250,9 @@ These are documented follow-ups, not built:
 - There is no per-bench connection cap, no per-source limit before authentication and no rate
   limiting. The listener serves the fleet address only; these are needed before a public one.
 - Session limits are not configurable yet. A bench takes at most 8 writer sessions at once, a fixed
-  number, and at most 8 watcher sessions, counted separately, and a session has no wall-clock limit: only the certificate's 30 minutes bounds a
-  connection, and renewal extends it without bound.
+  number, and at most 8 watcher sessions, counted separately, and a session has no wall-clock limit. Only the certificate bounds a connection (30 minutes for a
+  writer, 15 for a watcher), and renewal extends it: without bound for a writer, and for a watcher
+  only while its grant stands.
 - The host key fingerprint is printed by `bench workspace remote-status` and returned with each
   certificate, not by `bench host-status`.
 - Renewal is a request on the Unix socket only; there is no renew request on the open SSH
@@ -258,6 +263,7 @@ These are documented follow-ups, not built:
 The operator key list (a remote caller with no access to the Unix socket), OIDC authentication, the
 public listener, and the harness wiring that asks for certificates automatically. A suite
 coordinator can ask through its node; the harness wiring ships in its own release. Today a caller
-needs access to the Unix socket to obtain any certificate: a writer certificate also needs the
-lease token, and a watcher certificate needs a grant. `remote_access_public`, and a `keys` or
+needs access to the Unix socket to obtain any certificate. A writer certificate needs the lease
+token. A watcher certificate is issued only to an operator or a suite coordinator: a coordinator
+only under grants it made, and a uid in `--reader-uids` (which stays local-only status) cannot watch. `remote_access_public`, and a `keys` or
 `issuers` entry in the policy file, are refused as unknown.

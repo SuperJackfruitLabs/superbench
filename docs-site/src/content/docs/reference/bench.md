@@ -157,8 +157,8 @@ session row names its `access`, `grant_id` and `principal`.
 
 `remote-grant add` takes a principal and either `--scope` (`bench:ID` or `label:KEY=VALUE`) or a
 workspace key, never both. `--expires` is a duration, so `8h` expires eight hours from now; without it
-the grant never expires, which only an operator may ask for. `remove` takes the grant ID. All
-three need `remote_watchers` to be useful: with it off the routes answer `watchers_off`. `remote-watch`
+the grant never expires, which only an operator may ask for. `remove` takes the grant ID. While
+`remote_watchers` is off, all three `remote-grant` verbs and `remote-watch` answer `watchers_off`. `remote-watch`
 asks for a 15-minute read-only certificate for one principal on one workspace under a grant that
 covers it, takes no lease token, and accepts an `ssh-ed25519` or `ecdsa-sha2-nistp256` key.
 

@@ -423,7 +423,8 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
 - **Rollback.** Only the executables roll back by themselves. An upgrade that
   changes the state schema is **one-way once the new build has started**, or
   once `bench migrate` has run: the older benchd refuses the newer state
-  (v0.0.2 on schema 31: `unsupported state schema 31 (expected 30)`). Rolling
+  (v0.0.2 on schema 31: `unsupported state schema 31 (expected 30)`; v0.0.3 on
+  schema 32: `unsupported state schema 32 (expected 31)`). Rolling
   such an upgrade back means restoring the state backup, which discards every
   change since it was taken, while the data volume and quota ledger keep theirs.
   So restore it only when nothing has run on the new build (no create, lease,
@@ -435,11 +436,12 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
      then `cp -a /var/lib/superbench-upgrade/<previous-revision>-state
      /var/lib/superbench/state`.
   3. Build a rollback `--bin-dir`. The new installer needs all five executables
-     in it, but `--backup` holds only those it replaced: from v0.0.2 it has no
-     `bench-sftp`, which was installed new, so the backup alone as `--bin-dir`
-     fails with `FileNotFoundError`. Take each executable from the backup when it
-     is there and from the new build otherwise (always `bench-sftp`, and any the
-     upgrade left unchanged), with each one's line from the matching
+     in it, but `--backup` holds only those it replaced, so the backup alone as
+     `--bin-dir` fails with `FileNotFoundError` whenever the upgrade left any
+     executable unchanged (from v0.0.2, `bench-sftp` was installed new; across
+     schema 32, any executable whose bytes did not change). Take each executable
+     from the backup when it is there and from the new build otherwise (those are
+     byte-identical in both builds), with each one's line from the matching
      `SHA256SUMS`:
 
      ```sh
@@ -454,9 +456,9 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
      ```
   4. Run the **new** revision's `install.py` with `--bin-dir "$R"`,
      `--sums "$R/SHA256SUMS"`, `--previous /absolute/build/bin/SHA256SUMS` and a
-     new `--backup`. It puts the old executables back and keeps the installed
-     `bench-sftp`, which is identical; the older build never runs it, and a later
-     roll forward finds it already in place. Use the new installer: v0.0.2's
+     new `--backup`. It puts the old executables back and keeps any installed
+     executable that is identical in both builds; a later roll forward finds it
+     already in place. Use the new installer: v0.0.2's
      compares `benchd.env` and refuses an edited one (see From v0.0.2).
   5. `systemctl start superbench.service`.
 
@@ -485,7 +487,8 @@ revision adds state schema 31, the first schema change since v0.0.1 (v0.0.1 and
 v0.0.2 are both at 30), and a daemon with any activation switch on never
 migrates: after the binaries are replaced it refuses to start with
 `activated paths need state migrated by a start without them: unsupported state
-schema 30 (expected 31)`. Every host on the registered launch has all its
+schema 30 (expected 31)`; the revision after it is at schema 32 and says `(expected 32)`, and a
+host on v0.0.2 that goes straight to it migrates 30 through 32 in this one step. Every host on the registered launch has all its
 switches on, so every such host stops here until its state is migrated. With
 the unit still stopped after the `--upgrade` run, back up the state (see Back
 up the state too, above), migrate as the service account, then start:
@@ -529,13 +532,16 @@ sudo -u superbench /usr/local/bin/bench migrate \
 
 5. Start the unit: `systemctl start superbench.service`.
 
-The step is additive (it adds the grant, watch scope and label tables) and opens no socket. Leave
+The step is additive (it adds the grant and watch scope tables, and the mode, access, grant and principal
+columns on the certificate and session audit tables) and opens no socket. Workspace labels live in
+the workspace record, so they need no table. Leave
 `activation.json` as it is: turning `remote_watchers` on is a separate choice ([Activation](#activation)).
 
 **Rollback across schema 32.** After `bench migrate` or the first start on schema 32 the upgrade is
-one-way: v0.0.3 refuses the state with `unsupported state schema 32 (expected 31)`. To go back, stop
-the unit, restore the pre-32 state backup from step 2, and reinstall the v0.0.3 executables with the
-`--backup` made by the upgrade. Everything recorded since the backup is lost, and that includes
+one-way: v0.0.3 refuses the state with `unsupported state schema 32 (expected 31)`. To go back, follow the numbered **Rollback** procedure
+under [Upgrade the executables](#upgrade-the-executables) (stop the unit, put the pre-32 state backup
+from step 2 back, rebuild the `--bin-dir` and run the new installer with the v0.0.3 executables, start
+the unit). Everything recorded since the backup is lost, and that includes
 every grant and every watch audit row, because the older schema has no table for them. Restore it
 only when nothing has run on the new build; otherwise roll forward.
 
@@ -879,10 +885,12 @@ every activated host, with remote access on or off: run `bench migrate` with the
 before the first start, as [From v0.0.2](#upgrade-the-executables) describes. Once the state is
 current, adding `remote_access` and `remote_fleet_address` needs only a restart.
 
-**Schema 32.** Watchers come with state schema 32, which adds the grant, watch scope and workspace
-label tables. The upgrade to it is a one-time migration on **every activated host, even with every
+**Schema 32.** Watchers come with state schema 32, which adds the grant and watch scope tables and
+the mode, access, grant and principal columns on the certificate and session audit tables (labels
+live in the workspace record). The upgrade to it is a one-time migration on **every activated host, even with every
 flag off**: an activated benchd never migrates, so without it benchd refuses to start. With the
-flags off no new table is read and no new code path runs; the cost is the one migration step. See
+flags off no new table is read and no remote code path runs (`create --label` is the one
+new input, and it only records labels); the cost is the one migration step. See
 [From v0.0.3](#upgrade-the-executables). Once the state is current, adding `remote_watchers` needs
 only a restart.
 
