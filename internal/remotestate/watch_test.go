@@ -383,3 +383,33 @@ func TestFenceWatchersKillsOnlyThatBench(t *testing.T) {
 		t.Fatal("lease changed", b.Lease)
 	}
 }
+
+// F27: a watcher's session row is admitted against its grant, not a lease,
+// and names its access, grant and principal from the claims, whatever the
+// record said; a watcher whose grant is gone starts no row.
+func TestWatcherSessionStartedNamesWho(t *testing.T) {
+	f := newFixture(t)
+	watching(t, f)
+	g := f.add(t, operator, "alice", "", "card", time.Time{})
+	a := f.opened(t, "alice", 7)
+	id, err := f.m.SessionStarted(a, remoteschema.SessionRecord{Serial: 7, Kind: "exec", CommandName: "git", Access: "write", Principal: "mallory"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.SessionEnded(id, 1, 2, "exit"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.m.Status("card", 10)
+	if err != nil || len(s.Sessions) != 1 {
+		t.Fatal("status", s.Sessions, err)
+	}
+	if r := s.Sessions[0]; r.Access != "read" || r.GrantID != g.ID || r.Principal != "alice" || r.Key != "card" {
+		t.Fatal("watcher row", r)
+	}
+	if _, err := f.m.RemoveGrant(operator, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.SessionStarted(a, remoteschema.SessionRecord{Serial: 7, Kind: "shell"}); !errors.Is(err, ErrRevoked) {
+		t.Fatal("a removed grant started a session row", err)
+	}
+}

@@ -56,7 +56,10 @@ func (a *Admitter) Admit(c remoteca.Claims) (remotestate.Admission, error) {
 	if c != a.claims {
 		return remotestate.Admission{}, remotestate.ErrRevoked
 	}
-	return remotestate.Admission{Key: "card", BenchID: c.BenchID, LayoutID: c.BenchID, Holder: "worker", Root: a.Root, Claims: c, Execution: execution.Execution{ID: c.ExecutionID, Kind: execution.KindRemote, Phase: "running"}}, nil
+	if c.Mode == "read" {
+		return remotestate.Admission{Key: "card", BenchID: c.BenchID, LayoutID: c.BenchID, Root: a.Root, Claims: c, Access: "read"}, nil
+	}
+	return remotestate.Admission{Key: "card", BenchID: c.BenchID, LayoutID: c.BenchID, Holder: "worker", Root: a.Root, Claims: c, Execution: execution.Execution{ID: c.ExecutionID, Kind: execution.KindRemote, Phase: "running"}, Access: "write"}, nil
 }
 
 func (a *Admitter) Set(err error)    { a.mu.Lock(); a.refuse = err; a.mu.Unlock() }
@@ -125,12 +128,13 @@ type Launches struct {
 	inner Launcher
 	mu    sync.Mutex
 	specs []SessionSpec
+	seen  []remotestate.Admission
 	procs []*fakeProcess
 }
 
 func (l *Launches) Start(ctx context.Context, a remotestate.Admission, spec SessionSpec, fds []*os.File) (Process, error) {
 	l.mu.Lock()
-	l.specs = append(l.specs, spec)
+	l.specs, l.seen = append(l.specs, spec), append(l.seen, a)
 	l.mu.Unlock()
 	if l.inner != nil {
 		return l.inner.Start(ctx, a, spec, fds)
@@ -148,6 +152,13 @@ func (l *Launches) Procs() []*fakeProcess {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.procs)
+}
+
+// Admissions are what each Start was given.
+func (l *Launches) Admissions() []remotestate.Admission {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.seen)
 }
 
 func (l *Launches) Started() []SessionSpec {

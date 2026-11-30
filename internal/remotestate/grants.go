@@ -65,6 +65,21 @@ func (m Manager) grants() error {
 	return nil
 }
 
+// ActiveGrants reads the grants neither removed nor expired, from the store
+// (remotegrant.LoadActive): what benchd's grant cache starts with.
+func (m Manager) ActiveGrants() ([]remotegrant.Grant, error) {
+	if err := m.valid(); err != nil {
+		return nil, err
+	}
+	var out []remotegrant.Grant
+	err := m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {
+		var err error
+		out, err = remotegrant.LoadActive(tx, m.now())
+		return err
+	})
+	return out, err
+}
+
 // grantBench is what the one grant check knows of a record.
 func grantBench(b *model.Bench) remotegrant.Bench {
 	return remotegrant.Bench{ID: b.Workspace.ID, Labels: b.Workspace.Labels, LabelsBy: b.Workspace.LabelsBy}

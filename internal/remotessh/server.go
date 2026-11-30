@@ -20,8 +20,11 @@ const (
 	MaxUnauthenticated  = 16
 	MaxConnections      = 64
 	MaxSessionsPerBench = 8
-	SweepInterval       = time.Second
-	ServerVersion       = "SSH-2.0-SuperBench"
+	// MaxWatchSessionsPerBench is the watchers' own cap, beside the writer's:
+	// watchers never take a writer's session slot.
+	MaxWatchSessionsPerBench = 8
+	SweepInterval            = time.Second
+	ServerVersion            = "SSH-2.0-SuperBench"
 )
 
 // maxKeyOffers bounds certificate checks per connection: a client may offer
@@ -45,6 +48,19 @@ func recovered(r any) bool {
 // errRefused is the one authentication error; its text never names a reason.
 var errRefused = errors.New("refused")
 
+// The two session frame accesses; a certificate's Mode names one.
+const (
+	accessRead  = "read"
+	accessWrite = "write"
+)
+
+// WatchScopes opens and closes a read connection's own watch scope:
+// remotestate.Manager satisfies it.
+type WatchScopes interface {
+	OpenWatch(a remotestate.Admission, serial uint64) (remotestate.Admission, error)
+	CloseWatch(scopeID string) error
+}
+
 type Config struct {
 	Authority *remoteca.Authority
 	Admit     func(remoteca.Claims) (remotestate.Admission, error)
@@ -52,6 +68,9 @@ type Config struct {
 	Audit     Audit
 	Registry  *Registry
 	Now       func() time.Time
+	// Watch serves read certificates; nil refuses every one at
+	// VerifiedPublicKeyCallback.
+	Watch WatchScopes
 }
 
 func (c Config) valid() error {
@@ -68,14 +87,24 @@ func (c Config) now() time.Time {
 	return c.Now()
 }
 
-// admit re-checks the lease and requires the admission to name exactly the
-// bench and claims the certificate carries.
+// access is the session frame access claims may have: "read" only for a
+// read certificate, "write" for every other.
+func access(claims remoteca.Claims) string {
+	if claims.Mode == accessRead {
+		return accessRead
+	}
+	return accessWrite
+}
+
+// admit re-checks the lease (or, for a watcher, the grant) and requires the
+// admission to name exactly the bench, claims and access the certificate
+// carries: a read certificate never admits a write session.
 func (c Config) admit(claims remoteca.Claims) (remotestate.Admission, error) {
 	a, err := c.Admit(claims)
 	if err != nil {
 		return remotestate.Admission{}, err
 	}
-	if a.Claims != claims || a.BenchID != claims.BenchID || a.Root == "" {
+	if a.Claims != claims || a.BenchID != claims.BenchID || a.Root == "" || a.Access != access(claims) {
 		return remotestate.Admission{}, errRefused
 	}
 	return a, nil
@@ -118,6 +147,9 @@ func serverConfig(c Config) *ssh.ServerConfig {
 		VerifiedPublicKeyCallback: func(_ ssh.ConnMetadata, _ ssh.PublicKey, p *ssh.Permissions, _ string) (*ssh.Permissions, error) {
 			id, ok := p.ExtraData[identityKey{}].(*identity)
 			if !ok {
+				return nil, errRefused
+			}
+			if access(id.claims) == accessRead && c.Watch == nil {
 				return nil, errRefused
 			}
 			if _, err := c.admit(id.claims); err != nil {
@@ -229,7 +261,7 @@ func sweepLoop(ctx context.Context, c Config) {
 }
 
 // sweep closes every connection whose deadline passed ("expired") or whose
-// lease no longer admits its claims ("revoked"). Any refusal or error
+// lease (a watcher's: grant and bench) no longer admits its claims ("revoked"). Any refusal or error
 // closes: the sweep fails closed, and a panic in it closes every connection.
 func sweep(c Config) {
 	conns := c.Registry.snapshot()

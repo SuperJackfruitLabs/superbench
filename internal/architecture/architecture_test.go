@@ -161,10 +161,10 @@ func TestArchitecture(t *testing.T) {
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
 				"internal/remotecli":               {"internal/client", "internal/remoteproto"},
-				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                               // Session-mode leaves of the fixed helper.
-				"internal/remotessh":               {"internal/remoteca", "internal/remoteschema", "internal/remotestate"},                                                                                       // The SSH door; x/crypto/ssh below.
-				"internal/remotessh/remotesshtest": {"internal/remotesftp", "internal/remotessh", "internal/remotestate"},                                                                                        // Test-only launcher.
-				"internal/remoteaccess":            {"internal/activation", "internal/bench", "internal/remoteapi", "internal/remoteca", "internal/remotesession", "internal/remotessh", "internal/remotestate"}, // Composition: listener lifecycle and routes.
+				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                // Session-mode leaves of the fixed helper.
+				"internal/remotessh":               {"internal/remoteca", "internal/remoteschema", "internal/remotestate"},                                                                                                                                        // The SSH door; x/crypto/ssh below.
+				"internal/remotessh/remotesshtest": {"internal/remotesftp", "internal/remotessh", "internal/remotestate"},                                                                                                                                         // Test-only launcher.
+				"internal/remoteaccess":            {"internal/activation", "internal/bench", "internal/remoteapi", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remotesession", "internal/remotessh", "internal/remotestate"}, // Composition: listener lifecycle and routes.
 				"internal/remotesession":           {"internal/execution", "internal/payloadexec", "internal/payloadwire", "internal/remotessh", "internal/remotestate", "internal/serviceidentity"},
 			}
 			allowed := !strings.Contains(strings.Split(p, "/")[0], ".")

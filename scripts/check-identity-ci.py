@@ -63,6 +63,9 @@ TESTS = (
     ('remoteaccess', 'TestFleetListenerServesOnceTheAddressArrives', (
         'FREEBIND_IPV4_SERVED_ONCE_THE_ADDRESS_ARRIVED',
         'FREEBIND_IPV6_SERVED_ONCE_THE_ADDRESS_ARRIVED')),
+    ('remoteaccess', 'TestInstalledWatcherWritesRefused', (
+        'WATCHER_SSH_WRITES_EROFS', 'WATCHER_SFTP_WRITES_REFUSED',
+        'WATCHER_SCP_REFUSED', 'WATCHER_GIT_READS_WORK')),
 )
 LIMITS = {'cpu.max': '200000 100000', 'memory.max': str(2 << 30),
           'memory.swap.max': '0', 'pids.max': '512'}
@@ -212,7 +215,8 @@ def inside(binary, selector):
     if selector == 'TestHostStartPreservesActualChildCredentials':
         environment['SUPERBENCH_EXECUTION_CREDENTIAL_FIXTURE'] = '1'
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
-    if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture'):
+    if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
+                    'TestInstalledWatcherWritesRefused'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):

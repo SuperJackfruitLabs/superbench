@@ -19,6 +19,8 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -31,13 +33,18 @@ var (
 	ErrServing = errors.New("remote access is already serving")
 )
 
+// policyPath is the remote policy New reads when remote_watchers is on (F8);
+// tests point it elsewhere.
+var policyPath = remotepolicy.FixedPath
+
 // Access satisfies service.Remote. Its authority and state manager exist only
 // while Serve runs; until then, and after it returns, the routes answer 503.
 type Access struct {
 	store              bench.Store
 	address            netip.AddrPort
 	operators, readers map[uint32]bool
-	watchers           bool // remote_watchers
+	watchers           bool                // remote_watchers
+	policy             remotepolicy.Policy // read by New only when watchers is on
 	registry           *remotessh.Registry
 	launcher           remotessh.Launcher
 	scopes             remotestate.Scopes // nil means the host's cgroups
@@ -52,8 +59,9 @@ type Access struct {
 }
 
 // New binds remote access to the store and the fleet address. It refuses
-// unless activation enables remote_access with fresh_payload and an address,
-// and it opens no file, key or socket.
+// unless activation enables remote_access with fresh_payload and an address.
+// With remote_watchers on it reads the remote policy, and refuses one that
+// does not load; otherwise it opens no file, and never a key or socket.
 func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool) (*Access, error) {
 	switch {
 	case !s.RemoteAccess:
@@ -63,14 +71,24 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	case !s.RemoteFleetAddress.IsValid():
 		return nil, errors.Join(ErrOff, errors.New("remote_access requires remote_fleet_address"))
 	}
-	return &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}, nil
+	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
+	if a.watchers {
+		p, err := remotepolicy.LoadFrom(policyPath)
+		if err != nil {
+			return nil, err
+		}
+		a.policy = p
+	}
+	return a, nil
 }
 
-// Serve opens the CA and host key under <state>/remote, listens on the fleet
-// address and serves SSH until ctx ends. It refuses, before it opens
-// anything, a host that misses a deploy requirement (ErrHost), and it
-// refuses state no earlier start migrated. It returns only after every
-// connection it served has closed.
+// Serve opens the CA and host key under <state>/remote, fences every watch
+// scope a previous process left, listens on the fleet address and serves SSH
+// until ctx ends. It refuses, before it opens anything, a host that misses a
+// deploy requirement (ErrHost), and it refuses state no earlier start
+// migrated, a grant store it cannot load and leftover scopes it cannot fence.
+// Read certificates are accepted only with remote_watchers on. It returns
+// only after every connection it served has closed.
 func (a *Access) Serve(ctx context.Context) error {
 	a.mu.Lock()
 	if a.serving {
@@ -107,6 +125,15 @@ func (a *Access) Serve(ctx context.Context) error {
 		closeListener()
 		return err
 	}
+	if err := a.watch(&state, authority); err != nil {
+		closeListener()
+		return err
+	}
+	// Before listening: no watcher of an earlier process keeps a process.
+	if err := state.FenceWatchers(""); err != nil {
+		closeListener()
+		return err
+	}
 	if l == nil {
 		if l, err = listenFleet(ctx, a.address); err != nil {
 			return err
@@ -121,18 +148,44 @@ func (a *Access) Serve(ctx context.Context) error {
 		a.mu.Unlock()
 	}()
 	log.Printf("remote access: listening on %s, host key %s", l.Addr(), authority.HostFingerprint())
-	return remotessh.Serve(ctx, l, remotessh.Config{Authority: authority, Admit: admit(state), Launcher: a.launcher, Audit: state, Registry: a.registry})
+	cfg := remotessh.Config{Authority: authority, Admit: admit(state), Launcher: a.launcher, Audit: state, Registry: a.registry}
+	if a.watchers {
+		cfg.Watch = state
+	}
+	return remotessh.Serve(ctx, l, cfg)
+}
+
+// watch sets the watchers switch on the authority and the state, with the
+// policy New read and, when watchers are on, the grant cache loaded from the
+// store's active grants.
+func (a *Access) watch(m *remotestate.Manager, authority *remoteca.Authority) error {
+	authority.AllowWatchers(a.watchers)
+	m.Policy, m.Watchers = a.policy, a.watchers
+	if !a.watchers {
+		return nil
+	}
+	grants, err := m.ActiveGrants()
+	if err != nil {
+		return err
+	}
+	m.Grants = remotegrant.NewCache(grants)
+	return nil
 }
 
 // admit is the lease check of every connection, channel and sweep: the
 // claims must name the live lease and remote execution, and that
 // execution's scope must still exist. A scope a benchd restart or a reboot
 // removed refuses its certificates before any session reaches the launcher.
+// A watcher's claims are checked against their grant and bench instead: its
+// scope is its connection's own, opened later.
 func admit(m remotestate.Manager) func(remoteca.Claims) (remotestate.Admission, error) {
 	return func(c remoteca.Claims) (remotestate.Admission, error) {
 		a, err := m.Admit(c)
 		if err != nil {
 			return remotestate.Admission{}, err
+		}
+		if c.Mode == remotegrant.ModeRead {
+			return a, nil
 		}
 		present, err := m.Scopes.Present(&a.Execution)
 		if err != nil {
@@ -151,8 +204,9 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 	a.mu.Lock()
 	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Extend: a.registry.Extend, Now: a.now}
 	if a.authority != nil {
-		state := a.state
+		state, operators := a.state, a.operators
 		h.Authority, h.State = a.authority, func() (remotestate.Manager, error) { return state, nil }
+		h.Caller = func(uid uint32) (remotestate.Caller, bool) { return state.CallerFor(uid, operators) }
 	}
 	a.mu.Unlock()
 	h.Serve(w, r, uid, admit)

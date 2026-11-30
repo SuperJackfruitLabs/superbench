@@ -35,12 +35,17 @@ const StartTimeout = 30 * time.Second
 // service identity on every Start; no field or option selects another helper.
 type Installed struct{}
 
+// scopeKind is the one scope kind each access runs in: a writer's session in
+// the lease's remote execution, a watcher's in its connection's watch scope.
+var scopeKind = map[string]string{"write": execution.KindRemote, "read": remotestate.KindWatch}
+
 // sessionRequest frames a for the helper. Scope is the lease's remote
-// execution: the helper verifies it is already inside that cgroup. Access is
-// the admission's; an empty or unknown one refuses here, before sudo.
+// execution or the watcher's watch scope: the helper verifies it is already
+// inside that cgroup. Access is the admission's; an empty or unknown one, or
+// one in the other kind of scope, refuses here, before sudo.
 func sessionRequest(a remotestate.Admission, spec remotessh.SessionSpec, policyDigest string) (payloadwire.SessionRequest, error) {
 	e := a.Execution
-	if spec.PTY != (spec.Term != "") || e.Kind != execution.KindRemote || e.Phase != "running" {
+	if kind, ok := scopeKind[a.Access]; !ok || spec.PTY != (spec.Term != "") || e.Kind != kind || e.Phase != "running" {
 		return payloadwire.SessionRequest{}, ErrSpec
 	}
 	r := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: a.Key, LayoutID: a.LayoutID, PolicyDigest: policyDigest, Scope: payloadwire.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Mode: spec.Mode, Command: spec.Command, Term: spec.Term, Access: a.Access}

@@ -20,8 +20,40 @@ import (
 
 // Local implements remotessh.Launcher: "/bin/sh -l" for a shell, "/bin/sh -c"
 // for exec, each in its own process group (a session with the PTY as its
-// controlling terminal), and remotesftp.Serve on the pipes for sftp.
+// controlling terminal), and remotesftp.Serve on the pipes for sftp. A read
+// admission's shell or exec sees the root bind-mounted read-only when this
+// host lets an unprivileged user and mount namespace do that, and runs as is
+// otherwise: the kernel's read-only proof is bench-payload's, not this one's.
 type Local struct{}
+
+// roScript binds the root over itself read-only, then runs the command there.
+const roScript = `mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" && cd "$1" && shift && exec "$@"`
+
+var readOnlyWorks struct {
+	once sync.Once
+	ok   bool
+}
+
+// readOnly is args run with root read-only, or args itself where unshare
+// cannot make a writable root read-only here (proven once, on a scratch dir).
+func readOnly(root string, args []string) []string {
+	unshare, err := exec.LookPath("unshare")
+	if err != nil {
+		return args
+	}
+	readOnlyWorks.once.Do(func() {
+		dir, err := os.MkdirTemp("", "remotesshtest-ro-")
+		if err != nil {
+			return
+		}
+		defer os.RemoveAll(dir)
+		readOnlyWorks.ok = exec.Command(unshare, "-rm", "/bin/sh", "-c", roScript, "sh", dir, "/bin/sh", "-c", "! touch x 2>/dev/null").Run() == nil
+	})
+	if !readOnlyWorks.ok {
+		return args
+	}
+	return append([]string{unshare, "-rm", "/bin/sh", "-c", roScript, "sh", root}, args...)
+}
 
 var errSpec = errors.New("remotesshtest: invalid session")
 
@@ -46,7 +78,12 @@ func (Local) Start(ctx context.Context, a remotestate.Admission, spec remotessh.
 		closeAll(fds)
 		return nil, errSpec
 	}
-	cmd := &exec.Cmd{Path: "/bin/sh", Args: args, Dir: a.Root, Env: []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + a.Root, "LANG=C"}}
+	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + a.Root, "LANG=C"}
+	if a.Access == "read" {
+		args = readOnly(a.Root, args)
+		env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + os.TempDir(), "TMPDIR=" + os.TempDir(), "LANG=C", "GIT_OPTIONAL_LOCKS=0"}
+	}
+	cmd := &exec.Cmd{Path: args[0], Args: args, Dir: a.Root, Env: env}
 	if spec.PTY {
 		cmd.Env = append(cmd.Env, "TERM="+spec.Term)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = fds[0], fds[0], fds[0]

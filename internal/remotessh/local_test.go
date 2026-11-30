@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -294,5 +295,82 @@ func TestNoLeaseTokenReachesClientAuditOrLog(t *testing.T) {
 		return nil
 	}); err != nil || held != f.token {
 		t.Fatalf("state token %v", err)
+	}
+}
+
+// A grant that stops admitting the watcher closes its connection within the
+// sweep, terminates its command, ends its row "revoked" and closes its scope.
+func TestSweepRevokesWatcher(t *testing.T) {
+	w := remotessh.NewWatcher(t, remotesshtest.Local{})
+	addr := w.ServeTCP(t)
+	c := w.DialTCP(t, addr, remotessh.CertSigner(t, w.WatchKey, w.WatchIssued))
+	idle := w.DialTCP(t, addr, remotessh.CertSigner(t, w.WatchKey, w.WatchIssued))
+	writer := w.DialTCP(t, addr, remotessh.CertSigner(t, w.Key, w.Issued))
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start("echo $$; exec sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(line)
+	}
+	opened, _ := w.Watch.Scopes()
+	w.Grant.Set(remotestate.ErrRevoked)
+	for _, x := range []*ssh.Client{c, idle} {
+		if !remotessh.ClosedWithin(x, 2*time.Second) {
+			t.Fatal("watcher connection open after revocation")
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("sleep %d still running", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.Log.WaitReasons(t, 1, "revoked", time.Second)
+	if closed := w.Watch.WaitClosed(t, 1, time.Second); len(opened) != 1 || !slices.Equal(closed, opened) {
+		t.Fatalf("opened %v closed %v", opened, closed)
+	}
+	if remotessh.ClosedWithin(writer, 1500*time.Millisecond) {
+		t.Fatal("revoking the watcher closed the writer")
+	}
+}
+
+// F27: a watcher's session row names its access, grant and principal.
+func TestWatcherSessionAuditNamesWho(t *testing.T) {
+	w := remotessh.NewWatcher(t, remotesshtest.Local{})
+	c, _ := w.ConnectWatcher(t)
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.Output("echo ok"); err != nil || string(out) != "ok\n" {
+		t.Fatalf("watcher exec %q %v", out, err)
+	}
+	writer, _ := w.Connect(t)
+	if s, err = writer.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run("true"); err != nil {
+		t.Fatal(err)
+	}
+	rows := w.Log.WaitReasons(t, 2, "exit", 5*time.Second)
+	if r := rows[0]; r.Access != "read" || r.GrantID != remotessh.TestGrant || r.Principal != "agentpod:watcher" || r.Serial != w.WatchIssued.Serial || r.Fingerprint != w.WatchIssued.Fingerprint || r.Kind != "exec" || r.CommandName != "echo" {
+		t.Fatalf("watcher row %+v", r)
+	}
+	if r := rows[1]; r.Access != "write" || r.GrantID != "" || r.Principal != "" {
+		t.Fatalf("writer row %+v", r)
 	}
 }

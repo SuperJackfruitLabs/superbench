@@ -42,8 +42,11 @@ type scopes struct {
 	mu      sync.Mutex
 	present map[string]bool
 	pids    map[string][]int
+	created []string // every scope ID, oldest first
 	fenced  []string
 	fenceAt time.Time
+	onFence func(id string) // when set, called before each fence
+	refuse  error           // when set, every fence fails with it
 }
 
 func newScopes() *scopes { return &scopes{present: map[string]bool{}, pids: map[string][]int{}} }
@@ -52,11 +55,18 @@ func (s *scopes) Create(_, id string) (execution.Identity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.present[id] = true
+	s.created = append(s.created, id)
 	return execution.Identity{BootID: "test-boot", HostID: "test-host"}, nil
 }
 func (s *scopes) Fence(e *execution.Execution) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.onFence != nil {
+		s.onFence(e.ID)
+	}
+	if s.refuse != nil {
+		return s.refuse
+	}
 	s.fenced, s.fenceAt = append(s.fenced, e.ID), time.Now()
 	for _, pid := range s.pids[e.ID] {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
@@ -92,6 +102,17 @@ func (s *scopes) fences() ([]string, time.Time) {
 	return append([]string(nil), s.fenced...), s.fenceAt
 }
 
+// newest is the scope created last.
+func (s *scopes) newest(t *testing.T) string {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.created) == 0 {
+		t.Fatal("no scope created")
+	}
+	return s.created[len(s.created)-1]
+}
+
 type fixture struct {
 	ops    workspaceops.Manager
 	scopes *scopes
@@ -115,8 +136,26 @@ func git(t *testing.T, dir string, args ...string) {
 // newFixture is one ready v2 workspace per key, each leased to "worker", as
 // workspaceops' own fixture builds them, and an Access built by New over the
 // same store with the test launcher, fake scopes and a pre-bound listener.
-// The Access is not serving yet.
+// The Access is not serving yet, and remote_watchers is off.
 func newFixture(t *testing.T, keys ...string) *fixture {
+	return buildFixture(t, false, keys...)
+}
+
+// newWatchFixture is newFixture with remote_watchers on and no remote
+// policy file (no coordinators).
+func newWatchFixture(t *testing.T, keys ...string) *fixture {
+	usePolicy(t, filepath.Join(t.TempDir(), "absent-remote-policy.json"))
+	return buildFixture(t, true, keys...)
+}
+
+// usePolicy points New at path until the test ends.
+func usePolicy(t *testing.T, path string) {
+	old := policyPath
+	policyPath = path
+	t.Cleanup(func() { policyPath = old })
+}
+
+func buildFixture(t *testing.T, watchers bool, keys ...string) *fixture {
 	t.Helper()
 	root, err := os.MkdirTemp("", "sb-remote-")
 	if err != nil {
@@ -156,7 +195,7 @@ func newFixture(t *testing.T, keys ...string) *fixture {
 	}
 	t.Cleanup(func() { l.Close() })
 	f.addr = l.Addr().String()
-	on := activation.Switches{FreshPayload: true, RemoteAccess: true, RemoteFleetAddress: netip.MustParseAddrPort(f.addr)}
+	on := activation.Switches{FreshPayload: true, RemoteAccess: true, RemoteWatchers: watchers, RemoteFleetAddress: netip.MustParseAddrPort(f.addr)}
 	if f.access, err = New(f.ops.Store, on, map[uint32]bool{operator: true}, map[uint32]bool{reader: true}); err != nil {
 		t.Fatal(err)
 	}

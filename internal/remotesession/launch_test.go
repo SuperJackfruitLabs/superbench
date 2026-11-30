@@ -84,12 +84,19 @@ func TestSessionRequestFromAdmission(t *testing.T) {
 }
 
 func TestLaunchFrameCarriesAccess(t *testing.T) {
-	for _, access := range []string{"write", "read"} {
+	kinds := map[string]string{"write": execution.KindRemote, "read": remotestate.KindWatch}
+	for access, kind := range kinds {
 		a := admission()
-		a.Access = access
+		a.Access, a.Execution.Kind = access, kind
 		r, err := sessionRequest(a, remotessh.SessionSpec{Mode: "exec", Command: "git log -1"}, strings.Repeat("b", 64))
 		if err != nil || r.Access != access {
 			t.Fatalf("%s: framed %q, %v", access, r.Access, err)
+		}
+		// Each access only in its own kind of scope: a watcher's session never
+		// runs in the lease's remote execution, nor a writer's in a watch scope.
+		a.Access = map[string]string{"write": "read", "read": "write"}[access]
+		if _, err := sessionRequest(a, remotessh.SessionSpec{Mode: "shell"}, strings.Repeat("b", 64)); !errors.Is(err, ErrSpec) {
+			t.Fatalf("access %q framed in a %s scope: %v", a.Access, kind, err)
 		}
 	}
 	// An admission without Access, or with any other value, never frames:

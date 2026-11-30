@@ -149,10 +149,11 @@ func validCommand(c string) bool {
 	return c != "" && len(c) <= maxCommand && utf8.ValidString(c) && !strings.ContainsRune(c, 0)
 }
 
-// start takes the channel's one start request: the lease is admitted again,
-// the session is audited (which admits once more, in the audit's own
-// transaction), and the launcher starts it. Any failure refuses the request
-// and closes the channel; the channel never starts twice.
+// start takes the channel's one start request: the lease (a watcher's grant)
+// is admitted again, the session is audited (which admits once more, in the
+// audit's own transaction), and the launcher starts it, a watcher's in its
+// connection's watch scope. Any failure refuses the request and closes the
+// channel; the channel never starts twice.
 func (s *session) start(spec SessionSpec) (bool, func()) {
 	if s.started {
 		return false, nil
@@ -167,7 +168,16 @@ func (s *session) start(spec SessionSpec) (bool, func()) {
 	if err != nil {
 		return false, nil
 	}
-	id, err := c.Audit.SessionStarted(a, remoteschema.SessionRecord{Serial: s.x.serial, Key: a.Key, BenchID: a.BenchID, Fingerprint: s.x.fingerprint, Source: s.x.source, Kind: spec.Mode, CommandName: remoteschema.CommandName(spec.Command)})
+	if s.x.read {
+		// A watcher's session runs read-only in the connection's watch scope.
+		var ok bool
+		if a, ok = s.x.watching(a); !ok {
+			return false, nil
+		}
+	}
+	claims := a.Claims
+	id, err := c.Audit.SessionStarted(a, remoteschema.SessionRecord{Serial: s.x.serial, Key: a.Key, BenchID: a.BenchID, Fingerprint: s.x.fingerprint, Source: s.x.source, Kind: spec.Mode, CommandName: remoteschema.CommandName(spec.Command),
+		Access: a.Access, GrantID: claims.GrantID, Principal: claims.Principal})
 	if err != nil {
 		return false, nil
 	}

@@ -9,19 +9,26 @@ import (
 
 // Registry holds the server's connections: the counts the pre-auth and
 // connection limits check, every authenticated connection by ID with its
-// bench, key fingerprint, claims and deadline, and each bench's open session
-// channels. One Registry serves one listener and the renewal hook.
+// bench, key fingerprint, claims and deadline, and each bench's open writer
+// and watcher session channels. One Registry serves one listener and the
+// renewal hook.
 type Registry struct {
 	mu       sync.Mutex
 	next     uint64
 	total    int // accepted connections not yet closed
 	unauth   int // of those, connections still in the handshake
 	conns    map[uint64]*conn
-	sessions map[string]int // bench ID -> open session channels
+	sessions map[slot]int // open session channels
+}
+
+// slot is a bench's writer (read false) or watcher session count.
+type slot struct {
+	bench string
+	read  bool
 }
 
 func NewRegistry() *Registry {
-	return &Registry{conns: map[uint64]*conn{}, sessions: map[string]int{}}
+	return &Registry{conns: map[uint64]*conn{}, sessions: map[slot]int{}}
 }
 
 // admitConn counts a new connection, or refuses it when either the
@@ -88,25 +95,31 @@ func (r *Registry) snapshot() []*conn {
 	return out
 }
 
-// reserveSession takes one of a bench's MaxSessionsPerBench session slots.
-func (r *Registry) reserveSession(benchID string) bool {
+// reserveSession takes one of a bench's MaxSessionsPerBench writer session
+// slots, or for a watcher one of its MaxWatchSessionsPerBench.
+func (r *Registry) reserveSession(benchID string, read bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.sessions[benchID] >= MaxSessionsPerBench {
+	k, limit := slot{benchID, read}, MaxSessionsPerBench
+	if read {
+		limit = MaxWatchSessionsPerBench
+	}
+	if r.sessions[k] >= limit {
 		return false
 	}
-	r.sessions[benchID]++
+	r.sessions[k]++
 	return true
 }
 
-func (r *Registry) releaseSession(benchID string) {
+func (r *Registry) releaseSession(benchID string, read bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.sessions[benchID] <= 1 {
-		delete(r.sessions, benchID)
+	k := slot{benchID, read}
+	if r.sessions[k] <= 1 {
+		delete(r.sessions, k)
 		return
 	}
-	r.sessions[benchID]--
+	r.sessions[k]--
 }
 
 // Extend moves the deadline of every open connection authenticated by this
