@@ -809,7 +809,7 @@ settings:
 | `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off` and no policy file is read for them; benchd still fences leftover watch scopes, which reads `remote_watch_scopes` at every start with `remote_access` on and around every archive and reclaim while `<state>/remote` exists. |
 | `remote_keys` | The operator key list: `keys` entries in `/etc/superbench/remote-policy.json` and the `credential` SSH user, which gives a listed key its own watcher or writer certificate with no access to the socket; and `bench workspace remote-policy` ([Remote access](#remote-keys-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
 | `remote_oidc` | OIDC issuers: `issuers` entries in `/etc/superbench/remote-policy.json` and the door's `oidc read` or `oidc write` command, which gives any key (listed or not) a certificate for a valid token from a trusted issuer ([Remote access](#remote-oidc-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
-| `remote_access_public` | A second, public SSH listener on `remote_public_address`, with per-source failure limits and its own caps. It shares the CA, host key, grants and leases with the fleet listener ([Remote access](/concepts/remote-access/#public-listener)). Requires `remote_access`. Off, there is one listener and no source table. Put it behind your own firewall. |
+| `remote_access_public` | A second, public SSH listener on `remote_public_address`, with per-source failure limits and its own caps. It shares the CA, host key, grants and leases with the fleet listener (see "Public listener" on the Remote access docs page). Requires `remote_access`. Off, there is one listener and no source table. Put it behind your own firewall. |
 
 | Setting | Means |
 | --- | --- |
@@ -1033,8 +1033,9 @@ At most 8 issuers. An unknown, duplicate or missing field refuses the file.
   redirects, 5 seconds, 64 KiB). On a host with no outbound network, use inline `jwks` and reload to
   rotate. The keys are fetched on the first token, never at start, so an unreachable issuer does not
   stop benchd; its tokens are refused `unavailable` once the last good set is 24 hours old.
-- **No per-source limit yet.** An unlisted key can hold one of the 8 door slots for up to 30 seconds
-  without sending a token. Keep the listener on the fleet address.
+- **The fleet listener has no per-source limit.** An unlisted key can hold one of the 8 door slots
+  for up to 30 seconds without sending a token. Keep the fleet listener on a private address. The
+  public listener does have per-source limits (see "Public listener" on the Remote access docs page).
 - **Leave `remote_oidc` off until a rule or grant needs it.** With it on and an issuer configured,
   any key reaches the door's `oidc` command even when no rule gives anything (bounded by the 8
   slots of 30 seconds, and one key-set fetch per issuer every 30 seconds). With it off, an unlisted

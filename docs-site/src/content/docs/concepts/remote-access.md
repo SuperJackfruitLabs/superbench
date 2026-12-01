@@ -654,7 +654,7 @@ per-source limits below slow a guesser, they do not replace a firewall.
 
 Both listeners are the same door. They speak the same protocol under the same rules and share one
 CA, one host key, one set of grants and one set of leases. A certificate issued through either
-listener works on both. Releasing, stopping or renewing a lease cuts writer sessions on both.
+listener works on both. A lease that ends or changes generation cuts writer sessions on both listeners.
 `benchd` logs `remote access: public listener on <addr>, host key <fp>` at start.
 
 With public off there is one listener, no source table, and the fleet listener is unchanged.

@@ -9,8 +9,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 - A public SSH listener, off by default. `remote_access_public` and `remote_public_address` in
   `/etc/superbench/activation.json` start a second listener beside the fleet one (public requires
   `remote_access`; the address must differ from the fleet address). Both listeners share the CA,
-  host key, grants and leases: a certificate from either works on both, and releasing, stopping or
-  renewing a lease cuts writer sessions on both. Put it behind your own firewall.
+  host key, grants and leases: a certificate from either works on both, and a lease that ends or
+  changes generation cuts writer sessions on both listeners. Put it behind your own firewall.
 - Per-source limits on the public listener only: 10 failed authentications within 10 minutes block
   a source (an IPv4 address, or an IPv6 /64) for 10 minutes; a blocked source is accepted and closed
   before any SSH bytes. A success never resets the count, and people sharing an IPv4 address can
