@@ -912,7 +912,7 @@ volume); such a view is forbidden all the same.
   grant watching only on workspaces whose labels it set itself and that match a selector, on key and
   value.
 - `max_grant_hours` is optional: 1 to 168, default 24. A coordinator's grant must expire within it.
-- Unknown keys are refused: `issuers` (a later milestone) is not accepted yet. `keys` needs `remote_keys` (below).
+- Unknown keys are refused: `issuers` (a later milestone) is not accepted yet. The `keys` list is unused unless `remote_keys` is on (below).
 - Coordinator grants bind by `name`. Renaming a coordinator, or changing its uid, re-scopes its label
   grants; a bench-scope grant it made fails closed. Operator grants are unaffected.
 
@@ -942,7 +942,7 @@ directories. A refused file stops benchd from starting. The file takes an option
   expires. A `write` grant needs a principal that is a valid lease holder name
   (`A-Za-z0-9_.:/-` only), and the key can write only while the lease is held with that principal
   as holder.
-- `remote_keys` off (or the file refused) leaves `keys` unused: nobody is listed.
+- With `remote_keys` off, `keys` is unused: nobody is listed.
 - **Apply a change without a restart:** `bench workspace remote-policy --socket
   /run/superbench/benchd.sock reload` re-reads the file with the same checks, and `show` prints what is
   in force. A refused file keeps the running policy, but **a missing file is not refused**: it reloads as an
