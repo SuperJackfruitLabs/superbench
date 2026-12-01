@@ -218,6 +218,12 @@ func NewHarness(t testing.TB, inner remotessh.Launcher) *Harness {
 	h.Cfg = remotessh.Config{Authority: auth, Admit: h.Lease.Admit, Launcher: h.Launches, Audit: h.Log, Registry: h.Reg, Now: h.Clock.Now}
 	h.Key = NewKey(t)
 	h.Issued = Issue(t, auth, h.Key, WriterClaims(), time.Now())
+	before := remotessh.RecoveredPanics()
+	t.Cleanup(func() {
+		if n := remotessh.RecoveredPanics() - before; n != 0 {
+			t.Errorf("%d panics recovered", n)
+		}
+	})
 	return h
 }
 

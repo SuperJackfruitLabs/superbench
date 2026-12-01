@@ -37,6 +37,10 @@ var ErrConfig = errors.New("remotessh: incomplete configuration")
 // panics counts recovered panics; the tests and fuzz targets require none.
 var panics atomic.Uint64
 
+// RecoveredPanics is how many handler panics were recovered so far. It is for
+// tests and drills, which require it not to move.
+func RecoveredPanics() uint64 { return panics.Load() }
+
 func recovered(r any) bool {
 	if r == nil {
 		return false
