@@ -50,6 +50,7 @@ type Coordinator struct {
 type Policy struct {
 	Coordinators []Coordinator
 	Keys         []Key
+	Issuers      []Issuer
 }
 
 // InCeiling is the only ceiling check in SuperBench. It reports whether labels
@@ -109,8 +110,9 @@ func refuse(why string) error { return fmt.Errorf("%w: %s", ErrPolicy, why) }
 // coordinator exactly {"name","uid","ceiling"} and an optional
 // "max_grant_hours", each key exactly {"name","principal","public_key"} and an
 // optional "grants". Unknown, duplicate, missing or mistyped fields, null and
-// trailing data are refused, as is any other top-level key (issuers belong to a
-// later milestone).
+// trailing data are refused, as is any other top-level key. An optional
+// "issuers" array holds token issuers (see issuer and rule); it is parsed and
+// validated whether or not remote_oidc is on.
 func Parse(raw []byte) (Policy, error) {
 	if len(raw) == 0 || len(raw) > MaxPolicy || !utf8.Valid(raw) {
 		return Policy{}, refuse("size or encoding")
@@ -161,6 +163,25 @@ func Parse(raw []byte) (Policy, error) {
 					return refuse("duplicate key fingerprint " + k.Fingerprint)
 				}
 				p.Keys = append(p.Keys, k)
+				return nil
+			})
+		case "issuers":
+			p.Issuers = []Issuer{}
+			return d.array(key, func() error {
+				if len(p.Issuers) == MaxIssuers {
+					return refuse("at most 8 issuers")
+				}
+				i, err := d.issuer()
+				if err != nil {
+					return err
+				}
+				if _, dup := p.ByIssuerName(i.Name); dup {
+					return refuse("duplicate issuer name " + i.Name)
+				}
+				if _, dup := p.ByIssuerURL(i.Issuer); dup {
+					return refuse("duplicate issuer " + i.Issuer)
+				}
+				p.Issuers = append(p.Issuers, i)
 				return nil
 			})
 		}
