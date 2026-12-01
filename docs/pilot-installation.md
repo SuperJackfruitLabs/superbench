@@ -945,10 +945,16 @@ directories. A refused file stops benchd from starting. The file takes an option
 - `remote_keys` off (or the file refused) leaves `keys` unused: nobody is listed.
 - **Apply a change without a restart:** `bench workspace remote-policy --socket
   /run/superbench/benchd.sock reload` re-reads the file with the same checks, and `show` prints what is
-  in force. A refused file keeps the running policy. A reload cuts, within about a second, the
+  in force. A refused file keeps the running policy, but **a missing file is not refused**: it reloads as an
+  empty policy, drops every coordinator and key, and the next sweep cuts their sessions and
+  certificates. Edit the file in place; never move it away before a reload.
+  To empty it on purpose, write `{"version": "superbench.remote-policy.v1", "coordinators": []}`.
+  A reload cuts, within about a second, the
   sessions and certificates issued under a removed or changed key's grants; a certificate issued
   under an operator's `remote-grant` is not cut by it. A removed writer's leftover processes end when
   its lease is ended by `release` or `stop`.
+- The credential door has no per-key rate limit, only at most 8 concurrent connections of 30 seconds
+  each. Every issued certificate writes an audit row; refused requests are not audited.
 - This release adds **no schema change and no `bench migrate`**: upgrade the
   executables as usual, add `remote_keys` and the `keys` entries, and restart.
 

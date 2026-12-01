@@ -338,6 +338,9 @@ A listed key connects to the SSH door as the user `credential`, with that key an
 and runs exactly one command, `read KEY` or `write KEY`, where `KEY` is the workspace key. The door
 answers with a JSON reply on stdout and closes. The `credential` user has no shell, no SFTP and
 reaches no bench; at most 8 such connections are open at once and each lasts at most 30 seconds.
+Those are the only bounds: there is **no per-key rate limit**, so a listed key can ask again as often
+as it can connect. Every issued certificate writes an audit row (see `remote-status`); refused
+requests are not audited.
 
 - **read** gives a watcher certificate, as `remote-watch` does, under one of the key's read grants.
   It needs `remote_watchers`.
@@ -406,6 +409,13 @@ new list no longer covers:
   the cut. They end at `release` or `stop`, which fence the lease's remote
   execution.
 - A coordinator's changed ceiling or removed entry takes effect the same way, with no restart.
+
+**Edit the file in place; never move it away before a reload.** A reload while
+`/etc/superbench/remote-policy.json` is missing is not refused: a missing file means an empty
+policy, so the reload succeeds, drops every coordinator and every key, and the next sweep cuts their
+sessions and certificates. To remove the file's contents on purpose, write an empty policy
+(`{"version": "superbench.remote-policy.v1", "coordinators": []}`) rather than deleting the file; to change it, replace it atomically with a
+complete file.
 
 Removing a key cuts only the certificates issued **under that key's key-list grants**. An operator's
 socket watch never uses a key-list grant, so an operator who wants a watcher must have an operator
