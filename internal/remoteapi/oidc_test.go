@@ -155,10 +155,13 @@ func TestOIDCDoorCodes(t *testing.T) {
 		{"oidc read card", "", "invalid_request", "- invalid_request", func() { replayed = bytes.Repeat([]byte("a"), remoteproto.MaxDoorToken+1) }},
 		{"oidc read card", "", "invalid_token", "- malformed", func() { replayed = []byte("not.a.token") }},
 		{"oidc read nosuch", "", "workspace_not_found", "acme workspace_not_found", func() { replayed = o.jwt("alice") }},
-		{"oidc read card", "", "invalid_token", "- replayed", nil},
+		{"oidc read card", "", "invalid_token", "acme replayed", nil},
 		{"oidc read card", "bob", "forbidden", "acme forbidden", nil},
 		{"oidc read card", "carol", "forbidden", "acme forbidden", nil},
 		{"oidc write card", "alice", "not_holder", "acme not_holder", nil},
+		{"oidc read nosuch", "carol", "forbidden", "acme forbidden", nil},
+		{"oidc write nosuch", "carol", "forbidden", "acme forbidden", nil},
+		{"oidc write card", "bob", "forbidden", "acme forbidden", nil},
 		{"oidc read card", "", "watchers_off", "- watchers_off", func() {
 			o.h.Watchers, spared = false, o.jwt("alice")
 			replayed = spared
@@ -196,7 +199,7 @@ func TestOIDCDoorNeverLeaksToken(t *testing.T) {
 	for _, x := range [][]byte{token, token, forged} {
 		o.answer(t, public, "oidc read card", x)
 	}
-	if !strings.Contains(o.log.String(), "- replayed\n") || !strings.HasSuffix(o.log.String(), "- signature\n") {
+	if !strings.Contains(o.log.String(), "acme replayed\n") || !strings.HasSuffix(o.log.String(), "acme signature\n") {
 		t.Fatal(o.log.String())
 	}
 }
@@ -219,4 +222,25 @@ func TestPolicyShowIssuers(t *testing.T) {
 	if got, _ := json.Marshal(s.Issuers); string(got) != want || !s.OIDCEnabled || s.WatchersEnabled {
 		t.Fatalf("issuers %s\nwant %s", got, want)
 	}
+}
+
+// One principal past its live-token cap is refused unavailable, logged as
+// rate, and the others are still served. A token matching no rule is told
+// only forbidden, for this principal.
+func TestOIDCDoorRate(t *testing.T) {
+	o, public := oidcDoor(t), ed25519Line(t)
+	for n := range remoteoidc.MaxPerPrincipal {
+		body, _ := o.answer(t, public, "oidc read nosuch", o.jwt("carol"))
+		refusal(t, body, "oidc_credential", "forbidden")
+		if n == 0 && !bytes.Contains(body, []byte("no grant covers this workspace for this principal")) {
+			t.Fatalf("forbidden message %s", body)
+		}
+	}
+	o.log.Reset()
+	body, exit := o.answer(t, public, "oidc read nosuch", o.jwt("carol"))
+	refusal(t, body, "oidc_credential", "unavailable")
+	if exit != 1 || !bytes.Contains(body, []byte("too often")) || !strings.HasSuffix(o.log.String(), " remote oidc refused: acme rate\n") {
+		t.Fatalf("%s %q", body, o.log.String())
+	}
+	o.issued(t, public, "oidc read card", o.jwt("alice"))
 }

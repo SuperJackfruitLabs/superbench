@@ -136,7 +136,7 @@ func refusalCases() []refusalCase {
 		{"iss trailing slash", ClassIssuer, nil, edit(func(c map[string]any) { c["iss"] = acmeURL + "/" })},
 		{"iss missing", ClassIssuer, nil, edit(func(c map[string]any) { delete(c, "iss") })},
 		{"iss not a string", ClassIssuer, nil, edit(func(c map[string]any) { c["iss"] = []string{acmeURL} })},
-		{"keys unavailable as refusal", ClassUnknownKey, errKeys{Refusal{ClassUnknownKey}}, good},
+		{"keys unavailable as refusal", ClassUnknownKey, errKeys{Refusal{Class: ClassUnknownKey}}, good},
 		{"kid miss", ClassUnknownKey, nil, mint(f.ed, header("EdDSA", "nope"), ok)},
 		{"other issuer's key claiming acme", ClassUnknownKey, nil, mint(f.other, header("EdDSA", "other1"), ok)},
 		{"Ed25519 key under ES256", ClassUnknownKey, nil, mint(f.ed, header("ES256", "ed1"), ok)},
@@ -174,6 +174,15 @@ func TestVerifyRefusals(t *testing.T) {
 		}
 		if !errors.Is(err, ErrToken) || errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s: %v is not only ErrToken", c.name, err)
+		}
+		named := ""
+		switch c.class {
+		case ClassMalformed, ClassHeader, ClassAlgorithm, ClassIssuer:
+		default:
+			named = "acme"
+		}
+		if r, _ := err.(Refusal); r.Issuer != named {
+			t.Errorf("%s: refusal names issuer %q, want %q", c.name, r.Issuer, named)
 		}
 		if len(v.seen) != 0 {
 			t.Errorf("%s: a refused token was remembered", c.name)

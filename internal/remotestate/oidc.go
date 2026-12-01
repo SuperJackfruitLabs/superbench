@@ -34,10 +34,13 @@ func certificateEnd(mode string, now time.Time) (time.Time, bool) {
 // issuerCaller caches id's grants under the grant write lock, so a reload
 // either precedes it (a gone rule's grant is not cached) or prunes after it.
 // Each must be the issuer's own for the principal, active, ending no later
-// than its mode's certificate, with its own ID. usable is what issuance may
+// than its mode's certificate, with its own ID. An identity holding no grant
+// of mode, its own or an operator's socket grant for its principal, is
+// forbidden here, before any workspace is looked up, so a token matching no
+// rule learns nothing of workspaces or leases. usable is what issuance may
 // choose: the grants of this identity (never one cached from an earlier
 // token) and the operator's socket grants for the principal.
-func (m Manager) issuerCaller(id OIDCIdentity) (c Caller, usable func(remotegrant.Grant) bool, err error) {
+func (m Manager) issuerCaller(id OIDCIdentity, mode string) (c Caller, usable func(remotegrant.Grant) bool, err error) {
 	if !m.OIDC || id.Issuer == "" || !strings.HasPrefix(id.Principal, id.Issuer+":") || len(id.Principal) == len(id.Issuer)+1 {
 		return Caller{}, nil, ErrForbidden
 	}
@@ -64,10 +67,18 @@ func (m Manager) issuerCaller(id OIDCIdentity) (c Caller, usable func(remotegran
 	grantWrites.Lock()
 	defer grantWrites.Unlock()
 	rules := m.issuerRules(m.policy())
+	held := false
 	for _, g := range gs {
 		if rules[g.CreatedBy] {
 			m.Grants.PutIssuer(g, now)
+			held = held || g.Mode == mode
 		}
+	}
+	for _, g := range m.Grants.All() {
+		held = held || remotegrant.ByOperator(g) && g.Principal == c.Principal && g.Mode == mode && g.Active(now)
+	}
+	if !held {
+		return Caller{}, nil, ErrForbidden
 	}
 	return c, func(g remotegrant.Grant) bool { return c.owns(g) && (ids[g.ID] || remotegrant.ByOperator(g)) }, nil
 }
@@ -78,7 +89,7 @@ func (m Manager) OIDCWatchGrant(id OIDCIdentity, key string) (WatchGrant, error)
 	if m.OIDC && !m.Watchers {
 		return WatchGrant{}, ErrUnavailable
 	}
-	_, usable, err := m.issuerCaller(id)
+	_, usable, err := m.issuerCaller(id, remotegrant.ModeRead)
 	if err != nil {
 		return WatchGrant{}, err
 	}
@@ -91,7 +102,7 @@ func (m Manager) OIDCWriterGrant(ctx context.Context, id OIDCIdentity, key strin
 	if !remotepolicy.ValidHolder(id.Principal) {
 		return Grant{}, ErrForbidden
 	}
-	c, usable, err := m.issuerCaller(id)
+	c, usable, err := m.issuerCaller(id, remotegrant.ModeWrite)
 	if err != nil {
 		return Grant{}, err
 	}

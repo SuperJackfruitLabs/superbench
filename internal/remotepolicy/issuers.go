@@ -91,19 +91,28 @@ func printable(s string) bool {
 }
 
 // inlineJWKS checks an inline JWK Set has the shape {"keys":[{...}, ...]} with
-// 1 to MaxInlineKeys objects, and returns it compacted. The keys themselves are
-// the verifier's to parse.
+// 1 to MaxInlineKeys objects, and returns it compacted. The walk is the
+// policy's own strict one: "keys" is the only member, matched exactly, so no
+// case variant or duplicate can hide keys from the count. The keys themselves
+// are the verifier's to parse.
 func inlineJWKS(raw json.RawMessage) (json.RawMessage, error) {
-	var set struct {
-		Keys []json.RawMessage `json:"keys"`
-	}
-	if raw[0] != '{' || json.Unmarshal(raw, &set) != nil || len(set.Keys) < 1 || len(set.Keys) > MaxInlineKeys {
-		return nil, refuse("jwks must be an object with 1 to 16 keys")
-	}
-	for _, k := range set.Keys {
-		if len(k) == 0 || k[0] != '{' {
-			return nil, refuse("jwks keys must be objects")
+	bad := refuse(`jwks must be {"keys":[...]} with 1 to 16 key objects and nothing else`)
+	d := decoder{json.NewDecoder(bytes.NewReader(raw))}
+	n := 0
+	seen, err := d.object(func(field string) error {
+		if field != "keys" {
+			return bad
 		}
+		return d.array(field, func() error {
+			var k json.RawMessage
+			if n++; n > MaxInlineKeys || d.Decode(&k) != nil || k[0] != '{' {
+				return bad
+			}
+			return nil
+		})
+	})
+	if err != nil || !seen["keys"] || n < 1 {
+		return nil, bad
 	}
 	var out bytes.Buffer
 	if err := json.Compact(&out, raw); err != nil {

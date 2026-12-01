@@ -19,7 +19,8 @@ import (
 // KEY" and token the exec's stdin. It certifies publicKey only, for the
 // principal the verified token names, under the grants its claims earn, as
 // Answer does for a listed key. The token is in no reply and no log line; a
-// refusal logs only the issuer's name ("-" before one is verified) and a class.
+// refusal logs only the policy's name for the issuer the token's iss matched
+// ("-" when none did) and a class.
 func (h Handler) AnswerOIDC(ctx context.Context, publicKey string, cmd remoteproto.DoorCommand, token []byte) (reply []byte, exit uint32) {
 	const op = remoteproto.OperationOIDCCredential
 	issuer, class := "-", ""
@@ -62,9 +63,14 @@ func (h Handler) AnswerOIDC(ctx context.Context, publicKey string, cmd remotepro
 		now = m.Now()
 	}
 	id, err := h.OIDC.Verify(ctx, p, bytes.TrimRight(token, " \t\n\v\f\r"))
-	if r := (remoteoidc.Refusal{}); errors.As(err, &r) {
-		class = r.Class
+	var r remoteoidc.Refusal
+	var often remoteoidc.TooOften
+	if errors.As(err, &r) {
+		issuer, class = named(r.Issuer), r.Class
 		return refuse("invalid_token", "token not accepted")
+	} else if errors.As(err, &often) {
+		issuer, class = named(often.Issuer), "rate"
+		return refuse("unavailable", "asking too often; try again later")
 	} else if err != nil {
 		return refuse("unavailable", "remote access unavailable")
 	}
@@ -73,7 +79,9 @@ func (h Handler) AnswerOIDC(ctx context.Context, publicKey string, cmd remotepro
 	out, fail := h.certify(m, cmd, publicKey, fingerprint,
 		func() (remotestate.WatchGrant, error) { return m.OIDCWatchGrant(identity, cmd.Key) },
 		func() (remotestate.Grant, error) { return m.OIDCWriterGrant(ctx, identity, cmd.Key) })
-	if fail != nil {
+	if fail != nil && fail.code == "forbidden" {
+		return refuse(fail.code, "no grant covers this workspace for this principal")
+	} else if fail != nil {
 		return refuse(fail.code, fail.message)
 	}
 	log.Printf("remote oidc credential: %s %s for %s (%s)", cmd.Mode, cmd.Key, id.Principal, fingerprint)
@@ -95,4 +103,12 @@ func issuerGrants(id remoteoidc.Identity, mode string, now time.Time) []remotegr
 		}
 	}
 	return out
+}
+
+// named is an issuer name for the log, "-" for none.
+func named(issuer string) string {
+	if issuer == "" {
+		return "-"
+	}
+	return issuer
 }

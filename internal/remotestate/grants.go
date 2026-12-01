@@ -45,7 +45,12 @@ func (m Manager) CallerFor(uid uint32, operators map[uint32]bool) (Caller, bool)
 	return Caller{}, false
 }
 
+// creator is the CreatedBy of a grant c adds: "" for an issuer caller, which
+// adds none, so no insert can take it for the operator.
 func (c Caller) creator() string {
+	if c.Issuer != "" {
+		return ""
+	}
 	if c.Key != "" {
 		return remotegrant.KeyListCreator(c.Key)
 	}
@@ -67,7 +72,7 @@ func (c Caller) owns(g remotegrant.Grant) bool {
 	if c.Key != "" {
 		return g.CreatedBy == c.creator() || remotegrant.ByOperator(g) && g.Principal == c.Principal
 	}
-	return c.Coordinator == "" && !g.FromKeyList() && !g.FromIssuer() || g.CreatedBy == c.creator()
+	return c.Coordinator == "" && !g.FromKeyList() && !g.FromIssuer() || c.creator() != "" && g.CreatedBy == c.creator()
 }
 
 func (m Manager) grants() error {
@@ -107,7 +112,7 @@ func (m Manager) AddGrant(c Caller, principal, scope, key string, expires time.T
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
 	}
-	if c.Key != "" || c.Issuer != "" {
+	if c.Key != "" || c.Issuer != "" || c.creator() == "" {
 		return remotegrant.Grant{}, ErrForbidden
 	}
 	if (scope == "") == (key == "") {

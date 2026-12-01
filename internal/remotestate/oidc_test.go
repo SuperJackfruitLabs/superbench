@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
@@ -275,5 +276,59 @@ func TestOIDCIssuanceUsesOnlyThisToken(t *testing.T) {
 	op := f.add(t, operator, "acme:alice", "", "card", time.Time{})
 	if w, err := f.m.OIDCWatchGrant(none, "card"); err != nil || w.Claims.GrantID != op.ID {
 		t.Fatal("token 2 with an operator grant", w, err)
+	}
+}
+
+// M2: an identity holding no grant of the mode, its own or the operator's for
+// its principal, is forbidden before any workspace or lease is looked up.
+func TestOIDCNoGrantLearnsNothing(t *testing.T) {
+	f := newFixture(t)
+	issuers(t, f)
+	f.hold(t, "acme:bob")
+	ctx := context.Background()
+	none := OIDCIdentity{Issuer: "acme", Principal: "acme:alice"}
+	readOnly := OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: []remotegrant.Grant{f.earned(t, acmeRule, "acme:alice", "read bench", 15)}}
+	for _, key := range []string{"nosuch", "card"} {
+		if _, err := f.m.OIDCWatchGrant(none, key); !errors.Is(err, ErrForbidden) {
+			t.Fatal("watch", key, err)
+		}
+		for name, id := range map[string]OIDCIdentity{"none": none, "read only": readOnly} {
+			if _, err := f.m.OIDCWriterGrant(ctx, id, key); !errors.Is(err, ErrForbidden) {
+				t.Fatal("write", name, key, err)
+			}
+		}
+	}
+	// With a grant of the mode the answer is the workspace's own.
+	if _, err := f.m.OIDCWatchGrant(readOnly, "nosuch"); !errors.Is(err, bench.ErrNotFound) {
+		t.Fatal("own read grant", err)
+	}
+	f.add(t, operator, "acme:alice", "label:board=zz", "", time.Time{})
+	if _, err := f.m.OIDCWatchGrant(none, "nosuch"); !errors.Is(err, bench.ErrNotFound) {
+		t.Fatal("operator read grant", err)
+	}
+	if _, err := f.m.OIDCWriterGrant(ctx, none, "nosuch"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("an operator read grant is no write grant", err)
+	}
+	writer := OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: []remotegrant.Grant{f.earned(t, acmeRule, "acme:alice", "write bench", 15)}}
+	if _, err := f.m.OIDCWriterGrant(ctx, writer, "card"); !errors.Is(err, ErrNotHolder) {
+		t.Fatal("own write grant", err)
+	}
+}
+
+// M6: an issuer caller has no creator, and no grant can be added under it.
+func TestIssuerCallerCreatesNothing(t *testing.T) {
+	f := newFixture(t)
+	issuers(t, f)
+	if c := acmeAlice.creator(); c != "" {
+		t.Fatalf("issuer creator %q", c)
+	}
+	if _, err := f.m.AddGrant(acmeAlice, "acme:alice", "label:board=a", "", time.Time{}); !errors.Is(err, ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err := f.m.AddGrant(Caller{Issuer: "acme"}, "acme:alice", "label:board=a", "", time.Time{}); !errors.Is(err, ErrForbidden) {
+		t.Fatal(err)
+	}
+	if acmeAlice.owns(remotegrant.Grant{Principal: "acme:alice", Mode: "read", Scope: "label:board=a"}) {
+		t.Fatal("an issuer caller owns a grant with no creator")
 	}
 }

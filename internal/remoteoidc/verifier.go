@@ -50,22 +50,24 @@ type Verifier struct {
 	Now  func() time.Time
 
 	mu   sync.Mutex
-	seen map[[32]byte]int64
+	seen map[[32]byte]entry
 }
 
 func NewVerifier(keys Keys, now func() time.Time) *Verifier {
 	if now == nil {
 		now = time.Now
 	}
-	return &Verifier{Keys: keys, Now: now, seen: map[[32]byte]int64{}}
+	return &Verifier{Keys: keys, Now: now, seen: map[[32]byte]entry{}}
 }
 
 // Verify accepts a compact JWS from an issuer in p (Rulings 3 to 5): the
 // header, the issuer named by the unverified iss, the key, the signature, then
 // audience, subject and lifetime, and last single use, so only a fully valid
 // token is remembered. A token matching no rule is accepted with no grants.
-// Refusals are Refusal values (errors.Is ErrToken); ErrUnavailable means the
-// token could not be judged now.
+// Refusals are Refusal values (errors.Is ErrToken), naming the issuer once iss
+// matched one; ErrUnavailable means the token could not be judged now, and
+// TooOften (also ErrUnavailable) that its principal holds MaxPerPrincipal live
+// tokens.
 func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []byte) (Identity, error) {
 	t, err := split(token)
 	if err != nil {
@@ -80,6 +82,22 @@ func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []by
 	if iss == "" || !ok {
 		return Identity{}, refuse(ClassIssuer)
 	}
+	id, err := v.verify(ctx, issuer, t, alg, kid, hasKid)
+	var r Refusal
+	var often TooOften
+	switch {
+	case errors.As(err, &r):
+		return Identity{}, Refusal{Class: r.Class, Issuer: issuer.Name}
+	case errors.As(err, &often):
+		return Identity{}, TooOften{Issuer: issuer.Name}
+	case err != nil:
+		return Identity{}, err // ErrUnavailable or replayFull: verify keeps no source's text
+	}
+	return id, nil
+}
+
+// verify is Verify once the token's iss has chosen issuer.
+func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t compact, alg, kid string, hasKid bool) (Identity, error) {
 	if v.Keys == nil {
 		return Identity{}, ErrUnavailable
 	}
@@ -87,7 +105,7 @@ func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []by
 	if err != nil {
 		var r Refusal
 		if errors.As(err, &r) {
-			return Identity{}, Refusal{r.Class}
+			return Identity{}, Refusal{Class: r.Class}
 		}
 		return Identity{}, ErrUnavailable // never the source's text: it may hold the kid
 	}
@@ -115,7 +133,7 @@ func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []by
 			}
 		}
 	}
-	if err := v.remember(sha256.Sum256(t.signingInput), exp+Skew, now); err != nil {
+	if err := v.remember(sha256.Sum256(t.signingInput), id.Principal, exp+Skew, now); err != nil {
 		return Identity{}, err
 	}
 	return id, nil

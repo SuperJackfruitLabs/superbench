@@ -38,7 +38,8 @@ var (
 	// ErrToken is matched by every Refusal: the token is not accepted.
 	ErrToken = errors.New("token not accepted")
 	// ErrUnavailable means the token could not be judged now: the issuer's keys
-	// cannot be had, or the replay set is full.
+	// cannot be had, the replay set is full, or the caller is asking too often
+	// (TooOften).
 	ErrUnavailable = errors.New("issuer keys unavailable")
 
 	errJSON = errors.New("not strict JSON")
@@ -62,14 +63,16 @@ const (
 	ClassReplayed       = "replayed"
 )
 
-// Refusal is a token refused for Class. Error returns the class alone, and
-// errors.Is(r, ErrToken) holds.
-type Refusal struct{ Class string }
+// Refusal is a token refused for Class. Issuer is the policy's name for the
+// issuer the token's iss matched, "" when it matched none; it is policy data,
+// never a claim. Error returns the class alone, and errors.Is(r, ErrToken)
+// holds.
+type Refusal struct{ Class, Issuer string }
 
 func (r Refusal) Error() string        { return r.Class }
 func (r Refusal) Is(target error) bool { return target == ErrToken }
 
-func refuse(class string) error { return Refusal{class} }
+func refuse(class string) error { return Refusal{Class: class} }
 
 // compact is a split token. signingInput aliases the caller's bytes.
 type compact struct {

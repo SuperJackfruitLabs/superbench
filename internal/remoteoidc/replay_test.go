@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"errors"
 	"math/big"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -95,7 +96,7 @@ func TestReplayFull(t *testing.T) {
 	f := fixtureOnce()
 	v, clk := newVerifier(inlineKeys{})
 	for i := range MaxReplay {
-		v.seen[[32]byte{byte(i), byte(i >> 8), 1}] = testNow + 100
+		v.seen[[32]byte{byte(i), byte(i >> 8), 1}] = entry{"acme:p" + strconv.Itoa(i), testNow + 100}
 	}
 	tok := mint(f.ed, header("EdDSA", "ed1"), claims(nil))
 	_, err := v.Verify(context.Background(), f.policy, tok)
@@ -114,5 +115,39 @@ func TestReplayFull(t *testing.T) {
 	}
 	if len(v.seen) != 1 {
 		t.Fatalf("seen %d", len(v.seen))
+	}
+}
+
+func TestReplayPerPrincipal(t *testing.T) {
+	f := fixtureOnce()
+	ctx := context.Background()
+	v, clk := newVerifier(inlineKeys{})
+	token := func(sub string, n int) []byte {
+		return mint(f.ed, header("EdDSA", "ed1"), claims(func(c map[string]any) { c["sub"], c["jti"] = sub, sub+strconv.Itoa(n) }))
+	}
+	for n := range MaxPerPrincipal {
+		if _, err := v.Verify(ctx, f.policy, token("alice", n)); err != nil {
+			t.Fatalf("token %d: %v", n, err)
+		}
+	}
+	_, err := v.Verify(ctx, f.policy, token("alice", MaxPerPrincipal))
+	var often TooOften
+	if !errors.As(err, &often) || often.Issuer != "acme" || !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrToken) {
+		t.Fatalf("past the per-principal cap: %v", err)
+	}
+	if strings.Contains(err.Error(), "issuer keys") || !strings.Contains(err.Error(), "too often") {
+		t.Fatalf("the rate refusal must say the caller asks too often: %v", err)
+	}
+	if len(v.seen) != MaxPerPrincipal {
+		t.Fatalf("seen %d: a refused token was remembered", len(v.seen))
+	}
+	if _, err := v.Verify(ctx, f.policy, token("bob", 0)); err != nil {
+		t.Fatalf("another principal is refused: %v", err)
+	}
+	clk.unix = testNow + 290 + Skew
+	if _, err := v.Verify(ctx, f.policy, mint(f.ed, header("EdDSA", "ed1"), claims(func(c map[string]any) {
+		c["jti"], c["iat"], c["exp"] = "later", clk.unix, clk.unix+300
+	}))); err != nil {
+		t.Fatalf("after alice's tokens expired: %v", err)
 	}
 }
