@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 )
 
@@ -117,12 +118,18 @@ func TestPublicOffOpensOnePort(t *testing.T) {
 }
 
 func TestPublicOnOpensTwo(t *testing.T) {
+	var logged lockedBuffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	public := "127.0.0.1:" + freePort(t)
 	f := publicFixture(t, public, false, "card")
 	want := []int{portOf(t, f.addr), portOf(t, public)}
 	slices.Sort(want)
 	if got := opened(t, f); !slices.Equal(got, want) {
 		t.Fatalf("listeners opened %v, want %v", got, want)
+	}
+	if line := "remote access: public listener on " + public + ", host key " + f.access.authority.HostFingerprint() + "\n"; !strings.Contains(logged.String(), line) {
+		t.Fatalf("log %q lacks %q", logged.String(), line)
 	}
 	s, body := f.status(t, "card")
 	if !slices.Contains(s.Features, "public") || s.PublicAddress != public || s.Address != f.addr {
@@ -213,5 +220,48 @@ func TestReleaseCutsBothListeners(t *testing.T) {
 		if r.EndReason != "fenced" {
 			t.Fatalf("audit %+v", rows)
 		}
+	}
+}
+
+// greeted dials addr and reports whether the server sent its SSH banner; a
+// greeted connection then ends without a client version, a failed
+// authentication on the public listener.
+func greeted(t *testing.T, addr string) bool {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	line, _ := bufio.NewReader(c).ReadString('\n')
+	if !strings.HasPrefix(line, "SSH-2.0-SuperBench") {
+		return false
+	}
+	_ = c.(*net.TCPConn).CloseWrite()
+	_, _ = c.Read(make([]byte, 1)) // the server closes once it counted the failure
+	return true
+}
+
+// The public port runs in public mode: a source that fails MaxFailures
+// times there is then closed before the banner, while the same source never
+// is on the fleet port.
+func TestPublicListenerBlocksFailingSource(t *testing.T) {
+	public := "127.0.0.1:" + freePort(t)
+	f := publicFixture(t, public, false, "card")
+	f.serve(t)
+	for i := 0; i < remotelimit.MaxFailures+3; i++ {
+		if !greeted(t, f.addr) {
+			t.Fatalf("fleet listener refused attempt %d", i+1)
+		}
+	}
+	tries := 1
+	for ; greeted(t, public); tries++ {
+		if tries > remotelimit.MaxFailures+3 {
+			t.Fatal("public listener never blocked the failing source")
+		}
+	}
+	if tries <= remotelimit.MaxFailures || !greeted(t, f.addr) {
+		t.Fatalf("public blocked at attempt %d; fleet still greets: %v", tries, greeted(t, f.addr))
 	}
 }
