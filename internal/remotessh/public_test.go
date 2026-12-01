@@ -28,11 +28,12 @@ func (h *Harness) public() *remotelimit.Sources {
 	return h.Cfg.Sources
 }
 
-// counts: total, unauth, public unauth, its sources, creds, public creds, their sources.
-func (r *Registry) counts() [7]int {
+// counts: total, unauth, public unauth, its sources, creds, public creds,
+// their sources, public total.
+func (r *Registry) counts() [8]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return [7]int{r.total, r.unauth, r.publicUnauth, len(r.sources), r.creds, r.publicCreds, len(r.doors)}
+	return [8]int{r.total, r.unauth, r.publicUnauth, len(r.sources), r.creds, r.publicCreds, len(r.doors), r.publicTotal}
 }
 
 func TestPublicConfigNeedsSources(t *testing.T) {
@@ -58,12 +59,12 @@ func TestPublicCountsReleased(t *testing.T) {
 	if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Reg.counts(); got != [7]int{1, 1, 1, 1, 0, 0, 0} {
+	if got := h.Reg.counts(); got != [8]int{1, 1, 1, 1, 0, 0, 0, 1} {
 		t.Fatalf("in the handshake: %v", got)
 	}
 	_ = c.Close()
 	<-done
-	if got := h.Reg.counts(); got != [7]int{} {
+	if got := h.Reg.counts(); got != [8]int{} {
 		t.Fatalf("after an early close: %v", got)
 	}
 
@@ -79,7 +80,7 @@ func TestPublicCountsReleased(t *testing.T) {
 	}
 	panics.Add(^uint64(0)) // the one expected panic
 	h.Lease.SetPanics(false)
-	if got := h.Reg.counts(); got != [7]int{} {
+	if got := h.Reg.counts(); got != [8]int{} {
 		t.Fatalf("after a panic in the handshake: %v", got)
 	}
 
@@ -87,12 +88,12 @@ func TestPublicCountsReleased(t *testing.T) {
 	if _, err := door.NewSession(); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Reg.counts(); got != [7]int{1, 0, 0, 0, 1, 1, 1} {
+	if got := h.Reg.counts(); got != [8]int{1, 0, 0, 0, 1, 1, 1, 1} {
 		t.Fatalf("a door connection: %v", got)
 	}
 	_ = door.Close()
 	<-done
-	if got := h.Reg.counts(); got != [7]int{} {
+	if got := h.Reg.counts(); got != [8]int{} {
 		t.Fatalf("after a door connection: %v", got)
 	}
 

@@ -284,6 +284,34 @@ func TestPublicDoorRefusalsCount(t *testing.T) {
 	}
 }
 
+// Holders of a valid certificate cannot fill the host from the public side:
+// authenticated or not, public connections stop at PublicMaxConnections, and
+// a fleet connection is still admitted.
+func TestPublicCannotFillFleet(t *testing.T) {
+	h := NewHarness(t, nil)
+	fleet := h.Cfg
+	h.Public()
+	public := serve(t, h.Cfg, &fromListener{from: netip.MustParseAddr("192.0.2.1"), step: true})
+	other := serve(t, fleet, nil)
+	signer := CertSigner(t, h.Key, h.Issued)
+	held := 2 // unauthenticated, below
+	for range remotessh.PublicMaxConnections - held {
+		h.DialTCP(t, public, signer) // authenticated, no channel
+	}
+	for i := range held {
+		if !banner(t, public) {
+			t.Fatalf("unauthenticated public connection %d refused", i)
+		}
+	}
+	if banner(t, public) {
+		t.Fatal("a public connection past PublicMaxConnections got a version line")
+	}
+	h.DialTCP(t, other, signer)
+	if !banner(t, other) {
+		t.Fatal("an unauthenticated fleet connection was refused")
+	}
+}
+
 func TestPublicFloodLeavesFleetSlots(t *testing.T) {
 	h := NewHarness(t, nil)
 	fleet := h.Cfg

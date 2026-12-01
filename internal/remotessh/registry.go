@@ -21,6 +21,7 @@ type Registry struct {
 	total        int                     // accepted connections not yet closed
 	unauth       int                     // of those, connections still in the handshake
 	creds        int                     // of those, credential connections
+	publicTotal  int                     // of total, the public listener's
 	publicUnauth int                     // of unauth, the public listener's
 	publicCreds  int                     // of creds, the public listener's
 	sources      map[remotelimit.Key]int // publicUnauth by source; no zero entries
@@ -42,20 +43,23 @@ func NewRegistry() *Registry {
 
 // admitConn counts a new connection from src, or refuses it when the
 // connection or the unauthenticated limit is reached, or for a public source
-// the public or its own unauthenticated sub-cap. Nothing proportional to the
-// client's input is allocated before this returns true.
+// the public connection, public unauthenticated or its own unauthenticated
+// sub-cap. Nothing proportional to the client's input is allocated before
+// this returns true.
 func (r *Registry) admitConn(src source) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.total >= MaxConnections || r.unauth >= MaxUnauthenticated {
 		return false
 	}
-	if src.public && (r.publicUnauth >= PublicMaxUnauthenticated || r.sources[src.key] >= PublicMaxUnauthenticatedPerSource) {
+	if src.public && (r.publicTotal >= PublicMaxConnections || r.publicUnauth >= PublicMaxUnauthenticated ||
+		r.sources[src.key] >= PublicMaxUnauthenticatedPerSource) {
 		return false
 	}
 	r.total++
 	r.unauth++
 	if src.public {
+		r.publicTotal++
 		r.publicUnauth++
 		bump(r.sources, src.key, 1)
 	}
@@ -73,6 +77,9 @@ func (r *Registry) leaveHandshake(src source) {
 func (r *Registry) dropConn(src source, handshaking bool) {
 	r.mu.Lock()
 	r.total--
+	if src.public {
+		r.publicTotal--
+	}
 	if handshaking {
 		r.unauthDone(src)
 	}

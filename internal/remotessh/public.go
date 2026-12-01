@@ -11,10 +11,11 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 )
 
-// The public listener's sub-caps. They sit inside MaxUnauthenticated and
-// MaxCredentialConns, so a flood on the public listener always leaves the
-// fleet listener room.
+// The public listener's sub-caps. They sit inside MaxConnections,
+// MaxUnauthenticated and MaxCredentialConns, so a flood on the public
+// listener, authenticated or not, always leaves the fleet listener room.
 const (
+	PublicMaxConnections              = 32
 	PublicMaxUnauthenticated          = 8
 	PublicMaxUnauthenticatedPerSource = 2
 	PublicMaxCredentialConns          = 4
