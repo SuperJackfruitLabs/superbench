@@ -469,7 +469,9 @@ entry, the door answers `oidc_off`.
   with the token's `iss`, and unique. At most 8 issuers.
 - `audience` is 1 to 256 printable ASCII characters. The token's `aud` must equal it or, when `aud`
   is an array, contain it. Give each bench host its own audience (an opaque value, not the host's
-  name): a token minted for one host is then useless at another.
+  name): a token minted for one host is then useless at another. That holds only while each token
+  carries one audience: a token whose `aud` lists several hosts is accepted once at **each** of them,
+  because each host remembers only its own tokens. Have the issuer mint one audience per token.
 - Exactly one of `jwks_uri` (an `https://` URL of the issuer's published key set) or `jwks` (the
   key set inline, as a JWK Set object of 1 to 16 keys, checked when the file is loaded: a set with no usable key, or a key carrying private members, refuses the whole file). Inline keys
   suit a host with no outbound network; rotating them means editing the file and reloading.
@@ -484,13 +486,26 @@ entry, the door answers `oidc_off`.
 **Rules.** A claim matches a rule entry when it is a string equal to the value, or an array that
 contains that string. Numbers, booleans and objects never match. **All** entries of a rule must
 hold for the rule to apply, and every rule that applies contributes its grants. A token that matches
-no rule is a valid identity with no grant: the request is answered `forbidden`.
+no rule is a valid identity with no grant: the request is answered `forbidden`. A token with no
+grant of the requested mode, from its rules or from an operator socket grant for its principal, is
+answered `forbidden` **before any workspace is looked up**, so it never learns whether a workspace
+exists, who holds its lease or whether it is in use (`workspace_not_found`, `not_holder` and
+`conflict` are answered only to a token holding a grant of that mode).
 
 **Principal.** The principal is always `<issuer name>:<sub>`, here `idp:user-1234`. It must be a
 valid principal (letters, digits and `._@:+-`, up to 128 characters), or the token is not accepted.
 For a `write` it must also be a valid lease holder name; an issuer whose subjects are not (for
 example, because they contain `@`) can be used for `read` only, and a `write` answers `forbidden`.
 Subjects of different issuers never collide, because the issuer name is part of the principal.
+
+**Principals are plain strings, shared with every other source.** A key-list entry whose principal
+is `idp:user-1234` and issuer `idp`'s subject `user-1234` are **the same principal**: operator socket
+grants for that principal, a lease held for it and audit rows (which record the principal, not how
+it got in) do not tell them apart. Each keeps its own rule or key-list grants. That is right when
+both are one person reaching the host two ways; otherwise choose issuer names that no key-list
+principal, and no lease holder a coordinator uses (`agent:…`, `pipeline:…`), starts with followed
+by `:`. An issuer whose subjects users can choose themselves (a self-registration provider) should
+match a claim the provider controls, not `sub` alone.
 
 ### Asking for a certificate
 
@@ -517,6 +532,10 @@ while `remote_oidc` is on and an issuer is configured; an **unlisted** key may r
 
 - A token is **single use**. benchd remembers a verified token until 60 seconds after its `exp`; a
   second presentation is refused. Ask the issuer for a new token each time.
+- **At most 32 live tokens per principal.** A principal that already has 32 remembered tokens (not
+  yet past `exp` plus 60 seconds) is refused `unavailable`, with a message saying it is asking too
+  often, until its oldest ones expire; other principals are unaffected. A token that matches no rule
+  still counts, so one caller cannot fill the shared memory and lock others out.
 - The certificate is a watcher's (15 minutes at most) or a writer's (30 minutes at most), for that
   one workspace and key, as under the key list.
 - **Rights last only as long as the certificate.** Claims are proven only at the moment the token is
@@ -533,7 +552,8 @@ while `remote_oidc` is on and an issuer is configured; an **unlisted** key may r
 - **Any refusal after the token verifies spends it** (`forbidden`, `not_holder`, `workspace_not_found`,
   `conflict`). Take the lease first, then ask, and get a fresh token for each attempt.
 - A request for a workspace that does not exist is answered `workspace_not_found` only after the
-  token verified, so a caller without a good token learns nothing about which workspaces exist.
+  token verified and only to a principal holding a grant of that mode, so a caller without a good
+  token, or with one that earns nothing, learns nothing about which workspaces exist.
 
 ### What a token must be
 
@@ -569,18 +589,20 @@ The reply has the same shape as a key-list reply, with the operation `oidc_crede
 | `invalid_request` | Not a valid command, or more than 8 KiB of token. |
 | `oidc_off` | `remote_oidc` is off, or no issuer is configured. |
 | `invalid_token` | The token was not accepted. The message is always `token not accepted`; the reason is only in the log. |
-| `forbidden` | The token is good but no rule gives this mode on this workspace, or the principal is not a valid holder for `write`. |
+| `forbidden` | The token is good but no rule or operator grant gives this mode on this workspace, or the principal is not a valid holder for `write`. The message is `no grant covers this workspace for this principal`. |
 | `not_holder` | `write`, and the lease is not held for this principal. |
 | `workspace_not_found` | No such workspace (after a good token only). |
 | `watchers_off` | `read`, and `remote_watchers` is off. |
 | `conflict` | Another request on the workspace is in the way; ask again. |
-| `unavailable` | The issuer's keys cannot be had, the replay memory is full, or benchd cannot serve now. |
+| `unavailable` | The issuer's keys cannot be had, the replay memory is full, this principal has 32 live tokens (the message says it is asking too often), or benchd cannot serve now. |
 
 benchd logs one line per certificate, `remote oidc credential: write KEY for idp:user-1234
-(SHA256:…)`, and one per refusal, `remote oidc refused: idp expired`, naming the issuer (`-` before
-one is known) and a class such as `malformed`, `header`, `algorithm`, `issuer`, `unknown_key`,
-`signature`, `audience`, `subject`, `expired`, `not_yet_valid`, `issued_in_future`, `lifetime` or
-`replayed`. The token, and every claim other than the principal, is never logged and never in a
+(SHA256:…)`, and one per refusal, `remote oidc refused: idp expired`: the policy's name for the
+issuer whose URL the token's `iss` matched (`-` when it matched none, or the request failed before
+the token was read), then a class such as `malformed`, `header`, `algorithm`, `issuer`,
+`unknown_key`, `signature`, `audience`, `subject`, `expired`, `not_yet_valid`, `issued_in_future`,
+`lifetime`, `replayed`, `rate` (asking too often) or a reply code such as `forbidden`. The unverified
+`iss` itself is never logged. The token, and every claim other than the principal, is never logged and never in a
 reply or error. Every issued certificate is recorded like a key-list one (principal, grant,
 fingerprint, mode; never the token; see `remote-status`); refused requests are not audited.
 `bench workspace remote-policy show` lists each issuer, its rules and the state of
@@ -597,8 +619,10 @@ under the key list or under operator grants are untouched.
 ### Limits
 
 - **Replay memory is lost on restart.** A token already used can be accepted once more if benchd
-  restarts within the token's lifetime (and 60 seconds after). The memory holds at most 4,096
-  tokens; when full, requests are refused `unavailable` until entries expire.
+  restarts within the token's lifetime (and 60 seconds after). The memory holds at most 32 tokens
+  per principal and 4,096 in all; past either, requests are refused `unavailable` until entries
+  expire. The per-principal bound keeps one caller from filling it; many principals of one issuer
+  together still can, so mint this host's audience only for people who should reach it.
 - **A clock stepped backwards can reopen the replay window** for a short time: remembered tokens
   expire by the clock.
 - **Issuer grants are dropped on restart.** They live in memory only, with the certificate. After a
@@ -607,6 +631,11 @@ under the key list or under operator grants are untouched.
   without presenting anything, so a caller that can reach the listener can crowd out the door
   (listed keys' `read` and `write` too) until per-source limits arrive. The listener stays on the
   fleet address; do not expose it more widely.
+- **With `remote_oidc` on and an issuer configured, any key reaches the door's `oidc` command,**
+  even when no rule or grant gives anybody anything: it can hold a slot (8 at most, 30 seconds
+  each) and, with a made-up `kid`, cause at most one key-set fetch per issuer every 30 seconds.
+  Leave `remote_oidc` off until a rule or grant actually needs it; with it off, an unlisted key is
+  refused at authentication.
 - benchd checks no claim beyond those named here: an entitlement claim, say, is checked only if a
   rule's `match` names it. Whoever can write the policy file, or controls the issuer's signing keys,
   decides who gets in.

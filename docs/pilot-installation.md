@@ -999,7 +999,7 @@ operator's reference.
 | --- | --- |
 | `name` | Required. Lowercase letters, digits and `-`, up to 32, unique. The principal is `<name>:<sub>`. |
 | `issuer` | Required. An `https://` URL, compared exactly with the token's `iss`, unique. |
-| `audience` | Required. 1 to 256 printable ASCII characters; the token's `aud` must equal it or contain it. Use a different one per bench host. |
+| `audience` | Required. 1 to 256 printable ASCII characters; the token's `aud` must equal it or contain it. Use a different one per bench host, and have the issuer put one audience in each token: a token listing several hosts works once at each. |
 | `jwks_uri` or `jwks` | Exactly one. `jwks_uri` is an `https://` URL; `jwks` is an inline JWK Set of 1 to 16 keys, checked at load. |
 | `max_token_seconds` | Optional, 60 to 3600, default 900: the largest `exp - iat` accepted. |
 | `rules` | Optional, 0 to 64. Each is a `match` (1 to 8 claim names with string values; `iss`, `aud`, `exp`, `nbf`, `iat`, `jti` not allowed) and 1 to 32 `grants`, as for `keys`. A claim matches when it equals the string or is an array containing it; all entries must hold. |
@@ -1018,7 +1018,12 @@ At most 8 issuers. An unknown, duplicate or missing field refuses the file.
   single use; a write also needs the lease held for the principal. Issuer grants live in memory and
   are dropped when benchd restarts, so callers ask again.
 - **Replay memory is lost on restart:** a token can be accepted once more within its lifetime after a
-  restart.
+  restart. It holds at most 32 live tokens per principal (past that, that principal alone is refused
+  `unavailable`, logged `rate`) and 4,096 in all.
+- **Principals are plain strings.** A key-list principal `idp:alice` and issuer `idp`'s subject
+  `alice` are the same principal for operator grants, leases and audit rows. Choose issuer names
+  that no key-list principal or lease holder starts with (as `<name>:`) unless they are meant to be
+  the same person.
 - **The policy file must not be group- or world-writable.** Whoever can write it, or the issuer's key
   set, decides who may log in. benchd refuses a file that is.
 - **benchd needs outbound HTTPS to the `jwks_uri`** (system root certificates, no proxy, no
@@ -1027,6 +1032,10 @@ At most 8 issuers. An unknown, duplicate or missing field refuses the file.
   stop benchd; its tokens are refused `unavailable` once the last good set is 24 hours old.
 - **No per-source limit yet.** An unlisted key can hold one of the 8 door slots for up to 30 seconds
   without sending a token. Keep the listener on the fleet address.
+- **Leave `remote_oidc` off until a rule or grant needs it.** With it on and an issuer configured,
+  any key reaches the door's `oidc` command even when no rule gives anything (bounded by the 8
+  slots of 30 seconds, and one key-set fetch per issuer every 30 seconds). With it off, an unlisted
+  key is refused at authentication.
 - This release adds **no schema change and no `bench migrate`**: upgrade the executables, add
   `remote_oidc` and the `issuers` entries, and restart.
 
