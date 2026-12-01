@@ -64,6 +64,7 @@ func New(now func() time.Time) *Sources {
 }
 
 // Allow reports whether the source may try to authenticate.
+// It never changes the table, so only Fail evicts or inserts.
 // It is not atomic with Fail: if the table fills in between, that Fail is
 // dropped and the next Allow refuses the source.
 func (s *Sources) Allow(a netip.Addr) bool {
@@ -72,7 +73,7 @@ func (s *Sources) Allow(a netip.Addr) bool {
 	now := s.now()
 	e := s.m[SourceKey(a)]
 	if e == nil {
-		return !s.fullLocked(now)
+		return s.admitsLocked(now)
 	}
 	return !now.Before(e.blockedUntil)
 }
@@ -110,10 +111,23 @@ func (s *Sources) Fail(a netip.Addr) (blocked bool) {
 func (s *Sources) Full() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.fullLocked(s.now())
+	return !s.admitsLocked(s.now())
 }
 
-// fullLocked makes room when at capacity and reports whether it could not.
+// admitsLocked reports whether an unknown source could be added, without changing the map.
+func (s *Sources) admitsLocked(now time.Time) bool {
+	if len(s.m) < MaxSources {
+		return true
+	}
+	for _, e := range s.m {
+		if !now.Before(e.blockedUntil) {
+			return true
+		}
+	}
+	return false
+}
+
+// fullLocked (Fail only) makes room when at capacity and reports whether it could not.
 // It drops idle entries, then evicts the unblocked entry with the oldest failure.
 func (s *Sources) fullLocked(now time.Time) bool {
 	if len(s.m) < MaxSources {

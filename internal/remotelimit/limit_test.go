@@ -184,6 +184,28 @@ func TestStaleEntriesEvicted(t *testing.T) {
 	}
 }
 
+func TestAllowDoesNotEvict(t *testing.T) {
+	s, _ := setup()
+	for i := 0; i < MaxSources; i++ {
+		for j := 0; j < MaxFailures-1; j++ {
+			s.Fail(addr(i))
+		}
+	}
+	for i := 0; i < 100; i++ {
+		if !s.Allow(netip.AddrFrom4([4]byte{198, 51, 100, byte(i)})) {
+			t.Fatal("new source refused")
+		}
+	}
+	if len(s.m) != MaxSources {
+		t.Fatalf("Allow changed the table: %d", len(s.m))
+	}
+	for i := 0; i < MaxSources; i++ {
+		if !s.Fail(addr(i)) {
+			t.Fatalf("source %d lost its count", i)
+		}
+	}
+}
+
 func TestWindowEdge(t *testing.T) {
 	s, c := setup()
 	for i := 0; i < 9; i++ {
