@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -44,6 +45,10 @@ type keyIdentity struct {
 	caller                 remotestate.Caller
 	fingerprint, publicKey string
 }
+
+// unlisted is a key the list does not name: admitted only for OIDC, it
+// proved nothing.
+func (id *keyIdentity) unlisted() bool { return id.caller == remotestate.Caller{} }
 
 type keyIdentityKey struct{}
 
@@ -93,16 +98,24 @@ type doorConn struct {
 	src source
 	ctx context.Context
 	wg  sync.WaitGroup
+	// answered is set once a reply was decided; an unlisted key's public
+	// connection that ends without one is a failed authentication.
+	answered atomic.Bool
 }
 
 // serveCredential serves a credential connection until it closes: once its
-// answer was sent, at CredentialTimeout, or at once without a free slot.
+// answer was sent, at CredentialTimeout, or at once without a free slot. On
+// the public listener, an unlisted key's connection that ends unanswered
+// (no slot, channel, exec or token EOF) is a failed authentication.
 func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyIdentity, src source, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
 	defer sc.Close()
-	if !c.Registry.credential(src.public, true) {
+	if !c.Registry.credential(src, true) {
+		if id.unlisted() {
+			c.fail(src)
+		}
 		return
 	}
-	defer c.Registry.credential(src.public, false)
+	defer c.Registry.credential(src, false)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Cancelled before the close: a token read cut short is never answered.
@@ -123,6 +136,9 @@ func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyI
 	_ = sc.Close()
 	cancel()
 	d.wg.Wait()
+	if !d.answered.Load() && id.unlisted() {
+		c.fail(src)
+	}
 }
 
 // guard runs f on its own goroutine; a panic closes the connection.
@@ -180,7 +196,8 @@ func (d *doorConn) answer(ch ssh.Channel, command string) {
 	default:
 		reply, exit = d.cfg.Credential.Answer(d.ctx, d.id.caller, d.id.publicKey, command)
 	}
-	if countedRefusal(reply) {
+	d.answered.Store(true)
+	if countedRefusal(reply, d.id.unlisted()) {
 		d.cfg.fail(d.src)
 	}
 	_, _ = ch.Write(reply)

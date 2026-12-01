@@ -204,6 +204,7 @@ func TestPublicFailuresCount(t *testing.T) {
 type door struct {
 	fingerprint string
 	reply       []byte
+	oidc        bool
 }
 
 func (d door) Lookup(fingerprint string) (remotestate.Caller, bool) {
@@ -213,7 +214,7 @@ func (d door) Lookup(fingerprint string) (remotestate.Caller, bool) {
 func (d door) Answer(context.Context, remotestate.Caller, string, string) ([]byte, uint32) {
 	return d.reply, 1
 }
-func (d door) OIDC() bool { return false }
+func (d door) OIDC() bool { return d.oidc }
 func (d door) AnswerOIDC(context.Context, string, remoteproto.DoorCommand, []byte) ([]byte, uint32) {
 	return d.reply, 1
 }
@@ -236,26 +237,45 @@ func (h *Harness) dialDoor(t *testing.T, addr string) (*ssh.Client, error) {
 	return c, err
 }
 
+// doorAnswer runs "read card" on a new door connection and returns its
+// stdout; false when the connection was closed unanswered, which for a listed
+// key never counts (the previous connection may still hold its source's
+// door slot: the server closes before it releases).
+func (h *Harness) doorAnswer(t *testing.T, addr string) ([]byte, bool) {
+	t.Helper()
+	c, err := h.dialDoor(t, addr)
+	if err != nil {
+		return nil, false
+	}
+	defer c.Close()
+	s, err := c.NewSession()
+	if err != nil {
+		return nil, false
+	}
+	var exit *ssh.ExitError
+	out, err := s.Output("read card")
+	if !errors.As(err, &exit) {
+		t.Fatalf("door exec: %q %v", out, err)
+	}
+	return out, true
+}
+
 func TestPublicDoorRefusalsCount(t *testing.T) {
 	for code, counts := range map[string]bool{"invalid_request": true, "oidc_off": true, "invalid_token": true, "forbidden": false, "conflict": false, "unavailable": false} {
 		h := NewHarness(t, nil)
 		sources := h.Public()
 		h.withDoor(refusal(code))
 		addr := serve(t, h.Cfg, nil)
-		for range remotelimit.MaxFailures {
-			c, err := h.dialDoor(t, addr)
-			if err != nil {
-				t.Fatalf("%s: %v", code, err)
+		for answered, tries := 0, 0; answered < remotelimit.MaxFailures; tries++ {
+			if tries > 3*remotelimit.MaxFailures {
+				t.Fatalf("%s: %d of %d connections answered", code, answered, tries)
 			}
-			s, err := c.NewSession()
-			if err != nil {
-				t.Fatalf("%s: %v", code, err)
+			if out, ok := h.doorAnswer(t, addr); ok {
+				if !bytes.Equal(out, refusal(code)) {
+					t.Fatalf("%s: %q", code, out)
+				}
+				answered++
 			}
-			var exit *ssh.ExitError
-			if out, err := s.Output("read card"); !errors.As(err, &exit) || !bytes.Equal(out, refusal(code)) {
-				t.Fatalf("%s: %q %v", code, out, err)
-			}
-			_ = c.Close()
 		}
 		// The failure is recorded before the reply is written.
 		if sources.Allow(loopback) == counts || banner(t, addr) == counts {
@@ -331,22 +351,74 @@ func TestPublicPerSourceUnauthenticated(t *testing.T) {
 	}
 }
 
+// holdDoor opens a door connection and holds it: its session channel opens
+// only once the connection took a credential slot.
+func (h *Harness) holdDoor(t *testing.T, addr string) (*ssh.Client, bool) {
+	t.Helper()
+	c, err := h.dialDoor(t, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.NewSession()
+	return c, err == nil
+}
+
+func TestPublicDoorPerSource(t *testing.T) {
+	h := NewHarness(t, nil)
+	h.withDoor(refusal("forbidden"))
+	h.Public()
+	from := &fromListener{from: netip.MustParseAddr("192.0.2.1")}
+	addr := serve(t, h.Cfg, from)
+	if _, ok := h.holdDoor(t, addr); !ok {
+		t.Fatal("the first door connection refused")
+	}
+	if _, ok := h.holdDoor(t, addr); ok {
+		t.Fatal("a second concurrent door connection from one source was served")
+	}
+	from.Set(netip.MustParseAddr("192.0.2.2"))
+	if _, ok := h.holdDoor(t, addr); !ok {
+		t.Fatal("a door connection from another source refused")
+	}
+}
+
+// An unlisted key with OIDC on proved nothing: each of its door connections
+// counts, whether refused (forbidden, key not listed) or closed for want of
+// its source's door slot. Each is recorded before the client sees the end.
+func TestPublicUnlistedRefusalsCount(t *testing.T) {
+	h := NewHarness(t, nil)
+	sources := h.Public()
+	h.Cfg.Credential = door{reply: refusal("forbidden"), oidc: true}
+	addr := serve(t, h.Cfg, nil)
+	for authed, tries := 0, 0; authed < remotelimit.MaxFailures; tries++ {
+		if tries > 3*remotelimit.MaxFailures {
+			t.Fatalf("%d of %d connections authenticated", authed, tries)
+		}
+		c, err := h.dialDoor(t, addr)
+		if err != nil { // closed before its handshake: not counted
+			continue
+		}
+		authed++
+		if s, err := c.NewSession(); err == nil {
+			if out, _ := s.Output("read card"); !bytes.Equal(out, refusal("forbidden")) {
+				t.Fatalf("answer %q", out)
+			}
+		}
+		_ = c.Close()
+	}
+	if sources.Allow(loopback) || banner(t, addr) {
+		t.Fatal("an unlisted key's refusals did not block its source")
+	}
+}
+
 func TestPublicDoorSlots(t *testing.T) {
 	h := NewHarness(t, nil)
 	h.withDoor(refusal("forbidden"))
 	fleet := h.Cfg
 	h.Public()
-	public, other := serve(t, h.Cfg, nil), serve(t, fleet, nil)
-	// open holds a door connection: its session channel opens only once the
-	// connection took a credential slot.
-	open := func(addr string) (*ssh.Client, bool) {
-		c, err := h.dialDoor(t, addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = c.NewSession()
-		return c, err == nil
-	}
+	// Each public connection from its own source: one source holds one slot.
+	public := serve(t, h.Cfg, &fromListener{from: netip.MustParseAddr("192.0.2.1"), step: true})
+	other := serve(t, fleet, nil)
+	open := func(addr string) (*ssh.Client, bool) { return h.holdDoor(t, addr) }
 	var first *ssh.Client
 	for i := range remotessh.PublicMaxCredentialConns {
 		c, ok := open(public)

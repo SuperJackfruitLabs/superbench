@@ -24,6 +24,7 @@ type Registry struct {
 	publicUnauth int                     // of unauth, the public listener's
 	publicCreds  int                     // of creds, the public listener's
 	sources      map[remotelimit.Key]int // publicUnauth by source; no zero entries
+	doors        map[remotelimit.Key]int // publicCreds by source; no zero entries
 	fullLogged   time.Time               // when the source table was last logged full
 	conns        map[uint64]*conn
 	sessions     map[slot]int // open session channels
@@ -36,7 +37,7 @@ type slot struct {
 }
 
 func NewRegistry() *Registry {
-	return &Registry{conns: map[uint64]*conn{}, sessions: map[slot]int{}, sources: map[remotelimit.Key]int{}}
+	return &Registry{conns: map[uint64]*conn{}, sessions: map[slot]int{}, sources: map[remotelimit.Key]int{}, doors: map[remotelimit.Key]int{}}
 }
 
 // admitConn counts a new connection from src, or refuses it when the
@@ -56,7 +57,7 @@ func (r *Registry) admitConn(src source) bool {
 	r.unauth++
 	if src.public {
 		r.publicUnauth++
-		r.sources[src.key]++
+		bump(r.sources, src.key, 1)
 	}
 	return true
 }
@@ -84,17 +85,22 @@ func (r *Registry) unauthDone(src source) {
 		return
 	}
 	r.publicUnauth--
-	if r.sources[src.key] <= 1 {
-		delete(r.sources, src.key)
+	bump(r.sources, src.key, -1)
+}
+
+// bump adds d to a per-source count, deleting it at zero.
+func bump(m map[remotelimit.Key]int, k remotelimit.Key, d int) {
+	if m[k]+d <= 0 {
+		delete(m, k)
 		return
 	}
-	r.sources[src.key]--
+	m[k] += d
 }
 
 // tableFull logs the public source table full, at most once per fullLogEvery.
 func (r *Registry) tableFull(now time.Time) {
 	r.mu.Lock()
-	due := r.fullLogged.IsZero() || now.Sub(r.fullLogged) >= fullLogEvery || now.Before(r.fullLogged)
+	due := r.fullLogged.IsZero() || now.Sub(r.fullLogged) >= fullLogEvery
 	if due {
 		r.fullLogged = now
 	}
@@ -180,18 +186,20 @@ func (r *Registry) Extend(fingerprint string, c remoteca.Claims, until time.Time
 }
 
 // credential takes (take true) one of the MaxCredentialConns credential
-// slots, for a public connection also one of PublicMaxCredentialConns, or
-// gives them back.
-func (r *Registry) credential(public, take bool) bool {
+// slots, for a public source also one of PublicMaxCredentialConns and of its
+// own PublicMaxCredentialConnsPerSource, or gives them back.
+func (r *Registry) credential(src source, take bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if take && (r.creds >= MaxCredentialConns || public && r.publicCreds >= PublicMaxCredentialConns) {
+	if take && (r.creds >= MaxCredentialConns || src.public &&
+		(r.publicCreds >= PublicMaxCredentialConns || r.doors[src.key] >= PublicMaxCredentialConnsPerSource)) {
 		return false
 	}
 	d := map[bool]int{true: 1, false: -1}[take]
 	r.creds += d
-	if public {
+	if src.public {
 		r.publicCreds += d
+		bump(r.doors, src.key, d)
 	}
 	return true
 }

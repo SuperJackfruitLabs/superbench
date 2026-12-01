@@ -28,11 +28,11 @@ func (h *Harness) public() *remotelimit.Sources {
 	return h.Cfg.Sources
 }
 
-// counts: total, unauth, public unauth, per-source entries, creds, public creds.
-func (r *Registry) counts() [6]int {
+// counts: total, unauth, public unauth, its sources, creds, public creds, their sources.
+func (r *Registry) counts() [7]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return [6]int{r.total, r.unauth, r.publicUnauth, len(r.sources), r.creds, r.publicCreds}
+	return [7]int{r.total, r.unauth, r.publicUnauth, len(r.sources), r.creds, r.publicCreds, len(r.doors)}
 }
 
 func TestPublicConfigNeedsSources(t *testing.T) {
@@ -58,12 +58,12 @@ func TestPublicCountsReleased(t *testing.T) {
 	if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Reg.counts(); got != [6]int{1, 1, 1, 1, 0, 0} {
+	if got := h.Reg.counts(); got != [7]int{1, 1, 1, 1, 0, 0, 0} {
 		t.Fatalf("in the handshake: %v", got)
 	}
 	_ = c.Close()
 	<-done
-	if got := h.Reg.counts(); got != [6]int{} {
+	if got := h.Reg.counts(); got != [7]int{} {
 		t.Fatalf("after an early close: %v", got)
 	}
 
@@ -79,7 +79,7 @@ func TestPublicCountsReleased(t *testing.T) {
 	}
 	panics.Add(^uint64(0)) // the one expected panic
 	h.Lease.SetPanics(false)
-	if got := h.Reg.counts(); got != [6]int{} {
+	if got := h.Reg.counts(); got != [7]int{} {
 		t.Fatalf("after a panic in the handshake: %v", got)
 	}
 
@@ -87,12 +87,12 @@ func TestPublicCountsReleased(t *testing.T) {
 	if _, err := door.NewSession(); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Reg.counts(); got != [6]int{1, 0, 0, 0, 1, 1} {
+	if got := h.Reg.counts(); got != [7]int{1, 0, 0, 0, 1, 1, 1} {
 		t.Fatalf("a door connection: %v", got)
 	}
 	_ = door.Close()
 	<-done
-	if got := h.Reg.counts(); got != [6]int{} {
+	if got := h.Reg.counts(); got != [7]int{} {
 		t.Fatalf("after a door connection: %v", got)
 	}
 
@@ -135,5 +135,31 @@ func TestPublicTableFullLogged(t *testing.T) {
 	gate()
 	if n := strings.Count(logged.String(), "remote public: source table full, refusing new sources\n"); n != 2 || strings.Count(logged.String(), "\n") != 2 {
 		t.Fatalf("log:\n%s", logged.String())
+	}
+}
+
+// An unlisted key's public door connection that ends unanswered (here at the
+// timeout, with no session or no exec) counts; a listed key's does not.
+func TestPublicDoorSilenceCounts(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		h, d := NewCredential(t)
+		sources := h.public()
+		h.Cfg.credentialTimeout = 100 * time.Millisecond
+		if !listed {
+			d.oidc = true
+			clear(d.listed)
+		}
+		for i := range remotelimit.MaxFailures {
+			c, done := h.ConnectCredential(t)
+			if i%2 == 1 {
+				if _, err := c.NewSession(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			<-done
+		}
+		if sources.Allow(h.From) != listed {
+			t.Fatalf("listed %v: blocked %v", listed, !sources.Allow(h.From))
+		}
 	}
 }

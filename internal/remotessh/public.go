@@ -18,6 +18,7 @@ const (
 	PublicMaxUnauthenticated          = 8
 	PublicMaxUnauthenticatedPerSource = 2
 	PublicMaxCredentialConns          = 4
+	PublicMaxCredentialConnsPerSource = 1
 )
 
 // fullLogEvery spaces the source-table-full log line.
@@ -65,12 +66,16 @@ func (c Config) fail(src source) {
 }
 
 // countedRefusal reports whether a door reply is a refusal that counts as a
-// failed authentication: a malformed request, OIDC off, or a token not
-// accepted. Any other refusal (forbidden, conflict, unavailable) does not.
-func countedRefusal(reply []byte) bool {
+// failed authentication: any reply but ok to an unlisted key, which proved
+// nothing; otherwise a malformed request, OIDC off, or a token not accepted.
+// A listed key's other refusals (forbidden, conflict, unavailable) do not.
+func countedRefusal(reply []byte, unlisted bool) bool {
 	var r remoteproto.Response
 	if json.Unmarshal(reply, &r) != nil || r.OK || r.Error == nil {
-		return false
+		return unlisted && !r.OK
+	}
+	if unlisted {
+		return true
 	}
 	switch r.Error.Code {
 	case "invalid_request", "oidc_off", "invalid_token":
