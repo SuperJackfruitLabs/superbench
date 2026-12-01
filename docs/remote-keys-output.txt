@@ -1,0 +1,19 @@
+# Recorded in a disposable systemd container with its own install of this revision
+# (own accounts, /etc, fixed payload policy, sudo rule, unit, socket and loopback fleet port);
+# the staging host's own benchd was not touched. Values are placeholders.
+drill: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+drill: benchd 0.0.5-m4.7e859d8; fleet address <address>; payload uid <uid>; daemon uid <uid>
+drill: workspaces sbkeys-keys, sbkeys-other (Fresh, each with members api and web)
+PASS: with remote_keys off (features ['labels', 'watchers']) the listed key sbkeys-dev is refused as credential@<address>: ssh exit 255, "Permission denied", no reply
+PASS: with remote_keys on (features ['keys', 'labels', 'watchers']) an unlisted key is refused as credential@<address>: ssh exit 255, "Permission denied", no reply; policy show lists sbkeys-dev (drill-key, <fingerprint>) with 2 grants
+PASS: a socket-issued writer on sbkeys-other (lease held by 'drill') has a live `sleep 1800`
+PASS: `ssh credential@<address> read sbkeys-keys` with the listed key: a watcher certificate for b-<bench-id> with a 16-minute window, grant <grant-id>, principal drill-key; `git log -1` works and `touch x` fails "Read-only file system"
+PASS: write with the lease held by 'someone-else' is refused not_holder (bench: remote credential refused: not_holder: the workspace's lease is not held for this principal); with the lease held for 'drill-key', `remote-credential --remote --mode write` gives a writer certificate with a 31-minute window, and `echo x > sbkeys-written.txt` landed in the bench
+PASS: with a `read` answered over the same settings, `ssh -tt credential@…` (exit 255; ssh: PTY allocation request failed on channel 0), `ssh -s credential@… sftp` (exit 255; ssh: subsystem request failed on channel 0) and `-L` (the forwarded connection got no bytes; ssh: channel 1: open failed: administratively prohibited: one session channel only) are refused with no reply
+PASS: release cut the key writer's live `sleep 60` in 0.04s (ssh exit 255, audit end_reason 'fenced'); its certificate is refused afterwards
+PASS: a reload without the key cut its ssh -N in 0.15s (exit 255), watcher in 0.15s (exit 255), writer in 0.14s (exit 255); the watch scope <scope> is gone, both certificates are refused and the key is refused as credential
+drill: audit end_reason of the cut sessions: watcher 'revoked'; writer 'revoked'
+PASS: a reload of a group-writable policy file (mode 0664, the key added back) is refused (bench: invalid_policy: remote policy refused: invalid remote policy file: invalid activation file: group or world writable (remote-policy.json)); policy show is unchanged and the key is still refused
+PASS: the socket-issued writer on sbkeys-other stayed up throughout (6 checks: after the read, after the write, after the refusals, after the release, after the reload, after the refused reload), and its certificate still admits a new session
+PASS: none of the 4 lease tokens appears in 132 captured outputs or the unit's journal (3386 lines)
+DONE: key-list drill passed
