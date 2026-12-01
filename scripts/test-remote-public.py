@@ -323,10 +323,12 @@ class Drill:
         return r.returncode == 0 and r.stdout == "works\n" and BANNER in r.stderr
 
     def closed_before_banner(self, c, address):
-        """ssh -v with c: exit 255 and no server version line. Its last stderr line."""
+        """ssh -v with c: exit 255, the connection accepted then closed or reset, and no server version
+        line. Its last stderr line."""
         r = self.ssh(c, address, "echo ran", verbose=True)
-        assert r.returncode == 255 and BANNER not in r.stderr and "ran" not in r.stdout, \
-            (r.returncode, r.stdout, r.stderr)
+        assert r.returncode == 255 and BANNER not in r.stderr and "ran" not in r.stdout \
+            and "Connection refused" not in r.stderr \
+            and ("Connection closed" in r.stderr or "reset" in r.stderr), (r.returncode, r.stdout, r.stderr)
         return last_line(r.stderr)
 
     def background(self, c, address, command):

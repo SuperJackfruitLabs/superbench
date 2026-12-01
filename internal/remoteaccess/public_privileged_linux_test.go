@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
+	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -141,8 +145,20 @@ func TestInstalledPublicListener(t *testing.T) {
 	closedBeforeBanner := func(when string) {
 		t.Helper()
 		_, errOut, err := door.run(t, cred.User, verbose, "echo ran")
-		if err == nil || strings.Contains(errOut, banner) {
-			t.Fatalf("%s: a good certificate from the blocked source reached the banner: %v\n%s", when, err, errOut)
+		if err == nil || strings.Contains(errOut, banner) || strings.Contains(errOut, "Connection refused") ||
+			!strings.Contains(errOut, "Connection closed") && !strings.Contains(errOut, "reset") {
+			t.Fatalf("%s: a good certificate from the blocked source was not accepted then closed before the banner: %v\n%s", when, err, errOut)
+		}
+		// The same at TCP: the dial is accepted, then EOF or a reset before any byte.
+		d := net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}
+		c, err := d.Dial("tcp", public)
+		if err != nil {
+			t.Fatalf("%s: dial from the blocked source: %v", when, err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		if n, err := c.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+			t.Fatalf("%s: read from the blocked source: %d bytes, %v", when, n, err)
 		}
 	}
 	closedBeforeBanner("attempt 11")
