@@ -181,11 +181,15 @@ func (m Manager) RemoveGrant(c Caller, id string) (remotegrant.Grant, error) {
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
 	}
-	if cached, ok := m.Grants.Get(id); c.Key != "" || c.Issuer != "" || ok && (cached.FromKeyList() || cached.FromIssuer()) {
+	if c.Key != "" || c.Issuer != "" {
 		return remotegrant.Grant{}, ErrForbidden
 	}
+	// Under the lock: a reload or PutIssuer may cache id between check and drop.
 	grantWrites.Lock()
 	defer grantWrites.Unlock()
+	if cached, ok := m.Grants.Get(id); ok && (cached.FromKeyList() || cached.FromIssuer()) {
+		return remotegrant.Grant{}, ErrForbidden
+	}
 	var g remotegrant.Grant
 	removed := false
 	err := m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {

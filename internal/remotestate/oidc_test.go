@@ -117,14 +117,24 @@ func TestOIDCIdentityRefusals(t *testing.T) {
 	issuers(t, f)
 	tampered := f.earned(t, acmeRule, "acme:alice", "read bench", 15)
 	tampered.Scope = "label:board=a"
-	for name, gs := range map[string][]remotegrant.Grant{
-		"other issuer":    {f.earned(t, otherRule, "acme:alice", "read bench", 15)},
-		"other principal": {f.earned(t, acmeRule, "acme:bob", "read bench", 15)},
-		"tampered":        {tampered},
-		"expired":         {f.earned(t, acmeRule, "acme:alice", "read bench", 0)},
-		"operator":        {{ID: "x", Principal: "acme:alice", Scope: "label:board=a", Mode: "read", CreatedBy: "operator:0"}},
+	alice := func(gs ...remotegrant.Grant) OIDCIdentity {
+		return OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: gs}
+	}
+	for name, id := range map[string]OIDCIdentity{
+		"other issuer":       alice(f.earned(t, otherRule, "acme:alice", "read bench", 15)),
+		"other principal":    alice(f.earned(t, acmeRule, "acme:bob", "read bench", 15)),
+		"tampered":           alice(tampered),
+		"expired":            alice(f.earned(t, acmeRule, "acme:alice", "read bench", 0)),
+		"operator":           alice(remotegrant.Grant{ID: "x", Principal: "acme:alice", Scope: "label:board=a", Mode: "read", CreatedBy: "operator:0"}),
+		"read too long":      alice(f.earned(t, acmeRule, "acme:alice", "read bench", 16)),
+		"write too long":     alice(f.earned(t, acmeRule, "acme:alice", "write bench", 31)),
+		"mode":               alice(f.earned(t, acmeRule, "acme:alice", "admin bench", 15)),
+		"unprefixed":         {Issuer: "acme", Principal: "alice"},
+		"other prefix":       {Issuer: "acme", Principal: "other:alice"},
+		"empty subject":      {Issuer: "acme", Principal: "acme:"},
+		"issuer is a prefix": {Issuer: "acm", Principal: "acme:alice"},
 	} {
-		if _, err := f.m.OIDCWatchGrant(OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: gs}, "card"); !errors.Is(err, ErrForbidden) {
+		if _, err := f.m.OIDCWatchGrant(id, "card"); !errors.Is(err, ErrForbidden) {
 			t.Fatal(name, err)
 		}
 		if n := len(f.m.Grants.All()); n != 0 {
@@ -143,7 +153,7 @@ func TestOIDCIdentityRefusals(t *testing.T) {
 
 func TestOIDCWriterNeedsHolder(t *testing.T) {
 	write := func(f *fixture, principal, grant string) (Grant, error) {
-		id := OIDCIdentity{Issuer: "acme", Principal: principal, Grants: []remotegrant.Grant{f.earned(t, acmeRule, principal, grant, 30)}}
+		id := OIDCIdentity{Issuer: "acme", Principal: principal, Grants: []remotegrant.Grant{f.earned(t, acmeRule, principal, grant, 15)}}
 		return f.m.OIDCWriterGrant(context.Background(), id, "card")
 	}
 	for name, tc := range map[string]struct {
@@ -237,5 +247,33 @@ func TestReloadDropsIssuerGrants(t *testing.T) {
 	}
 	if all := f.m.Grants.All(); len(all) != 1 || all[0].ID != op.ID {
 		t.Fatal("issuer grants cached with remote_oidc off", all)
+	}
+}
+
+// Issuance chooses only this token's grants and the operator's: a grant cached
+// from an earlier token, whose claims may no longer match, is never chosen.
+// Its certificate still admits on its own grant ID.
+func TestOIDCIssuanceUsesOnlyThisToken(t *testing.T) {
+	f := newFixture(t)
+	issuers(t, f)
+	f.hold(t, "acme:alice")
+	none := OIDCIdentity{Issuer: "acme", Principal: "acme:alice"}
+	read, write := f.earned(t, acmeRule, "acme:alice", "read bench", 15), f.earned(t, acmeRule, "acme:alice", "write bench", 30)
+	w, err := f.m.OIDCWatchGrant(OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: []remotegrant.Grant{read, write}}, "card")
+	if err != nil || w.Claims.GrantID != read.ID {
+		t.Fatal("token 1", w, err)
+	}
+	if _, err := f.m.OIDCWatchGrant(none, "card"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("token 2 watched with token 1's grant", err)
+	}
+	if _, err := f.m.OIDCWriterGrant(context.Background(), none, "card"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("token 2 wrote with token 1's grant", err)
+	}
+	if _, err := f.m.Admit(w.Claims); err != nil {
+		t.Fatal("token 1's certificate refused", err)
+	}
+	op := f.add(t, operator, "acme:alice", "", "card", time.Time{})
+	if w, err := f.m.OIDCWatchGrant(none, "card"); err != nil || w.Claims.GrantID != op.ID {
+		t.Fatal("token 2 with an operator grant", w, err)
 	}
 }

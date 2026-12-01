@@ -65,13 +65,13 @@ func (m Manager) issuerRules(p remotepolicy.Policy) map[string]bool {
 }
 
 // keyWrite is the write grant that lets principal write b: lowest ID first
-// among those c owns. ok is false when there is none.
-func (m Manager) keyWrite(c Caller, b *model.Bench, principal string) (remotegrant.Grant, bool) {
+// among those usable. ok is false when there is none.
+func (m Manager) keyWrite(usable func(remotegrant.Grant) bool, b *model.Bench, principal string) (remotegrant.Grant, bool) {
 	now, p := m.now(), m.policy()
 	var best remotegrant.Grant
 	ok := false
 	for _, g := range m.Grants.All() {
-		if c.owns(g) && g.Covers(grantBench(b), principal, remotegrant.ModeWrite, now, p) && (!ok || g.ID < best.ID) {
+		if usable(g) && g.Covers(grantBench(b), principal, remotegrant.ModeWrite, now, p) && (!ok || g.ID < best.ID) {
 			best, ok = g, true
 		}
 	}
@@ -96,7 +96,7 @@ func (m Manager) KeyWriterGrant(ctx context.Context, c Caller, key string) (Gran
 		return nil
 	}
 	return m.grant(ctx, key, holder, func(b *model.Bench) (remoteca.Claims, error) {
-		g, ok := m.keyWrite(c, b, c.Principal)
+		g, ok := m.keyWrite(c.owns, b, c.Principal)
 		if !ok {
 			return remoteca.Claims{}, ErrForbidden
 		}
