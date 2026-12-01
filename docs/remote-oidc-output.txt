@@ -1,0 +1,19 @@
+# Recorded in a disposable systemd container with its own install of this revision
+# (own accounts, /etc, fixed payload policy, sudo rule, unit, socket and loopback fleet port);
+# the staging host's own benchd was not touched. The issuer is the drill itself, with an inline
+# key set. Values are placeholders; no token or private key is printed.
+drill: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+drill: OpenSSL 3.5.5 27 Jan 2026 (Library: OpenSSL 3.5.5 27 Jan 2026)
+drill: benchd 0.0.5-m5.5be2302; fleet address <address>; payload uid <uid>; daemon uid <uid>
+drill: workspaces sboidc-oidc (label drill=sboidc-oidc) and sboidc-other (no label), Fresh, each with members api and web
+drill: features ['labels', 'oidc', 'watchers']; policy show: issuer drill (https://issuer.drill.example), audience https://h-0d1e5a.hosts.example, jwks 'inline (1 keys)', max_token_seconds 900, 2 rules (sub alice: read+write label:drill=sboidc-oidc; sub bob: read label:drill=sboidc-oidc); no key list
+PASS: `ssh credential@<address> oidc read sboidc-oidc < token` (sub alice) with an unlisted key: a watcher certificate for b-<bench-id> with a 16-minute window, principal drill:alice, grant <grant-id>; `git log -1` works and `touch x` fails "Read-only file system"; the same for sboidc-other, which has no label, is refused forbidden "no grant covers this workspace for this key"
+PASS: the same token again, through `remote-credential --remote --id-token-file -`, is refused (bench: remote credential refused: invalid_token: token not accepted) and no certificate is written
+PASS: tokens for sub alice that are otherwise good are refused: another host's audience: invalid_token "token not accepted"; expired 5 minutes ago: invalid_token "token not accepted"; signed by an untrusted key under the same kid: invalid_token "token not accepted"
+PASS: with the lease held for 'drill:alice' over the socket, `remote-credential --remote --mode write --id-token-file -` gives a writer certificate with a 31-minute window, grant <grant-id>, and `echo x > sboidc-written.txt` landed in the bench
+PASS: removing the rule for sub alice and `remote-policy reload` cut her ssh -N in 0.53s (exit 255), watcher in 0.53s (exit 255), writer in 0.52s (exit 255); the watch scope <scope> is gone, both certificates are refused and a fresh token is refused forbidden "no grant covers this workspace for this key"; bob's watcher under the other rule is still up 2s later
+drill: audit end_reason of the cut sessions: watcher 'revoked'; writer 'revoked'
+PASS: with remote_oidc off (restart; features ['labels', 'watchers']) an unlisted key running `oidc read sboidc-oidc` is refused as credential@<address>: ssh exit 255, "Permission denied", no reply
+drill: journal lines `remote oidc credential:` 3; `remote oidc refused:` drill forbidden, - replayed, - audience, - expired, - signature, drill forbidden
+PASS: none of the 9 tokens' signature segments, nor any of the 10 tokens and lease tokens, appears in the unit's journal (1775 lines) or in 98 captured outputs
+DONE: OIDC drill passed
