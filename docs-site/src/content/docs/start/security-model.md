@@ -72,10 +72,16 @@ sudo, and a sudo caller cannot select another policy. See
 - **Direct local commands bypass the socket's uid policy.** A `bench` command run without
   `--socket` on the daemon's state does not go through the socket's operator and reader checks. It
   is bounded only by the state directory being 0700 and owned by the daemon account.
+- **The public listener limits failures per source, and that is all it does.** With
+  `remote_access_public` on, 10 failed authentications within 10 minutes from one IPv4 address (or
+  one IPv6 /64) block it for 10 minutes, and the public side has its own, smaller connection caps
+  inside the host-wide ones. This does not stop an attack spread over many addresses, and people
+  sharing one IPv4 address can block each other. Run it behind your own firewall. See
+  [Remote access](/concepts/remote-access/#public-listener).
 - **Remote sessions are not isolation of untrusted code.** A session sees only its bench, but a
   supervised run on the same host can still reach a live session through `/proc` and ptrace, and
   same-user abstract sockets and loopback are shared with writer sessions. A watcher's session has
-  its own network namespace and no Unix socket that can reach a name, so it reaches no local service. There is no connection cap or rate limit yet.
+  its own network namespace and no Unix socket that can reach a name, so it reaches no local service. The fleet listener has no per-source limit.
 - **Cooperative leases do not fence anything.** A shell or editor opened after `bench lease` is
   outside SuperBench's control. Only `run` and `setup` create supervised scopes.
 - **No automatic lease expiry.** A crashed holder keeps its lease until someone inspects it.

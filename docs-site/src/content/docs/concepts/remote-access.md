@@ -18,6 +18,8 @@ file) turn on the door; `remote_watchers`, `remote_keys` and `remote_oidc` are f
 | --- | --- |
 | `remote_access` | `true` starts the fleet listener. It requires `fresh_payload`, and the file is refused without it. |
 | `remote_fleet_address` | The one address the listener binds, as an IP and port in the string form `"ADDRESS:PORT"`. A wildcard address, a zero port or a zone is refused. It is required with `remote_access` and refused without it. |
+| `remote_access_public` | `true` starts a second, public listener beside the fleet one ([Public listener](#public-listener)). It requires `remote_access` and `remote_public_address`. |
+| `remote_public_address` | The public listener's address, in the same `"ADDRESS:PORT"` form and with the same rules as the fleet address: a specific IP, never a wildcard, a nonzero port, no zone. It must differ from the fleet address, including that address in its IPv4-mapped form. It is required with `remote_access_public` and refused without it. |
 
 With remote access on, `benchd` checks four requirements at start, before it opens the CA, the
 host key or the listener, and **exits** if one is missing, naming it:
@@ -630,10 +632,10 @@ under the key list or under operator grants are untouched.
   expire by the clock.
 - **Issuer grants are dropped on restart.** They live in memory only, with the certificate. After a
   restart, certificates already issued stop admitting new sessions, and the caller asks again.
-- **No per-source limit yet.** An unlisted key can hold one of the 8 door slots for up to 30 seconds
-  without presenting anything, so a caller that can reach the listener can crowd out the door
-  (listed keys' `read` and `write` too) until per-source limits arrive. The listener stays on the
-  fleet address; do not expose it more widely.
+- **The door's slots can be crowded out.** An unlisted key can hold one of the 8 door slots for up
+  to 30 seconds without presenting anything. On the fleet listener, a caller that can reach it can
+  crowd out the door (listed keys' `read` and `write` too); keep it on the fleet network. The public
+  listener has per-source limits and its own door cap ([Public listener](#public-listener)).
 - **With `remote_oidc` on and an issuer configured, any key reaches the door's `oidc` command,**
   even when no rule or grant gives anybody anything: it can hold a slot (8 at most, 30 seconds
   each) and, with a made-up `kid`, cause at most one key-set fetch per issuer every 30 seconds.
@@ -642,6 +644,80 @@ under the key list or under operator grants are untouched.
 - benchd checks no claim beyond those named here: an entitlement claim, say, is checked only if a
   rule's `match` names it. Whoever can write the policy file, or controls the issuer's signing keys,
   decides who gets in.
+
+## Public listener
+
+A second listener, off by default, for callers that are not on the fleet network. Set
+`remote_access_public` to `true` and `remote_public_address` to a specific `"ADDRESS:PORT"`. Public
+requires `remote_access`, and the address requires public. Put it behind your own firewall: the
+per-source limits below slow a guesser, they do not replace a firewall.
+
+Both listeners are the same door. They speak the same protocol under the same rules and share one
+CA, one host key, one set of grants and one set of leases. A certificate issued through either
+listener works on both. Releasing, stopping or renewing a lease cuts writer sessions on both.
+`benchd` logs `remote access: public listener on <addr>, host key <fp>` at start.
+
+With public off there is one listener, no source table, and the fleet listener is unchanged.
+
+### Per-source limit
+
+Only the public listener has it. A source is the full IPv4 address (an IPv4-mapped address is
+unmapped first), or the /64 prefix of an IPv6 address.
+
+- **10 failed authentications within 10 minutes block the source for 10 minutes.** A blocked
+  source's connection is accepted and closed before any SSH bytes are sent.
+- **A success never resets the count.** A source that fails 10 times and then succeeds once is still
+  blocked on its next try inside the window.
+- **Failures are:**
+  - any failed handshake or authentication, including a scanner that connects and closes, or a
+    client that offers wrong keys;
+  - a door reply of `invalid_request`, `oidc_off` or `invalid_token` for a listed key;
+  - any refusal, and any connection that ends without a reply, for a key that is not listed (only
+    possible with `remote_oidc` on);
+  - a door-cap refusal for an unlisted key.
+- **People who share one IPv4 address can block each other.** One bad client behind a shared
+  address blocks the others on it for 10 minutes.
+
+`benchd` logs `remote public: blocked <source> for 10m after 10 failed authentications` once per
+block. Nothing is logged per failure.
+
+### The source table
+
+The table holds up to 4096 sources. When it is full, the oldest unblocked source is dropped. A new
+source is refused only when every entry is blocked; `benchd` then logs `remote public: source table
+full, refusing new sources`, at most once a minute. **A per-source limit cannot stop an attack spread
+over many addresses.** It bounds what one source, or one /64, can do.
+
+### Caps
+
+The public listener's caps sit inside the host-wide ones:
+
+| Cap | Public | Host-wide |
+| --- | --- | --- |
+| Unauthenticated connections | 8 | 16 |
+| Unauthenticated connections per source | 2 | |
+| Credential-door connections | 4 | 8 |
+| Door connections per source | 1 | |
+
+So the fleet listener always keeps 8 unauthenticated slots and 4 door slots, whatever the public
+side is doing. The per-workspace session caps (8 writer, 8 watcher) and the 64-connection total stay
+host-wide.
+
+### If it fails
+
+If the public listener cannot bind or stops, `benchd` logs `remote access: public listener stopped:
+<err>`. The fleet listener and `benchd` keep running, and `public` leaves `features`. It is not
+retried until `benchd` restarts. A fleet listener failure still stops `benchd`.
+
+### Status
+
+`bench workspace remote-status` and the certificate replies gain an optional `public_address`, and
+the feature `public` while the public listener is serving. `address` stays the fleet address.
+
+### Proof
+
+The drill is `scripts/test-remote-public.py`; its recorded output is
+`docs/remote-public-output.txt`.
 
 ## Known limits
 
@@ -653,9 +729,10 @@ These are documented follow-ups, not built:
   with the payload account's other processes on the host. A watcher's session does not: it has its
   own network namespace and no Unix socket that can reach a name. A writer is not kept from a Unix socket
   file it can open, such as one under `/run`.
-- There is no per-bench connection cap and no per-source limit or rate limiting before
-  authentication. The only rate limit is the OIDC per-principal cap (32 live tokens per principal,
-  that is per token lifetime), which applies after a token verifies. The listener serves the fleet address only; these are needed before a public one.
+- There is no per-bench connection cap. The fleet listener has no per-source limit or rate limiting
+  before authentication; the public listener has one ([Public listener](#public-listener)). The
+  only other rate limit is the OIDC per-principal cap (32 live tokens per principal, that is per
+  token lifetime), which applies after a token verifies.
 - Session limits are not configurable yet. A bench takes at most 8 writer sessions at once, a fixed
   number, and at most 8 watcher sessions, counted separately, and a session has no wall-clock limit. Only the certificate bounds a connection (30 minutes for a
   writer, 15 for a watcher), and renewal extends it: without bound for a writer, and for a watcher
@@ -667,10 +744,10 @@ These are documented follow-ups, not built:
 
 ## Not built yet
 
-The public listener, per-source limits, and the harness wiring that asks for certificates
+The harness wiring that asks for certificates
 automatically. A suite coordinator can ask through its node; the harness wiring ships in its own
 release. A caller without access to the Unix socket needs a key in the operator key list or a token
 from a trusted OIDC issuer: there is no other way in from the network. A writer certificate over the
 socket needs the lease token. A watcher certificate over the socket is issued only to an operator
 or a suite coordinator: a coordinator only under grants it made, and a uid in `--reader-uids` (which
-stays local-only status) cannot watch. `remote_access_public` is refused as unknown.
+stays local-only status) cannot watch.
