@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,5 +131,79 @@ func TestRemoteCredentialRefusesBadFlags(t *testing.T) {
 		if _, err := os.Stat(argv); err == nil {
 			t.Fatalf("%s: ssh ran", name)
 		}
+	}
+}
+
+const testToken = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl"
+
+func tokenFile(t *testing.T, dir string, mode os.FileMode, body string) string {
+	p := filepath.Join(dir, "tok")
+	os.WriteFile(p, []byte(body), mode)
+	os.Chmod(p, mode)
+	return p
+}
+
+func oidcRun(t *testing.T, dir, tok string, extra ...string) (string, error) {
+	args := append([]string{"--remote", "h:22", "--identity", identity(t, dir), "--known-hosts", filepath.Join(dir, "kh"), "--id-token-file", tok}, append(extra, "card")...)
+	var out, errb bytes.Buffer
+	err := Run(context.Background(), "remote-credential", args, &out, &errb)
+	return out.String() + errb.String(), err
+}
+
+func TestIDTokenFileNeedsRemote(t *testing.T) {
+	if err := Run(context.Background(), "remote-credential", []string{"--socket", "/x", "--public-key", "/p", "--id-token-file", "/t", "card"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "need --remote") {
+		t.Fatal(err)
+	}
+}
+
+func TestIDTokenFileModeRefused(t *testing.T) {
+	dir, argv := fakeSSH(t, door("read"), "0")
+	for _, mode := range []os.FileMode{0644, 0640, 0604, 0660} {
+		_, err := oidcRun(t, dir, tokenFile(t, dir, mode, testToken))
+		if err == nil || !strings.Contains(err.Error(), "must not be readable by others (chmod 600)") || strings.Contains(err.Error(), testToken) {
+			t.Fatalf("%v: err = %v", mode, err)
+		}
+	}
+	if _, err := os.Stat(argv); err == nil {
+		t.Fatal("ssh ran")
+	}
+}
+
+func TestIDTokenOnStdinNotArgv(t *testing.T) {
+	for _, viaStdin := range []bool{false, true} {
+		reply := door("write")
+		reply["operation"] = remoteproto.OperationOIDCCredential
+		dir, argv := fakeSSH(t, reply, "0")
+		got := filepath.Join(dir, "stdin")
+		t.Setenv("FAKE_SSH_STDIN", got)
+		tok := tokenFile(t, dir, 0600, testToken+"\n")
+		if viaStdin {
+			tok, cliStdin = "-", strings.NewReader(testToken+"\n")
+			t.Cleanup(func() { cliStdin = os.Stdin })
+		}
+		out, err := oidcRun(t, dir, tok, "--mode", "write")
+		if err != nil {
+			t.Fatal(err, out)
+		}
+		raw, _ := os.ReadFile(argv)
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if strings.Contains(string(raw)+out, testToken) || lines[0] != "-T" || strings.Join(lines[len(lines)-4:], " ") != "-- oidc write card" {
+			t.Fatalf("argv or output wrong:\n%s", raw)
+		}
+		if in, _ := os.ReadFile(got); string(in) != testToken+"\n" || !strings.Contains(out, `"mode":"write"`) {
+			t.Fatalf("stdin = %q, reply = %s", in, out)
+		}
+	}
+}
+
+func TestIDTokenTooLarge(t *testing.T) {
+	dir, _ := fakeSSH(t, door("read"), "0")
+	for _, body := range []string{strings.Repeat("a", 8<<10+1), "\n"} {
+		if _, err := oidcRun(t, dir, tokenFile(t, dir, 0600, body)); err == nil || strings.Contains(err.Error(), "aaaa") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if out, err := oidcRun(t, dir, tokenFile(t, dir, 0600, strings.Repeat("a", 8<<10))); err != nil {
+		t.Fatal("exactly 8 KiB refused:", err, out)
 	}
 }

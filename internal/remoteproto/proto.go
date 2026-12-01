@@ -522,13 +522,18 @@ func ParseResponse(raw []byte, status int, operation string) (json.RawMessage, e
 // exit status carries no information the envelope does not.
 func ParseKeyCredentialReply(raw []byte) (KeyCredential, error) {
 	var c KeyCredential
-	result, err := ParseResponse(raw, http.StatusOK, OperationKeyCredential)
-	if err != nil {
+	err := ErrResponse
+	// An OIDC request is answered with the same shape under its own name.
+	for _, op := range []string{OperationKeyCredential, OperationOIDCCredential} {
+		result, perr := ParseResponse(raw, http.StatusOK, op)
+		if perr == nil {
+			return c, Decode(result, &c)
+		}
 		// Not a success envelope: it is either a refusal or malformed.
-		_, err = ParseResponse(raw, http.StatusServiceUnavailable, OperationKeyCredential)
-		return c, err
+		if _, err = ParseResponse(raw, http.StatusServiceUnavailable, op); !errors.Is(err, ErrResponse) {
+			return c, err
+		}
 	}
-	err = Decode(result, &c)
 	return c, err
 }
 
