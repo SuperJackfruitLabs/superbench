@@ -201,10 +201,12 @@ func TestReloadDropsIssuerGrants(t *testing.T) {
 	f.hold(t, "acme:alice")
 	read := f.earned(t, acmeRule, "acme:alice", "read bench", 15)
 	write := f.earned(t, acmeRule, "acme:alice", "write bench", 30)
-	kept := f.earned(t, acmeRule2, "acme:alice", "read bench", 15)
+	// kept ends first, so the watch names read: equal lifetimes tie on the
+	// grant ID, which hashes the fixture's random bench ID.
+	kept := f.earned(t, acmeRule2, "acme:alice", "read bench", 10)
 	w, err := f.m.OIDCWatchGrant(OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: []remotegrant.Grant{read, write, kept}}, "card")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || w.Claims.GrantID != read.ID {
+		t.Fatal("watch did not name the removed rule's grant", w, err)
 	}
 	wr, err := f.m.OIDCWriterGrant(context.Background(), OIDCIdentity{Issuer: "acme", Principal: "acme:alice", Grants: []remotegrant.Grant{write}}, "card")
 	if err != nil {
