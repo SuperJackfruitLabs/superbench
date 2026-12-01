@@ -19,11 +19,22 @@ import (
 // writeKeyPolicy lists each named client as itself, reading and writing board=brd_1.
 func writeKeyPolicy(t *testing.T, path string, keys map[string]client, names ...string) {
 	t.Helper()
+	writePolicy(t, path, keys, "", names...)
+}
+
+// writePolicy is writeKeyPolicy beside issuers, the members of a JSON array
+// ("" for no issuers field).
+func writePolicy(t *testing.T, path string, keys map[string]client, issuers string, names ...string) {
+	t.Helper()
 	var entries []string
 	for _, name := range names {
 		entries = append(entries, `{"name":"`+name+`","principal":"`+name+`","public_key":"`+keys[name].authorized+`","grants":[{"mode":"read","scope":"label:board=brd_1"},{"mode":"write","scope":"label:board=brd_1"}]}`)
 	}
-	raw := `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[` + strings.Join(entries, ",") + `]}`
+	raw := `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[` + strings.Join(entries, ",") + `]`
+	if issuers != "" {
+		raw += `,"issuers":[` + issuers + `]`
+	}
+	raw += "}"
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,10 +44,16 @@ func writeKeyPolicy(t *testing.T, path string, keys map[string]client, names ...
 // and bob, read without the root-ownership checks a test user cannot meet.
 func keysFixture(t *testing.T, on activation.Switches, benches ...string) (*fixture, map[string]client, string) {
 	t.Helper()
+	return policyFixture(t, on, "", benches...)
+}
+
+// policyFixture is keysFixture with issuers in the policy too.
+func policyFixture(t *testing.T, on activation.Switches, issuers string, benches ...string) (*fixture, map[string]client, string) {
+	t.Helper()
 	requireStock(t)
 	keys := map[string]client{"alice": newClient(t), "bob": newClient(t)}
 	path := filepath.Join(t.TempDir(), "remote-policy.json")
-	writeKeyPolicy(t, path, keys, "alice", "bob")
+	writePolicy(t, path, keys, issuers, "alice", "bob")
 	usePolicy(t, path)
 	real := loadPolicy
 	loadPolicy = func(path string) (remotepolicy.Policy, error) {

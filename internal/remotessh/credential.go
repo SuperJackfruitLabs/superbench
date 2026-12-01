@@ -2,6 +2,7 @@ package remotessh
 
 import (
 	"context"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -13,9 +14,10 @@ import (
 )
 
 const (
-	// CredentialUser is the user a listed key asks for one certificate as; it
-	// never reaches a bench. At most MaxCredentialConns are open (inside
-	// MaxConnections), each for CredentialTimeout from its handshake's end.
+	// CredentialUser is the user a listed key, or with OIDC on any plain key,
+	// asks for one certificate as; it never reaches a bench. At most
+	// MaxCredentialConns are open (inside MaxConnections), each for
+	// CredentialTimeout from its handshake's end.
 	CredentialUser     = remoteproto.DoorUser
 	MaxCredentialConns = 8
 	CredentialTimeout  = 30 * time.Second
@@ -25,14 +27,19 @@ const (
 )
 
 // CredentialDoor is the key list and its answer: remotestate.Manager names
-// listed keys, remoteapi.Handler answers their one request.
+// listed keys, remoteapi.Handler answers their one request. OIDC reports
+// whether remote_oidc is on with an issuer configured: then an unlisted key
+// authenticates too, and any key may ask AnswerOIDC with a token on stdin.
 type CredentialDoor interface {
 	Lookup(fingerprint string) (remotestate.Caller, bool)
 	Answer(ctx context.Context, c remotestate.Caller, publicKey, command string) ([]byte, uint32)
+	OIDC() bool
+	AnswerOIDC(ctx context.Context, publicKey string, cmd remoteproto.DoorCommand, token []byte) ([]byte, uint32)
 }
 
-// keyIdentity is what a listed key's authentication proved: the caller the
-// key list named, and the key itself (authorized_keys form, no comment).
+// keyIdentity is what a key's authentication proved: the caller the key
+// list named (zero for an unlisted key, admitted for OIDC only), and the key
+// itself (authorized_keys form, no comment).
 type keyIdentity struct {
 	caller                 remotestate.Caller
 	fingerprint, publicKey string
@@ -48,25 +55,32 @@ func (c Config) credentialWait() time.Duration {
 }
 
 // listedKey authenticates the credential user: a plain key the key list
-// names, never a certificate, and never with the door off.
+// names, or with OIDC on any plain key, never a certificate, and never with
+// the door off.
 func (c Config) listedKey(key ssh.PublicKey) (*ssh.Permissions, error) {
 	id := &keyIdentity{fingerprint: ssh.FingerprintSHA256(key), publicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}
 	if _, cert := key.(*ssh.Certificate); cert || c.Credential == nil {
 		return nil, errRefused
 	}
-	var ok bool
-	if id.caller, ok = c.Credential.Lookup(id.fingerprint); !ok {
+	caller, ok := c.Credential.Lookup(id.fingerprint)
+	if ok {
+		id.caller = caller
+	} else if !c.Credential.OIDC() {
 		return nil, errRefused
 	}
 	return &ssh.Permissions{ExtraData: map[any]any{keyIdentityKey{}: id}}, nil
 }
 
-// stillListed looks the key up again: a reload may have removed or changed it.
+// stillListed looks the key up again: a reload may have removed or changed
+// it, or, for an unlisted key, turned OIDC off.
 func (c Config) stillListed(id *keyIdentity) bool {
-	caller, ok := remotestate.Caller{}, false
-	if c.Credential != nil {
-		caller, ok = c.Credential.Lookup(id.fingerprint)
+	switch {
+	case c.Credential == nil:
+		return false
+	case id.caller == remotestate.Caller{}:
+		return c.Credential.OIDC()
 	}
+	caller, ok := c.Credential.Lookup(id.fingerprint)
 	return ok && caller == id.caller
 }
 
@@ -88,9 +102,10 @@ func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyI
 		return
 	}
 	defer c.Registry.credential(false)
-	defer time.AfterFunc(c.credentialWait(), func() { _ = sc.Close() }).Stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Cancelled before the close: a token read cut short is never answered.
+	defer time.AfterFunc(c.credentialWait(), func() { cancel(); _ = sc.Close() }).Stop()
 	d := &doorConn{cfg: c, sc: sc, id: id, ctx: ctx}
 	d.guard(func() { ssh.DiscardRequests(reqs) })
 	opened := false
@@ -144,9 +159,22 @@ func (d *doorConn) requests(ch ssh.Channel, reqs <-chan *ssh.Request) {
 // answer asks the door, unless the key list no longer names this key as its
 // caller, writes the reply to stdout, sends exit-status and closes the
 // channel, then the connection once the client left or leaveGrace passed.
+// With OIDC on, an oidc command's token is stdin up to EOF: at most
+// MaxDoorToken bytes, one more is answered at once (too long). Anything else
+// goes to Answer without reading stdin, which refuses an unlisted key.
 func (d *doorConn) answer(ch ssh.Channel, command string) {
 	reply, exit := []byte(nil), uint32(1)
-	if d.cfg.stillListed(d.id) {
+	cmd, err := remoteproto.ParseDoorCommand(command)
+	switch {
+	case !d.cfg.stillListed(d.id):
+	case err == nil && cmd.OIDC && d.cfg.Credential.OIDC():
+		token, _ := io.ReadAll(io.LimitReader(ch, remoteproto.MaxDoorToken+1))
+		if d.ctx.Err() != nil { // CredentialTimeout passed before EOF
+			_ = d.sc.Close()
+			return
+		}
+		reply, exit = d.cfg.Credential.AnswerOIDC(d.ctx, d.id.publicKey, cmd, token)
+	default:
 		reply, exit = d.cfg.Credential.Answer(d.ctx, d.id.caller, d.id.publicKey, command)
 	}
 	_, _ = ch.Write(reply)

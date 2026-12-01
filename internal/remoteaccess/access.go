@@ -20,6 +20,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
@@ -33,9 +34,9 @@ var (
 	ErrServing = errors.New("remote access is already serving")
 )
 
-// policyPath is the remote policy New reads when remote_watchers or
-// remote_keys is on (F8), and policy_reload re-reads; tests point it
-// elsewhere.
+// policyPath is the remote policy New reads when remote_watchers,
+// remote_keys or remote_oidc is on (F8), and policy_reload re-reads; tests
+// point it elsewhere.
 var policyPath = remotepolicy.FixedPath
 
 // loadPolicy reads the policy with the installed file's checks; only
@@ -50,13 +51,18 @@ type Access struct {
 	operators, readers map[uint32]bool
 	watchers           bool                // remote_watchers
 	keys               bool                // remote_keys
-	policy             remotepolicy.Policy // read by New only when watchers or keys is on
+	oidc               bool                // remote_oidc
+	policy             remotepolicy.Policy // read by New only when watchers, keys or oidc is on
 	registry           *remotessh.Registry
 	launcher           remotessh.Launcher
 	scopes             remotestate.Scopes // nil means the host's cgroups
 	listener           net.Listener       // tests only: a pre-bound listener
 	now                func() time.Time   // tests only: the certificate clock
 	host               *host              // tests only: nil means the installed host
+	// verifier and jwks exist only with remote_oidc on: one of each for the
+	// process's life, so a reload keeps the replay set and the fetched keys.
+	verifier *remoteoidc.Verifier
+	jwks     *remoteoidc.Source
 
 	mu        sync.Mutex
 	serving   bool
@@ -66,9 +72,10 @@ type Access struct {
 
 // New binds remote access to the store and the fleet address. It refuses
 // unless activation enables remote_access with fresh_payload and an address.
-// With remote_watchers or remote_keys on it reads the remote policy, and
-// refuses one that does not load; otherwise it opens no file, and never a
-// key or socket.
+// With remote_watchers, remote_keys or remote_oidc on it reads the remote
+// policy, and refuses one that does not load or whose inline key set does not
+// parse; otherwise it opens no file, and never a key or socket. With
+// remote_oidc on it makes the token verifier, which fetches nothing yet.
 func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool) (*Access, error) {
 	switch {
 	case !s.RemoteAccess:
@@ -78,15 +85,32 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	case !s.RemoteFleetAddress.IsValid():
 		return nil, errors.Join(ErrOff, errors.New("remote_access requires remote_fleet_address"))
 	}
-	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, keys: s.RemoteKeys, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
-	if a.watchers || a.keys {
-		p, err := loadPolicy(policyPath)
+	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, keys: s.RemoteKeys, oidc: s.RemoteOIDC, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
+	if a.watchers || a.keys || a.oidc {
+		p, err := readPolicy()
 		if err != nil {
 			return nil, err
 		}
 		a.policy = p
 	}
+	if a.oidc {
+		a.jwks = &remoteoidc.Source{}
+		a.jwks.Retain(a.policy)
+		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
+	}
 	return a, nil
+}
+
+// readPolicy loads the policy file and checks its inline key sets.
+func readPolicy() (remotepolicy.Policy, error) {
+	p, err := loadPolicy(policyPath)
+	if err == nil {
+		err = remoteoidc.CheckPolicy(p)
+	}
+	if err != nil {
+		return remotepolicy.Policy{}, err
+	}
+	return p, nil
 }
 
 // Serve opens the CA and host key under <state>/remote, fences every watch
@@ -176,8 +200,13 @@ func (a *Access) Serve(ctx context.Context) error {
 		cfg.Watch = state
 	}
 	if a.keys {
-		cfg.Credential = door{state, api}
 		log.Printf("remote access: key list on, %d keys", len(a.policy.Keys))
+	}
+	if a.oidc {
+		log.Printf("remote access: OIDC on, %d issuers", len(a.policy.Issuers))
+	}
+	if a.keys || a.oidc {
+		cfg.Credential = door{state, api}
 	}
 	return remotessh.Serve(ctx, l, cfg)
 }
@@ -189,13 +218,20 @@ type door struct {
 	remoteapi.Handler
 }
 
-// watch sets the watchers and keys switches on the authority and the state,
-// with the policy New read and, when either is on, the grant cache loaded
-// from the store's active grants and, with keys on, the key list's grants.
+// OIDC is whether the door takes tokens now: remote_oidc on and the live
+// policy naming at least one issuer.
+func (d door) OIDC() bool {
+	return d.Manager.OIDC && d.Handler.OIDC != nil && d.Policy != nil && len(d.Policy.Load().Issuers) > 0
+}
+
+// watch sets the watchers, keys and OIDC switches on the authority and the
+// state, as handler sets them on the routes, with the policy New read and,
+// when any is on, the grant cache loaded from the store's active grants and,
+// with keys on, the key list's grants.
 func (a *Access) watch(m *remotestate.Manager, authority *remoteca.Authority) error {
 	authority.AllowWatchers(a.watchers)
-	m.Policy, m.Watchers, m.Keys = remotepolicy.NewLive(a.policy), a.watchers, a.keys
-	if !a.watchers && !a.keys {
+	m.Policy, m.Watchers, m.Keys, m.OIDC = remotepolicy.NewLive(a.policy), a.watchers, a.keys, a.oidc
+	if !a.watchers && !a.keys && !a.oidc {
 		return nil
 	}
 	grants, err := m.ActiveGrants()
@@ -245,10 +281,19 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 }
 
 // handler is the routes' handler, which also answers the credential user.
-// Its policy_reload re-reads the policy file. a.mu is held.
+// Its policy_reload re-reads the policy file; a file refused keeps the
+// running policy and key caches, one accepted keeps the caches of issuers
+// whose key source is unchanged. a.mu is held.
 func (a *Access) handler() remoteapi.Handler {
-	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, Extend: a.registry.Extend, Now: a.now}
-	h.Reload = func() (remotepolicy.Policy, error) { return loadPolicy(policyPath) }
+	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
+	jwks := a.jwks
+	h.Reload = func() (remotepolicy.Policy, error) {
+		p, err := readPolicy()
+		if err == nil && jwks != nil {
+			jwks.Retain(p)
+		}
+		return p, err
+	}
 	if a.authority != nil {
 		state, operators := a.state, a.operators
 		h.Authority, h.State = a.authority, func() (remotestate.Manager, error) { return state, nil }
