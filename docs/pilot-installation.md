@@ -957,7 +957,7 @@ directories. A refused file stops benchd from starting. The file takes an option
   under an operator's `remote-grant` is not cut by it. A removed writer's leftover processes end when
   its lease is ended by `release` or `stop`.
 - The credential door has no per-key rate limit, only at most 8 concurrent connections of 30 seconds
-  each. Every issued certificate writes an audit row; refused requests are not audited.
+  each. Every issued certificate writes an audit row (OIDC ones too: principal, grant, fingerprint, mode, never the token); refused requests are not audited.
 - This release adds **no schema change and no `bench migrate`**: upgrade the
   executables as usual, add `remote_keys` and the `keys` entries, and restart.
 

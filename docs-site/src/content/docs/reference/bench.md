@@ -172,7 +172,7 @@ without a restart, cutting what the new list no longer covers; a file that is re
 running policy. Both are for an operator and answer `policy_off` while `remote_watchers` and
 `remote_keys` are both off.
 
-`remote-credential --remote` is for a key in the operator key list, from a machine with no access to
+`remote-credential --remote` is for a key in the operator key list, or, with `--id-token-file`, any key and an OIDC token, from a machine with no access to
 the socket. It runs the stock `ssh` as the user `credential` with `--identity` (the private key,
 never a `.pub`), checks the host key against `--known-hosts` (required), asks for `--mode` `read`
 (the default, a watcher certificate) or `write` (a writer certificate, with the lease held for the

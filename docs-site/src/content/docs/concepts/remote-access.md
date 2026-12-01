@@ -335,7 +335,7 @@ principal is the lease's holder can write to that lease's bench.
 ### Asking for a certificate
 
 A listed key connects to the SSH door as the user `credential`, with that key and no certificate,
-and runs exactly one command, `read KEY` or `write KEY`, where `KEY` is the workspace key. The door
+and runs exactly one command, `read KEY` or `write KEY` (or, with `remote_oidc`, `oidc read|write KEY`; see [OIDC issuers](#oidc-issuers)), where `KEY` is the workspace key. The door
 answers with a JSON reply on stdout and closes. The `credential` user has no shell, no SFTP and
 reaches no bench; at most 8 such connections are open at once and each lasts at most 30 seconds.
 Those are the only bounds: there is **no per-key rate limit**, so a listed key can ask again as often
@@ -471,7 +471,7 @@ entry, the door answers `oidc_off`.
   is an array, contain it. Give each bench host its own audience (an opaque value, not the host's
   name): a token minted for one host is then useless at another.
 - Exactly one of `jwks_uri` (an `https://` URL of the issuer's published key set) or `jwks` (the
-  key set inline, as a JWK Set object of 1 to 16 keys, checked when the file is loaded). Inline keys
+  key set inline, as a JWK Set object of 1 to 16 keys, checked when the file is loaded: a set with no usable key, or a key carrying private members, refuses the whole file). Inline keys
   suit a host with no outbound network; rotating them means editing the file and reloading.
 - `max_token_seconds` is 60 to 3600, default 900. A token whose `exp - iat` is larger is refused.
 - `rules` is 0 to 64 entries. Each has a `match` of 1 to 8 claim names with string values (a claim
@@ -524,16 +524,21 @@ while `remote_oidc` is on and an issuer is configured; an **unlisted** key may r
   A claim that changes at the identity provider (a group removed, an account disabled) takes effect
   at the latest when the current certificate expires, because the next request needs a new token
   that no longer matches. To end access sooner, remove the rule or the issuer and reload (below).
+  Operator socket grants for the same principal (`remote-grant add --principal idp:user-1234`) also
+  count, and persist until removed; only the rule grants end with the certificate.
+- **Renewal** is asking the door again with a fresh token.
 - **Writes still need the lease.** A `write` certificate is issued only while the workspace's
   lease is held with the principal (`idp:user-1234`) as holder. The caller never sees the lease or
   its token.
+- **Any refusal after the token verifies spends it** (`forbidden`, `not_holder`, `workspace_not_found`,
+  `conflict`). Take the lease first, then ask, and get a fresh token for each attempt.
 - A request for a workspace that does not exist is answered `workspace_not_found` only after the
   token verified, so a caller without a good token learns nothing about which workspaces exist.
 
 ### What a token must be
 
 A compact signed token (JWS) of at most 8 KiB, signed with one of three algorithms: `EdDSA`
-(Ed25519 keys), `ES256` (P-256 keys, raw signature) or `RS256` (RSA keys of at least 2048 bits).
+(Ed25519 keys), `ES256` (P-256 keys, raw signature) or `RS256` (RSA keys of 2048 to 8192 bits).
 Anything else is refused, including `none`, the `HS` family, a token whose header names a different
 algorithm than its key, and any header with `crit`, `jku`, `x5u`, `jwk` or `x5c`. The key is picked
 by `kid`; with no `kid` it is used only when the key set has exactly one key for that algorithm. A
@@ -576,7 +581,9 @@ benchd logs one line per certificate, `remote oidc credential: write KEY for idp
 one is known) and a class such as `malformed`, `header`, `algorithm`, `issuer`, `unknown_key`,
 `signature`, `audience`, `subject`, `expired`, `not_yet_valid`, `issued_in_future`, `lifetime` or
 `replayed`. The token, and every claim other than the principal, is never logged and never in a
-reply or error. `bench workspace remote-policy show` lists each issuer, its rules and the state of
+reply or error. Every issued certificate is recorded like a key-list one (principal, grant,
+fingerprint, mode; never the token; see `remote-status`); refused requests are not audited.
+`bench workspace remote-policy show` lists each issuer, its rules and the state of
 its key set (when it was last fetched, how many keys, the class of the last error).
 
 ### Changing issuers: reload
@@ -622,7 +629,7 @@ These are documented follow-ups, not built:
   only while its grant stands.
 - The host key fingerprint is printed by `bench workspace remote-status` and returned with each
   certificate, not by `bench host-status`.
-- Renewal is a new request, on the Unix socket or, for a listed key, to the door; there is no renew
+- Renewal is a new request, on the Unix socket or, for a listed key, to the door (an OIDC caller asks the door again with a fresh token); there is no renew
   request on an open session's SSH connection.
 
 ## Not built yet

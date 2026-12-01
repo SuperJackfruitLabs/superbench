@@ -15,7 +15,7 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   token on standard input, from a key that need not be listed: the key gets a certificate for that
   workspace under the principal `<issuer name>:<sub>`, for 15 minutes (read) or 30 (write; the lease
   must be held for the principal). A token is single use, and rights last only as long as the
-  certificate. An unlisted key can run nothing else. The ID-token keys are fetched lazily over HTTPS
+  certificate. An unlisted key can run nothing else. The issuer's signing keys are fetched lazily over HTTPS
   (10-minute cache, last good set for 24 hours). Replay memory and issuer grants are lost on
   restart; there is no per-source limit before authentication yet.
 - `bench workspace remote-credential --remote … --id-token-file FILE|-` asks the door with a token.
