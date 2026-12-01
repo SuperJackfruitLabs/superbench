@@ -174,7 +174,7 @@ func (s Switches) Check(identity, storage func() error) error {
 		return refuse("remote_access_public requires remote_public_address")
 	case s.RemotePublicAddress.IsValid() && !s.RemotePublic:
 		return refuse("remote_public_address requires remote_access_public")
-	case s.RemotePublicAddress.IsValid() && s.RemotePublicAddress == s.RemoteFleetAddress:
+	case s.RemotePublicAddress.IsValid() && s.RemotePublicAddress.Addr().Unmap() == s.RemoteFleetAddress.Addr().Unmap() && s.RemotePublicAddress.Port() == s.RemoteFleetAddress.Port():
 		return refuse("remote_public_address must differ from remote_fleet_address")
 	case s.FiniteIO && !s.FreshPayload:
 		return refuse("finite_io requires fresh_payload")
