@@ -90,23 +90,24 @@ type doorConn struct {
 	cfg Config
 	sc  *ssh.ServerConn
 	id  *keyIdentity
+	src source
 	ctx context.Context
 	wg  sync.WaitGroup
 }
 
 // serveCredential serves a credential connection until it closes: once its
 // answer was sent, at CredentialTimeout, or at once without a free slot.
-func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyIdentity, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
+func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyIdentity, src source, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
 	defer sc.Close()
-	if !c.Registry.credential(true) {
+	if !c.Registry.credential(src.public, true) {
 		return
 	}
-	defer c.Registry.credential(false)
+	defer c.Registry.credential(src.public, false)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Cancelled before the close: a token read cut short is never answered.
 	defer time.AfterFunc(c.credentialWait(), func() { cancel(); _ = sc.Close() }).Stop()
-	d := &doorConn{cfg: c, sc: sc, id: id, ctx: ctx}
+	d := &doorConn{cfg: c, sc: sc, id: id, src: src, ctx: ctx}
 	d.guard(func() { ssh.DiscardRequests(reqs) })
 	opened := false
 	for ch := range chans {
@@ -161,7 +162,9 @@ func (d *doorConn) requests(ch ssh.Channel, reqs <-chan *ssh.Request) {
 // channel, then the connection once the client left or leaveGrace passed.
 // With OIDC on, an oidc command's token is stdin up to EOF: at most
 // MaxDoorToken bytes, one more is answered at once (too long). Anything else
-// goes to Answer without reading stdin, which refuses an unlisted key.
+// goes to Answer without reading stdin, which refuses an unlisted key. On
+// the public listener a counted refusal is a failed authentication, recorded
+// before the client sees it.
 func (d *doorConn) answer(ch ssh.Channel, command string) {
 	reply, exit := []byte(nil), uint32(1)
 	cmd, err := remoteproto.ParseDoorCommand(command)
@@ -176,6 +179,9 @@ func (d *doorConn) answer(ch ssh.Channel, command string) {
 		reply, exit = d.cfg.Credential.AnswerOIDC(d.ctx, d.id.publicKey, cmd, token)
 	default:
 		reply, exit = d.cfg.Credential.Answer(d.ctx, d.id.caller, d.id.publicKey, command)
+	}
+	if countedRefusal(reply) {
+		d.cfg.fail(d.src)
 	}
 	_, _ = ch.Write(reply)
 	_ = ch.CloseWrite()

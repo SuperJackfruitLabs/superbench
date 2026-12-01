@@ -1,25 +1,32 @@
 package remotessh
 
 import (
+	"log"
 	"sync"
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 )
 
 // Registry holds the server's connections: the counts the pre-auth and
 // connection limits check, every authenticated connection by ID with its
 // bench, key fingerprint, claims and deadline, and each bench's open writer
-// and watcher session channels. One Registry serves one listener and the
-// renewal hook.
+// and watcher session channels. One Registry serves every listener and the
+// renewal hook: the limits are host-wide, and the public listener's sub-caps
+// are counted inside them.
 type Registry struct {
-	mu       sync.Mutex
-	next     uint64
-	total    int // accepted connections not yet closed
-	unauth   int // of those, connections still in the handshake
-	creds    int // of those, credential connections
-	conns    map[uint64]*conn
-	sessions map[slot]int // open session channels
+	mu           sync.Mutex
+	next         uint64
+	total        int                     // accepted connections not yet closed
+	unauth       int                     // of those, connections still in the handshake
+	creds        int                     // of those, credential connections
+	publicUnauth int                     // of unauth, the public listener's
+	publicCreds  int                     // of creds, the public listener's
+	sources      map[remotelimit.Key]int // publicUnauth by source; no zero entries
+	fullLogged   time.Time               // when the source table was last logged full
+	conns        map[uint64]*conn
+	sessions     map[slot]int // open session channels
 }
 
 // slot is a bench's writer (read false) or watcher session count.
@@ -29,38 +36,72 @@ type slot struct {
 }
 
 func NewRegistry() *Registry {
-	return &Registry{conns: map[uint64]*conn{}, sessions: map[slot]int{}}
+	return &Registry{conns: map[uint64]*conn{}, sessions: map[slot]int{}, sources: map[remotelimit.Key]int{}}
 }
 
-// admitConn counts a new connection, or refuses it when either the
-// connection or the unauthenticated limit is reached. Nothing proportional to
-// the client's input is allocated before this returns true.
-func (r *Registry) admitConn() bool {
+// admitConn counts a new connection from src, or refuses it when the
+// connection or the unauthenticated limit is reached, or for a public source
+// the public or its own unauthenticated sub-cap. Nothing proportional to the
+// client's input is allocated before this returns true.
+func (r *Registry) admitConn(src source) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.total >= MaxConnections || r.unauth >= MaxUnauthenticated {
 		return false
 	}
+	if src.public && (r.publicUnauth >= PublicMaxUnauthenticated || r.sources[src.key] >= PublicMaxUnauthenticatedPerSource) {
+		return false
+	}
 	r.total++
 	r.unauth++
+	if src.public {
+		r.publicUnauth++
+		r.sources[src.key]++
+	}
 	return true
 }
 
-// leaveHandshake moves a counted connection out of the unauthenticated count.
-func (r *Registry) leaveHandshake() {
+// leaveHandshake moves a counted connection out of the unauthenticated counts.
+func (r *Registry) leaveHandshake(src source) {
 	r.mu.Lock()
-	r.unauth--
+	r.unauthDone(src)
 	r.mu.Unlock()
 }
 
 // dropConn forgets a counted connection.
-func (r *Registry) dropConn(handshaking bool) {
+func (r *Registry) dropConn(src source, handshaking bool) {
 	r.mu.Lock()
 	r.total--
 	if handshaking {
-		r.unauth--
+		r.unauthDone(src)
 	}
 	r.mu.Unlock()
+}
+
+func (r *Registry) unauthDone(src source) {
+	r.unauth--
+	if !src.public {
+		return
+	}
+	r.publicUnauth--
+	if r.sources[src.key] <= 1 {
+		delete(r.sources, src.key)
+		return
+	}
+	r.sources[src.key]--
+}
+
+// tableFull logs the public source table full, at most once per fullLogEvery.
+func (r *Registry) tableFull(now time.Time) {
+	r.mu.Lock()
+	due := r.fullLogged.IsZero() || now.Sub(r.fullLogged) >= fullLogEvery || now.Before(r.fullLogged)
+	if due {
+		r.fullLogged = now
+	}
+	r.mu.Unlock()
+	if due {
+		log.Printf("remote public: source table full, refusing new sources")
+	}
 }
 
 func (r *Registry) add(c *conn) {
@@ -139,13 +180,18 @@ func (r *Registry) Extend(fingerprint string, c remoteca.Claims, until time.Time
 }
 
 // credential takes (take true) one of the MaxCredentialConns credential
-// slots, or gives one back.
-func (r *Registry) credential(take bool) bool {
+// slots, for a public connection also one of PublicMaxCredentialConns, or
+// gives them back.
+func (r *Registry) credential(public, take bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !take || r.creds < MaxCredentialConns {
-		r.creds += map[bool]int{true: 1, false: -1}[take]
-		return true
+	if take && (r.creds >= MaxCredentialConns || public && r.publicCreds >= PublicMaxCredentialConns) {
+		return false
 	}
-	return false
+	d := map[bool]int{true: 1, false: -1}[take]
+	r.creds += d
+	if public {
+		r.publicCreds += d
+	}
+	return true
 }

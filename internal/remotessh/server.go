@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
@@ -78,12 +79,17 @@ type Config struct {
 	// Credential serves the credential user; nil refuses it at
 	// PublicKeyCallback.
 	Credential CredentialDoor
+	// Public marks the public listener: each accepted connection's source
+	// (TCP/IP only) passes Sources first, failed authentications count
+	// against it, and the Public* sub-caps apply. Sources is set iff Public.
+	Public  bool
+	Sources *remotelimit.Sources
 	// credentialTimeout replaces CredentialTimeout in tests.
 	credentialTimeout time.Duration
 }
 
 func (c Config) valid() error {
-	if c.Authority == nil || c.Admit == nil || c.Launcher == nil || c.Audit == nil || c.Registry == nil {
+	if c.Authority == nil || c.Admit == nil || c.Launcher == nil || c.Audit == nil || c.Registry == nil || c.Public != (c.Sources != nil) {
 		return ErrConfig
 	}
 	return nil
@@ -177,35 +183,45 @@ func serverConfig(c Config) *ssh.ServerConfig {
 	return cfg
 }
 
-// HandleConn serves one connection until it ends: the limits, the handshake
-// under HandshakeTimeout, then the authenticated connection. It recovers a
-// panic by closing the connection, so one connection never takes the
-// process down.
+// HandleConn serves one connection until it ends: on the public listener the
+// source gate, then the limits, the handshake under HandshakeTimeout, then
+// the authenticated connection. On the public listener a handshake that
+// fails while the server is still serving is a failed authentication for its
+// source. It recovers a panic by closing the connection, so one connection
+// never takes the process down.
 func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 	defer func() {
 		if recovered(recover()) {
 			_ = nc.Close()
 		}
 	}()
-	if c.valid() != nil || !c.Registry.admitConn() {
+	if c.valid() != nil {
+		_ = nc.Close()
+		return
+	}
+	src, ok := c.gate(nc)
+	if !ok || !c.Registry.admitConn(src) {
 		_ = nc.Close()
 		return
 	}
 	handshaking := true
-	defer func() { c.Registry.dropConn(handshaking) }()
+	defer func() { c.Registry.dropConn(src, handshaking) }()
 	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
 	defer stop()
 	_ = nc.SetDeadline(time.Now().Add(HandshakeTimeout))
 	sc, chans, reqs, err := ssh.NewServerConn(nc, serverConfig(c))
 	if err != nil {
 		_ = nc.Close()
+		if ctx.Err() == nil {
+			c.fail(src)
+		}
 		return
 	}
-	c.Registry.leaveHandshake()
+	c.Registry.leaveHandshake(src)
 	handshaking = false
 	_ = nc.SetDeadline(time.Time{})
 	if key, ok := sc.Permissions.ExtraData[keyIdentityKey{}].(*keyIdentity); ok {
-		serveCredential(ctx, c, sc, key, chans, reqs)
+		serveCredential(ctx, c, sc, key, src, chans, reqs)
 		return
 	}
 	id, ok := sc.Permissions.ExtraData[identityKey{}].(*identity)
