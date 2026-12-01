@@ -780,7 +780,7 @@ managed readiness or proof that a previous execution has stopped.
 benchd reads the default-off v2 switches only from
 `/etc/superbench/activation.json`. No request, environment variable, `benchd.env`
 entry or command-line flag can set them. The file is a JSON object with the exact
-version, any of seven switches, each a literal `true` or `false`, and two
+version, any of eight switches, each a literal `true` or `false`, and two
 settings:
 
 ```json
@@ -792,7 +792,8 @@ settings:
   "cancellation": false,
   "registration_observation": false,
   "remote_access": false,
-  "remote_watchers": false
+  "remote_watchers": false,
+  "remote_keys": false
 }
 ```
 
@@ -804,7 +805,8 @@ settings:
 | `cancellation` | v2 `cancel` and the operation reconciler ([cancellation](operation-cancellation.md)) |
 | `registration_observation` | `POST /v2/registrations/observe` |
 | `remote_access` | The certificate-only SSH listener on `remote_fleet_address`, the `/v2/remote/*` socket routes and `bench-sftp` sessions (the "Remote access" docs page). Off, benchd opens no TCP listener. |
-| `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off` and no policy file is read; benchd still fences leftover watch scopes, which reads `remote_watch_scopes` at every start with `remote_access` on and around every archive and reclaim while `<state>/remote` exists. |
+| `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off` and no policy file is read for them; benchd still fences leftover watch scopes, which reads `remote_watch_scopes` at every start with `remote_access` on and around every archive and reclaim while `<state>/remote` exists. |
+| `remote_keys` | The operator key list: `keys` entries in `/etc/superbench/remote-policy.json` and the `credential` SSH user, which gives a listed key its own watcher or writer certificate with no access to the socket; and `bench workspace remote-policy` ([Remote access](#remote-keys-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
 
 | Setting | Means |
 | --- | --- |
@@ -832,6 +834,7 @@ the socket, and refuses a file that breaks one:
 | `fresh_reclaim_idle_hours` | `fresh_payload` | Only Fresh benches are reclaimed. Present without it, the file is refused. |
 | `remote_access` | `fresh_payload` and `remote_fleet_address` | Sessions run in the Fresh payload layout. The address is refused without `remote_access`. |
 | `remote_watchers` | `remote_access` | Watchers use the remote listener and the CA. Refused without it. |
+| `remote_keys` | `remote_access` | The credential user is on the remote listener. The file is refused with `remote_keys requires remote_access`. |
 | `receipt_lookup`, `cancellation` | nothing | |
 
 So the registered launch, which needs all five, sets every switch to `true`, and
@@ -862,11 +865,12 @@ error for any other reason, such as the address already in use, still stops benc
 
 <a id="remote-watchers-policy"></a>
 **Watchers and the coordinator ceiling file.** With `remote_watchers` on, benchd reads
-`/etc/superbench/remote-policy.json` once at start. It is optional: a missing file means no suite
+`/etc/superbench/remote-policy.json` at start. It is optional: a missing file means no suite
 coordinator, and only an operator can add grants. When present it must be a single-link regular
 file of at most 64 KiB, owned by root:root with mode 0644 (not group- or world-writable), under root-owned
 directories, with the same checks as `activation.json`; otherwise benchd refuses to start. Edit it,
-then restart benchd: a changed ceiling is not re-read while it runs. With `remote_watchers` off the
+then run `bench workspace remote-policy --socket /run/superbench/benchd.sock reload`, which applies it without a
+restart (a restart also does; before this release a changed ceiling needed one). With `remote_watchers` and `remote_keys` both off the
 file is never opened. Give every suite coordinator an entry: a suite node whose uid is in
 `BENCHD_OPERATOR_UIDS` and has no entry grants as an operator, with no expiry required, no labels
 checked, and every grant listed and removable.
@@ -908,9 +912,53 @@ volume); such a view is forbidden all the same.
   grant watching only on workspaces whose labels it set itself and that match a selector, on key and
   value.
 - `max_grant_hours` is optional: 1 to 168, default 24. A coordinator's grant must expire within it.
-- Unknown keys are refused, so `keys` and `issuers` (later milestones) are not accepted yet.
+- Unknown keys are refused: `issuers` (a later milestone) is not accepted yet. `keys` needs `remote_keys` (below).
 - Coordinator grants bind by `name`. Renaming a coordinator, or changing its uid, re-scopes its label
   grants; a bench-scope grant it made fails closed. Operator grants are unaffected.
+
+<a id="remote-keys-policy"></a>
+**The operator key list.** With `remote_keys` on (it requires `remote_access`; a read request also
+needs `remote_watchers`), benchd reads the same `/etc/superbench/remote-policy.json` at start, with
+the same checks: root:root, mode 0644, a single-link regular file of at most 64 KiB under root-owned
+directories. A refused file stops benchd from starting. The file takes an optional `keys` array beside
+`coordinators`:
+
+```json
+{
+  "version": "superbench.remote-policy.v1",
+  "coordinators": [],
+  "keys": [
+    {"name": "alice-laptop", "principal": "alice", "public_key": "ssh-ed25519 AAAA...",
+     "grants": [{"mode": "read", "scope": "label:team=web"}]}
+  ]
+}
+```
+
+- `name` is lowercase letters, digits and `-`, up to 32 characters, unique. `principal` is 1 to 128
+  characters (letters, digits and `._@:+-`, starting with a letter or digit). `public_key` is one
+  bare `ssh-ed25519` or `ecdsa-sha2-nistp256` line, and no two entries share a key. At most 128
+  keys and 32 grants per key.
+- A grant is `{"mode": "read" | "write", "scope": "bench:<id>" | "label:<key>=<value>"}` and never
+  expires. A `write` grant needs a principal that is a valid lease holder name
+  (`A-Za-z0-9_.:/-` only), and the key can write only while the lease is held with that principal
+  as holder.
+- `remote_keys` off (or the file refused) leaves `keys` unused: nobody is listed.
+- **Apply a change without a restart:** `bench workspace remote-policy --socket
+  /run/superbench/benchd.sock reload` re-reads the file with the same checks, and `show` prints what is
+  in force. A refused file keeps the running policy. A reload cuts, within about a second, the
+  sessions and certificates issued under a removed or changed key's grants; a certificate issued
+  under an operator's `remote-grant` is not cut by it. A removed writer's leftover processes end when
+  its lease is ended by `release` or `stop`.
+- This release adds **no schema change and no `bench migrate`**: upgrade the
+  executables as usual, add `remote_keys` and the `keys` entries, and restart.
+
+**Rollback to v0.0.4.** v0.0.4 refuses both the activation key `remote_keys` and the policy file's
+`keys` array (`unknown key`), and does not start. So, in this order: stop the unit, remove
+`remote_keys` from `/etc/superbench/activation.json` and the `keys` array from
+`/etc/superbench/remote-policy.json` (or put back the copies from before you added them), then
+reinstall the v0.0.4 executables with `install.py --upgrade` as under
+[Upgrade the executables](#upgrade-the-executables), then start the unit. The state needs no restore:
+the schema is unchanged.
 
 **Schema 31.** Remote access comes with state schema 31, and the upgrade to it is required on
 every activated host, with remote access on or off: run `bench migrate` with the unit stopped
@@ -952,7 +1000,7 @@ and the daemon behaves exactly as without this feature. benchd runs as the
 installer creates it with mode 0755). If it cannot, benchd cannot tell whether
 the file exists and refuses to start. At start
 benchd logs one line with the effective switches, for example
-`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false`
+`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false`
 (with `fresh_payload` on and the setting omitted, `fresh_reclaim_idle=24h0m0s`).
 
 **Existing non-Fresh workspaces.** `fresh_payload` changes only new v2 `create`
