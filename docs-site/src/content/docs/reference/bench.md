@@ -169,8 +169,8 @@ covers it, takes no lease token, and accepts an `ssh-ed25519` or `ecdsa-sha2-nis
 switches, the coordinators and each listed key by name, principal and fingerprint with its grants
 and their IDs. `remote-policy reload` re-reads `/etc/superbench/remote-policy.json` and applies it
 without a restart, cutting what the new list no longer covers; a file that is refused keeps the
-running policy. Both are for an operator and answer `policy_off` while `remote_watchers` and
-`remote_keys` are both off.
+running policy. Both are for an operator and answer `policy_off` only while `remote_watchers`,
+`remote_keys` and `remote_oidc` are all off.
 
 `remote-credential --remote` is for a key in the operator key list, or, with `--id-token-file`, any key and an OIDC token, from a machine with no access to
 the socket. It runs the stock `ssh` as the user `credential` with `--identity` (the private key,

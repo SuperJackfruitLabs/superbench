@@ -393,7 +393,7 @@ bench workspace remote-policy --socket /run/superbench/benchd.sock reload
 ```
 
 Both are for an operator on the socket (never a uid the file names as a coordinator) and answer
-`policy_off` while both `remote_watchers` and `remote_keys` are off. `show` prints the switches, the
+`policy_off` only while `remote_watchers`, `remote_keys` and `remote_oidc` are all off. `show` prints the switches, the
 coordinators and each key by name, principal and fingerprint (never the key itself) with its grants
 and their IDs. `reload` re-reads the file under the same checks as at start and, if it is refused,
 keeps the policy that is running and says why. Key-list grants are not in `remote-grant list` and
@@ -534,7 +534,9 @@ while `remote_oidc` is on and an issuer is configured; an **unlisted** key may r
   second presentation is refused. Ask the issuer for a new token each time.
 - **At most 32 live tokens per principal.** A principal that already has 32 remembered tokens (not
   yet past `exp` plus 60 seconds) is refused `unavailable`, with a message saying it is asking too
-  often, until its oldest ones expire; other principals are unaffected. A token that matches no rule
+  often, until its oldest ones expire; other principals are unaffected. The cap counts tokens over their
+  lifetime, not per minute: with `max_token_seconds` at 3600 it is about 32 tokens an hour, so a
+  shorter `max_token_seconds` raises the rate. A token that matches no rule
   still counts, so one caller cannot fill the shared memory and lock others out.
 - The certificate is a watcher's (15 minutes at most) or a writer's (30 minutes at most), for that
   one workspace and key, as under the key list.
@@ -598,8 +600,9 @@ The reply has the same shape as a key-list reply, with the operation `oidc_crede
 
 benchd logs one line per certificate, `remote oidc credential: write KEY for idp:user-1234
 (SHA256:…)`, and one per refusal, `remote oidc refused: idp expired`: the policy's name for the
-issuer whose URL the token's `iss` matched (`-` when it matched none, or the request failed before
-the token was read), then a class such as `malformed`, `header`, `algorithm`, `issuer`,
+issuer whose URL the token's `iss` matched (`-` when it matched none, the request failed before
+the token was read, or the answer is `unavailable` because the issuer's keys could not be had or the
+replay memory is full, even after `iss` matched), then a class such as `malformed`, `header`, `algorithm`, `issuer`,
 `unknown_key`, `signature`, `audience`, `subject`, `expired`, `not_yet_valid`, `issued_in_future`,
 `lifetime`, `replayed`, `rate` (asking too often) or a reply code such as `forbidden`. The unverified
 `iss` itself is never logged. The token, and every claim other than the principal, is never logged and never in a
@@ -650,8 +653,9 @@ These are documented follow-ups, not built:
   with the payload account's other processes on the host. A watcher's session does not: it has its
   own network namespace and no Unix socket that can reach a name. A writer is not kept from a Unix socket
   file it can open, such as one under `/run`.
-- There is no per-bench connection cap, no per-source limit before authentication and no rate
-  limiting. The listener serves the fleet address only; these are needed before a public one.
+- There is no per-bench connection cap and no per-source limit or rate limiting before
+  authentication. The only rate limit is the OIDC per-principal cap (32 live tokens per principal,
+  that is per token lifetime), which applies after a token verifies. The listener serves the fleet address only; these are needed before a public one.
 - Session limits are not configurable yet. A bench takes at most 8 writer sessions at once, a fixed
   number, and at most 8 watcher sessions, counted separately, and a session has no wall-clock limit. Only the certificate bounds a connection (30 minutes for a
   writer, 15 for a watcher), and renewal extends it: without bound for a writer, and for a watcher
