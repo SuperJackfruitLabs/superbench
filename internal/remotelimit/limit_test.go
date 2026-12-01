@@ -148,6 +148,42 @@ func TestTableFullRefusesUnknown(t *testing.T) {
 	}
 }
 
+// The blocked count is kept, not scanned for: it must stay right as blocks
+// end lazily, half the table at a time, and as new blocks start.
+func TestAllBlockedAfterSomeExpire(t *testing.T) {
+	s, c := setup()
+	for i := 0; i < MaxSources; i++ {
+		if i == MaxSources/2 {
+			c.add(time.Minute)
+		}
+		for j := 0; j < MaxFailures; j++ {
+			s.Fail(addr(i))
+		}
+	}
+	nu, last := netip.MustParseAddr("198.51.100.9"), addr(MaxSources-1)
+	if s.Allow(nu) || !s.Full() {
+		t.Fatal("a new source admitted while every entry is blocked")
+	}
+	c.add(BlockFor - time.Minute) // the first half's blocks end
+	if !s.Allow(nu) || s.Full() || !s.Allow(addr(0)) || s.Allow(last) {
+		t.Fatal("after half the blocks ended")
+	}
+	for j := 0; j < MaxFailures; j++ { // evicts an ended entry, then blocks
+		s.Fail(nu)
+	}
+	if s.Allow(nu) || s.Full() {
+		t.Fatal("the newcomer's block")
+	}
+	c.add(time.Minute) // the second half's blocks end
+	if !s.Allow(last) || s.Allow(nu) || s.Full() {
+		t.Fatal("after the second half's blocks ended")
+	}
+	c.add(BlockFor)
+	if !s.Allow(nu) {
+		t.Fatal("the newcomer's block never ended")
+	}
+}
+
 func TestFullTableEvictsOldestUnblocked(t *testing.T) {
 	s, c := setup()
 	for i := 0; i < MaxSources; i++ {

@@ -197,7 +197,7 @@ func (d *doorConn) answer(ch ssh.Channel, command string) {
 		reply, exit = d.cfg.Credential.Answer(d.ctx, d.id.caller, d.id.publicKey, command)
 	}
 	d.answered.Store(true)
-	if countedRefusal(reply, d.id.unlisted()) {
+	if d.src.public && countedRefusal(reply, d.id.unlisted()) {
 		d.cfg.fail(d.src)
 	}
 	_, _ = ch.Write(reply)
