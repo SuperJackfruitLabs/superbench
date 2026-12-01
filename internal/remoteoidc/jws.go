@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"math/big"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -121,7 +122,8 @@ func segment(s []byte) ([]byte, bool) {
 }
 
 // checkHeader accepts exactly the members alg, kid and typ, each a string,
-// with alg one of EdDSA, ES256 and RS256. crit, jku, x5u, jwk, x5c and every
+// with alg one of EdDSA, ES256 and RS256, and kid 1 to 256 printable ASCII
+// characters without spaces. crit, jku, x5u, jwk, x5c and every
 // other member refuse.
 func checkHeader(h map[string]any) (alg, kid string, hasKid bool, err error) {
 	for name := range h {
@@ -139,7 +141,7 @@ func checkHeader(h map[string]any) (alg, kid string, hasKid bool, err error) {
 		return "", "", false, refuse(ClassAlgorithm)
 	}
 	kid, hasKid = h["kid"].(string)
-	if hasKid && (kid == "" || len(kid) > maxKidLen) {
+	if hasKid && (kid == "" || len(kid) > maxKidLen || strings.ContainsFunc(kid, func(r rune) bool { return r < 0x21 || r > 0x7e })) {
 		return "", "", false, refuse(ClassMalformed)
 	}
 	return alg, kid, hasKid, nil
@@ -184,7 +186,7 @@ func keyFits(alg string, pub crypto.PublicKey) bool {
 }
 
 func rsaSane(k *rsa.PublicKey) bool {
-	return k.N != nil && k.N.BitLen() >= 2048 && k.N.BitLen() <= 8192 && k.N.Bit(0) == 1 && k.E >= 3 && k.E%2 == 1
+	return k.N != nil && k.N.BitLen() >= 2048 && k.N.BitLen() <= 8192 && k.N.Bit(0) == 1 && k.E >= 3 && k.E <= 1<<31-1 && k.E%2 == 1
 }
 
 // strictObject parses one JSON object: valid UTF-8, no duplicate keys at any

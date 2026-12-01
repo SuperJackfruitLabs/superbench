@@ -102,6 +102,9 @@ func TestReplayFull(t *testing.T) {
 	if !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrToken) {
 		t.Fatalf("full set: %v", err)
 	}
+	if strings.Contains(err.Error(), "issuer keys") {
+		t.Fatalf("a full replay set blames the issuer's keys: %v", err)
+	}
 	if len(v.seen) != MaxReplay {
 		t.Fatal("a token was remembered past the bound")
 	}

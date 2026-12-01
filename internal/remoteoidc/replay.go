@@ -1,9 +1,14 @@
 package remoteoidc
 
-import "fmt"
-
 // MaxReplay bounds the tokens remembered at once.
 const MaxReplay = 4096
+
+// replayFull is ErrUnavailable with its own words: the token cannot be judged
+// now, and the issuer's keys are not the reason.
+type replayFull struct{}
+
+func (replayFull) Error() string        { return "cannot judge token now: replay set full" }
+func (replayFull) Is(target error) bool { return target == ErrUnavailable }
 
 // remember records a verified token, identified by the SHA-256 of its signing
 // input, until the Unix second until. The signing input, not the whole token,
@@ -26,7 +31,7 @@ func (v *Verifier) remember(id [32]byte, until, now int64) error {
 		return refuse(ClassReplayed)
 	}
 	if len(v.seen) >= MaxReplay {
-		return fmt.Errorf("%w: replay set full", ErrUnavailable)
+		return replayFull{}
 	}
 	v.seen[id] = until
 	return nil

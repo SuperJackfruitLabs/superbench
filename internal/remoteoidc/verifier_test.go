@@ -104,6 +104,10 @@ func refusalCases() []refusalCase {
 		{"empty signature", ClassMalformed, nil, []byte(parts[0] + "." + parts[1] + ".")},
 		{"padding", ClassMalformed, nil, []byte(string(good) + "=")},
 		{"newline in signature", ClassMalformed, nil, []byte(parts[0] + "." + parts[1] + "." + parts[2][:10] + "\n" + parts[2][10:])},
+		{"non-canonical final character", ClassMalformed, nil, []byte(parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-1] + nonCanonical(parts[2]))},
+		{"kid with a space", ClassMalformed, nil, mint(f.ed, header("EdDSA", "ed 1"), ok)},
+		{"kid with a control character", ClassMalformed, nil, mint(f.ed, `{"alg":"EdDSA","kid":"ed1\n"}`, ok)},
+		{"kid not ASCII", ClassMalformed, nil, mint(f.ed, header("EdDSA", "ed\u00e91"), ok)},
 		{"bad character", ClassMalformed, nil, []byte(parts[0] + "." + parts[1] + "!." + parts[2])},
 		{"oversize", ClassMalformed, nil, raw(edHdr, ok[:len(ok)-1]+`,"pad":"`+strings.Repeat("x", MaxToken)+`"}`, parts[2])},
 		{"header not JSON", ClassMalformed, nil, raw(`{"alg":`, ok, parts[2])},
@@ -306,4 +310,13 @@ func TestRefusalNeverContainsToken(t *testing.T) {
 	_, _ = v.Verify(context.Background(), f.policy, tok)
 	_, err := v.Verify(context.Background(), f.policy, tok)
 	check("replayed", tok, err)
+}
+
+// nonCanonical returns seg's final character with its unused low bits set: the
+// same bytes under a lenient decoder, refused by a strict one.
+func nonCanonical(seg string) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	unused := uint(len(seg)*6) % 8 // 4 for a 64-byte signature (86 characters)
+	last := strings.IndexByte(alphabet, seg[len(seg)-1])
+	return string(alphabet[last|(1<<unused-1)])
 }

@@ -35,6 +35,9 @@ func FuzzVerify(f *testing.F) {
 				continue
 			}
 			checkAccepted(t, fx.policy, id)
+			if _, err := v.Verify(context.Background(), fx.policy, token); classOf(t, err) != ClassReplayed {
+				t.Fatalf("an accepted token was not refused as replayed: %v", err)
+			}
 		}
 	})
 }
