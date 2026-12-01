@@ -111,6 +111,8 @@ type Grant struct {
 	// session chdirs into (the policy data root, "benches", the key).
 	WorkingDirectory string
 	Claims           remoteca.Claims
+	// GrantExpiresAt is when an OIDC writer's issuer grant ends; zero otherwise.
+	GrantExpiresAt time.Time
 }
 
 // grantable admits a writer grant: owner accepts an operational ready lease

@@ -76,7 +76,7 @@ func (h Handler) certify(m remotestate.Manager, cmd remoteproto.DoorCommand, pub
 			return out, doorCode(err)
 		}
 		issued, fail = h.issueWriter(m, g, publicKey, fingerprint)
-		claims, out.WorkingDirectory = g.Claims, g.WorkingDirectory
+		claims, out.WorkingDirectory, out.GrantExpiresAt = g.Claims, g.WorkingDirectory, remoteproto.Stamp(g.GrantExpiresAt)
 	}
 	if fail != nil {
 		return out, fail

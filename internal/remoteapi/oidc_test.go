@@ -133,7 +133,7 @@ func TestOIDCDoorWrite(t *testing.T) {
 	l := o.record(t).Lease
 	want := strings.Join([]string{"v1 write", l.ID, strconv.FormatUint(l.Generation, 10), l.Execution.ID, o.grantID(1), "acme:alice"}, " ")
 	if ext := cert.Extensions[remoteca.ExtensionName]; ext != want || len(strings.Fields(ext)) != 7 || c.Mode != "write" || c.Principal != "acme:alice" ||
-		c.GrantID != o.grantID(1) || c.ValidBefore != o.now.Add(remoteca.WriterValidity).Format(time.RFC3339) {
+		c.GrantID != o.grantID(1) || c.ValidBefore != o.now.Add(remoteca.WriterValidity).Format(time.RFC3339) || c.GrantExpiresAt != c.ValidBefore {
 		t.Fatalf("writer %+v %q", c, cert.Extensions)
 	}
 	st, _ := o.m.Status("card", 50)

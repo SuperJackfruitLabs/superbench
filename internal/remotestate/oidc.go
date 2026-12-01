@@ -112,11 +112,17 @@ func (m Manager) OIDCWriterGrant(ctx context.Context, id OIDCIdentity, key strin
 		}
 		return nil
 	}
-	return m.grant(ctx, key, holder, func(b *model.Bench) (remoteca.Claims, error) {
+	var expires time.Time
+	out, err := m.grant(ctx, key, holder, func(b *model.Bench) (remoteca.Claims, error) {
 		g, ok := m.keyWrite(usable, b, c.Principal)
 		if !ok {
 			return remoteca.Claims{}, ErrForbidden
 		}
+		expires = g.ExpiresAt
 		return remoteca.Claims{GrantID: g.ID, Principal: c.Principal}, nil
 	})
+	if err == nil {
+		out.GrantExpiresAt = expires
+	}
+	return out, err
 }
