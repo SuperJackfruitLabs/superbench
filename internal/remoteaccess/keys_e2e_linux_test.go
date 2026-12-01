@@ -109,11 +109,9 @@ func TestKeyListWriteEndToEnd(t *testing.T) {
 	}
 	f.holdFor(t, "card", "alice")
 	k := s.ask(t, "write", "card")
-	if out, errOut, err := s.run(t, k.User, nil, "echo x > f"); err != nil {
-		t.Fatalf("key writer: %q %v %s", out, err, errOut)
-	}
-	if raw, err := os.ReadFile(filepath.Join(k.WorkingDirectory, "f")); err != nil || string(raw) != "x\n" {
-		t.Fatalf("written file %q %v", raw, err)
+	out, errOut, err := s.run(t, k.User, nil, "echo x > f")
+	if raw, rerr := os.ReadFile(filepath.Join(k.WorkingDirectory, "f")); err != nil || rerr != nil || string(raw) != "x\n" {
+		t.Fatalf("key writer: %q %v %s; file %q %v", out, err, errOut, raw, rerr)
 	}
 }
 
@@ -200,8 +198,12 @@ func TestReloadCutsRemovedKeySessions(t *testing.T) {
 	for i, l := range ls {
 		l.exitedBy(t, reloaded.Add(2*time.Second), []string{"watcher", "writer", "idle"}[i])
 	}
-	if fenced, _ := f.scopes.fences(); !slices.Contains(fenced, scope) {
-		t.Fatalf("watch scope %s not fenced: %v", scope, fenced)
+	// The scope is fenced after its connection closed, off the sweep: wait.
+	for fenced, _ := f.scopes.fences(); !slices.Contains(fenced, scope); fenced, _ = f.scopes.fences() {
+		if time.Now().After(reloaded.Add(2 * time.Second)) {
+			t.Fatalf("watch scope %s not fenced within 2 s of the reload: %v", scope, fenced)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	for i, s := range stocks {
 		s.refused(t, users[i], "removed key's certificate")
@@ -227,9 +229,7 @@ func TestReloadKeepsUnchangedKeys(t *testing.T) {
 	writeKeyPolicy(t, path, keys, "bob")
 	f.reload(t, http.StatusOK)
 	loadPolicy = remotepolicy.LoadFrom
-	if err := os.Chmod(path, 0660); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.Chmod(path, 0660) // the refusal below fails if it did not apply
 	if body := f.reload(t, http.StatusBadRequest); !strings.Contains(body, `"invalid_policy"`) || !strings.Contains(body, "group or world writable") {
 		t.Fatalf("reload of a group-writable file: %s", body)
 	}
