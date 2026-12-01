@@ -242,6 +242,11 @@ class Drill:
         tag = f"pid={self.main_pid()},"
         return sorted(line.split()[3] for line in out.splitlines() if tag in line)
 
+    def logged(self, message):
+        """The unit's journal lines holding message, from message on: benchd's log lines carry Go's
+        date and time prefix."""
+        return [l[l.index(message):] for l in self.journal().splitlines() if message in l]
+
     def journal(self):
         return keep(subprocess.run(["journalctl", "-u", UNIT, "--no-pager", "-o", "cat"],
                                    capture_output=True, text=True, check=True).stdout)
@@ -393,7 +398,7 @@ def run(d, args):
     listening = d.listening()
     assert "public" in host["features"] and host["address"] == d.fleet and host["public_address"] == d.public, host
     assert listening == sorted([d.fleet, d.public]), listening
-    started = [l for l in d.journal().splitlines() if l.startswith("remote access: public listener on " + d.public)]
+    started = d.logged("remote access: public listener on " + d.public + ", host key ")
     assert len(started) == 1, started
     key = d.prefix + "bench"
     d.create(key, repositories(d.origins))
@@ -411,7 +416,7 @@ def run(d, args):
     wait_for(lambda: "READY" in d.output(live), "live fleet writer session")
     bad = d.foreign(w["user"])
     blocked_line = "remote public: blocked "
-    before = d.journal().count(blocked_line)
+    before = len(d.logged(blocked_line))
     tails = []
     for attempt in range(1, MAX_FAILURES + 1):
         r = d.ssh(bad, d.public, "echo ran", verbose=True)
@@ -421,7 +426,7 @@ def run(d, args):
         if attempt < MAX_FAILURES:
             time.sleep(0.5)  # benchd counts the failure once the client has gone
     last_failure = time.monotonic()
-    lines = wait_for(lambda: [l for l in d.journal().splitlines() if l.startswith(blocked_line)][before:],
+    lines = wait_for(lambda: d.logged(blocked_line)[before:],
                      "the block logged", timeout=10, interval=0.2)
     blocked_at = time.monotonic()
     want = f"remote public: blocked {d.source}/32 for 10m after {MAX_FAILURES} failed authentications"
