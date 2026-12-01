@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.5 — 2026-12-01
+
 - The operator key list, off by default. With `remote_keys` on (it requires `remote_access`; a read
   also needs `remote_watchers`), `keys` entries in `/etc/superbench/remote-policy.json` name a
   remote caller's public key, its principal and its read and write grants. The key connects to the
