@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.6 — 2026-12-01
+
 - OIDC issuers, off by default. With `remote_oidc` on (it requires `remote_access`; a read also
   needs `remote_watchers`), `issuers` entries in `/etc/superbench/remote-policy.json` name an
   identity provider benchd trusts: its URL, the audience for this host, where its keys are (a
