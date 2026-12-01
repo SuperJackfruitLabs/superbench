@@ -54,14 +54,14 @@ func (c Caller) creator() string {
 	return remotegrant.OperatorCreator(c.UID)
 }
 
-// owns reports whether c may see and use g: an operator any grant, a
-// coordinator only its own, a key its own entry's grants and the operator's
-// socket grants for its principal.
+// owns reports whether c may see and use g: an operator any grant but the
+// key list's (P28), a coordinator only its own, a key its own entry's grants
+// and the operator's socket grants for its principal.
 func (c Caller) owns(g remotegrant.Grant) bool {
 	if c.Key != "" {
 		return g.CreatedBy == c.creator() || remotegrant.ByOperator(g) && g.Principal == c.Principal
 	}
-	return c.Coordinator == "" || g.CreatedBy == c.creator()
+	return c.Coordinator == "" && !g.FromKeyList() || g.CreatedBy == c.creator()
 }
 
 func (m Manager) grants() error {

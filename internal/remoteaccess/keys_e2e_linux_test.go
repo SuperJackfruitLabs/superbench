@@ -11,7 +11,6 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
@@ -174,24 +173,26 @@ func (f *fixture) startAll(t *testing.T, c client) ([]*live, []*stock, []string,
 	return ls, []*stock{read, write}, []string{r.User, w.User}, scope
 }
 
-// Review Focus 3 and Ruling P26: a reload without alice cuts her sessions,
-// fences her watch scope and refuses her certificates and key; an operator
-// grant for her principal lives until it is removed.
+// Review Focus 3, P26 and P28: a reload without alice cuts her sessions, scope,
+// certificates and key; the operator's watch never uses her key-list grant
+// (refused without one of its own), and lives until its own grant goes.
 func TestReloadCutsRemovedKeySessions(t *testing.T) {
 	f, keys, path := keysFixture(t, keysOn, "card")
 	f.holdFor(t, "card", "alice")
 	ls, stocks, users, scope := f.startAll(t, keys["alice"])
-	var g remoteproto.Grant
+	other := newClient(t)
+	watch := remoteproto.WatchRequest{Version: remoteproto.Version, Operation: remoteproto.OperationWatcher, Key: "card", Principal: "alice", PublicKey: other.authorized}
+	if code, body := f.route(t, operator, "/v2/remote/watch", watch); code != http.StatusForbidden {
+		t.Fatalf("operator watch covered only by a key-list grant: %d %s", code, body)
+	}
+	g, w := remoteproto.Grant{}, remoteproto.WatchCredential{}
 	code, body := f.route(t, operator, "/v2/remote/grants", remoteproto.GrantRequest{Version: remoteproto.Version, Operation: remoteproto.OperationGrantAdd, Principal: "alice", Key: "card"})
 	result(t, code, body, &g)
-	// The socket's watch route prefers her key-list grant: issue directly.
-	other := newClient(t)
-	claims := remoteca.Claims{BenchID: strings.TrimPrefix(users[0], "b-"), Mode: remotegrant.ModeRead, GrantID: g.GrantID, Principal: "alice"}
-	issued, err := f.access.authority.IssueWatcher(other.authorized, claims, time.Now())
-	if err != nil {
-		t.Fatal(err)
+	code, body = f.route(t, operator, "/v2/remote/watch", watch)
+	if result(t, code, body, &w); w.GrantID != g.GrantID {
+		t.Fatalf("operator watch named grant %s, want the operator's %s", w.GrantID, g.GrantID)
 	}
-	operatorGranted := f.watching(t, other, remoteproto.WatchCredential{Certificate: issued.Line, Address: f.addr, HostKey: f.access.authority.HostKeyLine()}).start(t, users[0], nil, "echo started; exec sleep 30")
+	operatorGranted := f.watching(t, other, w).start(t, w.User, nil, "echo started; exec sleep 30")
 
 	writeKeyPolicy(t, path, keys, "bob")
 	reloaded := time.Now()

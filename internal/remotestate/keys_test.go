@@ -54,8 +54,8 @@ func TestKeyCallerOwns(t *testing.T) {
 	if bob.owns(op) {
 		t.Fatal("key owns an operator grant of another principal")
 	}
-	if !operator.owns(gs[0]) {
-		t.Fatal("operator lost a grant")
+	if operator.owns(gs[0]) || !operator.owns(op) || !operator.owns(co) {
+		t.Fatal("operator owns a key-list grant (P28) or lost a socket grant")
 	}
 }
 
@@ -69,6 +69,9 @@ func TestWatchGrantForKeyCaller(t *testing.T) {
 	}
 	if _, err := f.m.WatchGrant(alice, "card", "bob"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("key watched as another principal", err)
+	}
+	if _, err := f.m.WatchGrant(operator, "card", "alice"); !errors.Is(err, ErrForbidden) {
+		t.Fatal("operator watch used a key-list grant (P28)", err)
 	}
 	if _, err := f.m.WatchGrant(bob, "card", "bob"); !errors.Is(err, ErrForbidden) {
 		t.Fatal("key with no grants", err)
