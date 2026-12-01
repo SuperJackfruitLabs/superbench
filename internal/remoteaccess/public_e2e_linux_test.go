@@ -128,8 +128,12 @@ func TestPublicOnOpensTwo(t *testing.T) {
 	if got := opened(t, f); !slices.Equal(got, want) {
 		t.Fatalf("listeners opened %v, want %v", got, want)
 	}
-	if line := "remote access: public listener on " + public + ", host key " + f.access.authority.HostFingerprint() + "\n"; !strings.Contains(logged.String(), line) {
-		t.Fatalf("log %q lacks %q", logged.String(), line)
+	// Serve logs after it publishes the authority that serve waits for.
+	line := "remote access: public listener on " + public + ", host key " + f.access.authority.HostFingerprint() + "\n"
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logged.String(), line); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("log %q lacks %q", logged.String(), line)
+		}
 	}
 	s, body := f.status(t, "card")
 	if !slices.Contains(s.Features, "public") || s.PublicAddress != public || s.Address != f.addr {
@@ -255,13 +259,18 @@ func TestPublicListenerBlocksFailingSource(t *testing.T) {
 			t.Fatalf("fleet listener refused attempt %d", i+1)
 		}
 	}
+	// The server closes a connection just before it counts the failure, so
+	// the block may land up to a few attempts late, never early.
 	tries := 1
 	for ; greeted(t, public); tries++ {
-		if tries > remotelimit.MaxFailures+3 {
-			t.Fatal("public listener never blocked the failing source")
+		if tries >= remotelimit.MaxFailures+3 {
+			t.Fatalf("public listener still greets the failing source at attempt %d", tries)
 		}
 	}
-	if tries <= remotelimit.MaxFailures || !greeted(t, f.addr) {
-		t.Fatalf("public blocked at attempt %d; fleet still greets: %v", tries, greeted(t, f.addr))
+	if tries <= remotelimit.MaxFailures {
+		t.Fatalf("public blocked at attempt %d, before %d failures", tries, remotelimit.MaxFailures)
+	}
+	if !greeted(t, f.addr) {
+		t.Fatal("fleet listener refused the source the public listener blocked")
 	}
 }
