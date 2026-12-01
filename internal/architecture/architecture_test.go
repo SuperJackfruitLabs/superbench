@@ -157,6 +157,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/remotesftp":              {},                                                                   // SFTP confined to one os.Root; no other authority.
 				"internal/remotepolicy":            {"internal/activation", "internal/benchlabels", "internal/remoteca"}, // Coordinator ceilings; InCeiling is the one ceiling check.
 				"internal/remotegrant":             {"internal/benchlabels", "internal/remotepolicy"},                    // The grant store; Grant.Covers is the one grant check.
+				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
