@@ -701,8 +701,8 @@ The public listener's caps sit inside the host-wide ones:
 | Door connections per source | 1 | |
 
 So the fleet listener always keeps 32 connections in all, 8 unauthenticated slots and 4 door slots,
-whatever the public side is doing. A certificate holder cannot take every slot through the public
-listener. The per-workspace session caps (8 writer, 8 watcher) stay host-wide.
+whatever the public side is doing. A certificate holder cannot take every slot on the host through
+the public listener. The per-workspace session caps (8 writer, 8 watcher) stay host-wide.
 
 ### Accepted risks
 
@@ -717,6 +717,8 @@ listener. The per-workspace session caps (8 writer, 8 watcher) stay host-wide.
   because connections run concurrently.
 - **The firewall is the real defence against a flood.** Every connection is accepted before the
   source check, and `benchd`'s file-descriptor limit is shared by both listeners.
+- **No per-certificate cap.** One authorized certificate holder can take all 32 public slots and
+  lock other public users out until the certificate expires. The fleet is unaffected.
 - **Certificates.** While public is on, any valid certificate also works from the internet until it
   expires.
 

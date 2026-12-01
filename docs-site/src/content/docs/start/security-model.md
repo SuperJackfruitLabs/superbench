@@ -79,7 +79,9 @@ sudo, and a sudo caller cannot select another policy. See
   sharing one IPv4 address can block each other. A source can record about 12 failures, not
   exactly 10. Every connection is accepted before the source check, so your firewall is the real
   defence against a flood. While public is on, any valid certificate also works from the internet
-  until it expires. Run it behind your own firewall. See
+  until it expires. There is no per-certificate cap, so one authorized certificate holder can take all
+  32 public slots and lock other public users out until the certificate expires; the fleet is
+  unaffected. Run it behind your own firewall. See
   [Remote access](/concepts/remote-access/#public-listener).
 - **Remote sessions are not isolation of untrusted code.** A session sees only its bench, but a
   supervised run on the same host can still reach a live session through `/proc` and ptrace, and
