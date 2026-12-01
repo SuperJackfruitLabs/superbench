@@ -52,7 +52,7 @@ func (h Handler) watch(w http.ResponseWriter, r *http.Request, uid uint32, admit
 	// Built field by field: a composite literal of a type named *Credential
 	// reads as a process credential switch to the architecture pin.
 	var out remoteproto.WatchCredential
-	out.Certificate, out.User, out.Address = issued.Line, remoteca.Principal(claims.BenchID), h.Address
+	out.Certificate, out.User, out.Address, out.PublicAddress = issued.Line, remoteca.Principal(claims.BenchID), h.Address, h.PublicAddress
 	out.HostKey, out.HostKeyFingerprint = h.Authority.HostKeyLine(), h.Authority.HostFingerprint()
 	out.GrantID, out.Principal, out.ValidBefore = claims.GrantID, claims.Principal, remoteproto.Stamp(issued.ValidBefore)
 	out.WorkingDirectory, out.GrantExpiresAt = g.WorkingDirectory, remoteproto.Stamp(g.GrantExpiresAt)
