@@ -1,7 +1,6 @@
 package remotelimit
 
 import (
-	"fmt"
 	"net/netip"
 	"sync"
 	"testing"
@@ -135,7 +134,7 @@ func TestTableFullRefusesUnknown(t *testing.T) {
 	}
 	nu := netip.MustParseAddr("198.51.100.9")
 	if !s.Full() || s.Allow(nu) {
-		t.Fatal("unknown must be refused when full")
+		t.Fatal("unknown must be refused when every entry is blocked")
 	}
 	if s.Fail(nu) || s.Allow(nu) {
 		t.Fatal("Fail must do nothing when full")
@@ -149,18 +148,102 @@ func TestTableFullRefusesUnknown(t *testing.T) {
 	}
 }
 
+func TestFullTableEvictsOldestUnblocked(t *testing.T) {
+	s, c := setup()
+	for i := 0; i < MaxSources; i++ {
+		s.Fail(addr(i))
+		c.add(time.Millisecond)
+	}
+	nu := netip.MustParseAddr("198.51.100.9")
+	if s.Full() || !s.Allow(nu) {
+		t.Fatal("new source must be allowed by eviction")
+	}
+	s.Fail(nu)
+	if len(s.m) != MaxSources {
+		t.Fatalf("size %d", len(s.m))
+	}
+	if _, ok := s.m[SourceKey(addr(0))]; ok {
+		t.Fatal("oldest not evicted")
+	}
+	if _, ok := s.m[SourceKey(addr(1))]; !ok {
+		t.Fatal("second oldest evicted")
+	}
+	if _, ok := s.m[SourceKey(nu)]; !ok {
+		t.Fatal("new source not tracked")
+	}
+}
+
 func TestStaleEntriesEvicted(t *testing.T) {
 	s, c := setup()
 	for i := 0; i < MaxSources; i++ {
 		s.Fail(addr(i))
 	}
-	nu := netip.MustParseAddr("198.51.100.9")
-	if s.Allow(nu) {
-		t.Fatal("full table admitted unknown")
-	}
 	c.add(FailureWindow + time.Second)
-	if !s.Allow(nu) {
-		t.Fatal("stale entries not evicted")
+	if !s.Allow(netip.MustParseAddr("198.51.100.9")) || len(s.m) != 0 {
+		t.Fatal("stale entries not dropped")
+	}
+}
+
+func TestWindowEdge(t *testing.T) {
+	s, c := setup()
+	for i := 0; i < 9; i++ {
+		if s.Fail(ip) {
+			t.Fatalf("blocked at %d", i+1)
+		}
+		c.add(time.Minute)
+	}
+	// now is +9m: the 10th failure is inside the window.
+	if !s.Fail(ip) {
+		t.Fatal("10th failure inside the window must block")
+	}
+	other := netip.MustParseAddr("192.0.2.2")
+	s2, c2 := setup()
+	for i := 0; i < 9; i++ {
+		s2.Fail(other)
+	}
+	c2.add(FailureWindow)
+	if s2.Fail(other) || !s2.Allow(other) {
+		t.Fatal("failure at exactly the window edge must start a fresh count")
+	}
+	if s2.m[SourceKey(other)].count != 1 {
+		t.Fatal("count not fresh")
+	}
+}
+
+func TestBlockedNotEvictedAfterWindow(t *testing.T) {
+	s, c := setup()
+	for i := 0; i < 9; i++ {
+		s.Fail(ip)
+		if i < 8 {
+			c.add(time.Minute)
+		}
+	}
+	c.add(time.Minute) // +9m
+	if !s.Fail(ip) {
+		t.Fatal("expected block at +9m")
+	}
+	c.add(time.Minute) // +10m: window elapsed, block still active
+	for i := 1; i <= MaxSources; i++ {
+		s.Fail(addr(i))
+	}
+	if s.Allow(ip) {
+		t.Fatal("blocked source was evicted")
+	}
+}
+
+func TestZeroAddrSharesKey(t *testing.T) {
+	s, _ := setup()
+	if SourceKey(netip.Addr{}) != SourceKey(netip.Addr{}) {
+		t.Fatal("zero keys differ")
+	}
+	for i := 0; i < MaxFailures; i++ {
+		s.Fail(netip.Addr{})
+	}
+	if s.Allow(netip.Addr{}) {
+		t.Fatal("zero addr must fail closed")
+	}
+	if !s.Allow(ip) {
+		t.Fatal("real source affected")
 	}
 }
 
@@ -180,5 +263,4 @@ func TestConcurrentUse(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
-	_ = fmt.Sprint(s.Full())
 }

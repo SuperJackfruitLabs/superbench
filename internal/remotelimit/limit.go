@@ -1,4 +1,6 @@
 // Package remotelimit limits failed authentications per source address.
+// When the table is full, the oldest unblocked source is evicted for a new one;
+// a new source is refused only when every tracked source is blocked.
 package remotelimit
 
 import (
@@ -22,6 +24,7 @@ const (
 type Key netip.Prefix
 
 // SourceKey maps an address to its Key, unmapping IPv4-in-IPv6 first.
+// The zero Addr maps to one shared key, so invalid addresses fail closed together.
 func SourceKey(a netip.Addr) Key {
 	a = a.Unmap().WithZone("")
 	bits := 32
@@ -40,6 +43,7 @@ func (k Key) String() string { return netip.Prefix(k).String() }
 
 type entry struct {
 	start        time.Time
+	last         time.Time
 	count        int
 	blockedUntil time.Time
 }
@@ -60,6 +64,8 @@ func New(now func() time.Time) *Sources {
 }
 
 // Allow reports whether the source may try to authenticate.
+// It is not atomic with Fail: if the table fills in between, that Fail is
+// dropped and the next Allow refuses the source.
 func (s *Sources) Allow(a netip.Addr) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,6 +97,7 @@ func (s *Sources) Fail(a netip.Addr) (blocked bool) {
 	if !e.blockedUntil.IsZero() || now.Sub(e.start) >= FailureWindow {
 		*e = entry{start: now}
 	}
+	e.last = now
 	e.count++
 	if e.count >= MaxFailures {
 		e.blockedUntil = now.Add(BlockFor)
@@ -99,22 +106,40 @@ func (s *Sources) Fail(a netip.Addr) (blocked bool) {
 	return false
 }
 
-// Full reports whether the table has no room for another source.
+// Full reports whether every entry is blocked, so no new source can be added.
 func (s *Sources) Full() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.fullLocked(s.now())
 }
 
-// fullLocked drops idle entries when at capacity, then reports if still full.
+// fullLocked makes room when at capacity and reports whether it could not.
+// It drops idle entries, then evicts the unblocked entry with the oldest failure.
 func (s *Sources) fullLocked(now time.Time) bool {
 	if len(s.m) < MaxSources {
 		return false
 	}
+	var oldest Key
+	var oldestAt time.Time
+	found := false
 	for k, e := range s.m {
 		if !now.Before(e.blockedUntil) && now.Sub(e.start) >= FailureWindow {
 			delete(s.m, k)
+			continue
+		}
+		if now.Before(e.blockedUntil) {
+			continue
+		}
+		if !found || e.last.Before(oldestAt) {
+			oldest, oldestAt, found = k, e.last, true
 		}
 	}
-	return len(s.m) >= MaxSources
+	if len(s.m) < MaxSources {
+		return false
+	}
+	if !found {
+		return true
+	}
+	delete(s.m, oldest)
+	return false
 }
