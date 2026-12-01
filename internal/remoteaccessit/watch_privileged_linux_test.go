@@ -1,6 +1,6 @@
 //go:build linux && serviceidentityfixture
 
-package remoteaccess
+package remoteaccessit
 
 // Opt-in root fixture (F10), run by scripts/check-identity-ci.py in private
 // mount and network namespaces under a bounded cgroup. A watcher's stock ssh,
