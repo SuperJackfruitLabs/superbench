@@ -7,17 +7,17 @@ import (
 	"net/netip"
 )
 
-// errWildcard is a fleet address that would listen on every interface.
-// Activation refuses it first; the listener refuses it again.
-var errWildcard = errors.New("remote access listens only on one exact fleet address, never a wildcard or zoned address")
+// errWildcard is a fleet or public address that would listen on every
+// interface. Activation refuses it first; the listener refuses it again.
+var errWildcard = errors.New("remote access listens only on one exact address, never a wildcard or zoned address")
 
-// listenFleet binds exactly addr. Where the kernel allows it (Linux:
-// IP_FREEBIND, IPV6_FREEBIND) the bind succeeds before any interface carries
-// the address, so benchd can start before the tailnet brings it up and
-// accepts connections from the moment it does. Freebind changes only when the
+// listenOn binds exactly addr, the fleet or the public address. Where the
+// kernel allows it (Linux: IP_FREEBIND, IPV6_FREEBIND) the bind succeeds
+// before any interface carries the address, so benchd can start before the
+// network brings it up and accepts connections from the moment it does. Freebind changes only when the
 // address must exist: the listener is still bound to that one address, and
 // any other bind error, such as an address already in use, is returned.
-func listenFleet(ctx context.Context, addr netip.AddrPort) (net.Listener, error) {
+func listenOn(ctx context.Context, addr netip.AddrPort) (net.Listener, error) {
 	if !addr.IsValid() || addr.Addr().Unmap().IsUnspecified() || addr.Addr().Zone() != "" {
 		return nil, errWildcard
 	}
