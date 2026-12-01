@@ -6,6 +6,23 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- The operator key list, off by default. With `remote_keys` on (it requires `remote_access`; a read
+  also needs `remote_watchers`), `keys` entries in `/etc/superbench/remote-policy.json` name a
+  remote caller's public key, its principal and its read and write grants. The key connects to the
+  SSH door as the new `credential` user, runs `read KEY` or `write KEY`, and gets a certificate for
+  that key alone: a watcher's (15 minutes) or, with the lease held for its principal, a writer's (30
+  minutes). `bench workspace remote-credential --remote HOST:PORT` does it with the stock `ssh`.
+  A key may use its own grants and an operator's socket grants for its principal, never a
+  coordinator's. Over the socket, a watch is never issued under a key-list grant.
+- `bench workspace remote-policy show|reload` shows and re-reads the policy file without a
+  restart, coordinator ceilings included; before, a changed ceiling needed a restart. A reload cuts
+  the sessions and certificates issued under a removed or changed key's grants; certificates issued
+  under an operator's grant are not cut, and a removed writer's leftover processes end at release or
+  stop.
+- **No schema change and no `bench migrate` for this release.** Rollback to v0.0.4: remove
+  `remote_keys` from `activation.json` and `keys` from `remote-policy.json` first, since v0.0.4
+  refuses both, then reinstall the v0.0.4 executables.
+
 ## v0.0.4 — 2026-11-30
 
 - Read-only watchers, off by default. With `remote_watchers` on (it requires `remote_access`), an

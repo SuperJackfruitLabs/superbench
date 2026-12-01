@@ -19,17 +19,18 @@ func (m Manager) RecordCertificate(r remoteschema.CertificateRecord) error {
 // SessionStarted re-admits the claims and records the session in the same
 // transaction, so no session row starts after a fence has ended the others.
 // The admission names the key and bench, and the claims the access, grant
-// and principal (F27); the record's own are ignored.
+// and principal (F27; a socket writer has neither); the record's own are
+// ignored.
 func (m Manager) SessionStarted(a Admission, r remoteschema.SessionRecord) (int64, error) {
 	if err := m.valid(); err != nil {
 		return 0, err
 	}
 	var id int64
 	err := m.Prep.Update(func(rows benchstate.Database, tx *sql.Tx) error {
-		check, c := admitted, a.Claims
-		r.Access, r.GrantID, r.Principal = "write", "", ""
+		check, c := m.writing, a.Claims
+		r.Access, r.GrantID, r.Principal = "write", c.GrantID, c.Principal
 		if c.Mode == remotegrant.ModeRead {
-			check, r.Access, r.GrantID, r.Principal = m.watched, remotegrant.ModeRead, c.GrantID, c.Principal
+			check, r.Access = m.watched, remotegrant.ModeRead
 		}
 		b, err := check(rows, c)
 		if err != nil {

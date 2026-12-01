@@ -79,3 +79,40 @@ func FuzzParseWatchRequest(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParsePolicyRequest(f *testing.F) {
+	f.Add([]byte(`{"version":"` + Version + `","operation":"policy_show"}`))
+	f.Add([]byte(`{"version":"` + Version + `","operation":"policy_reload","operation":"policy_show"}`))
+	f.Add([]byte(`{}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		r, err := ParsePolicyRequest(raw)
+		if err != nil {
+			return
+		}
+		if r.Operation != OperationPolicyShow && r.Operation != OperationPolicyReload {
+			t.Fatal("other operation accepted", r)
+		}
+		again, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back, err := ParsePolicyRequest(again); err != nil || back != r {
+			t.Fatal("accepted request does not round-trip", r, back, err)
+		}
+	})
+}
+
+func FuzzParseDoorCommand(f *testing.F) {
+	for _, s := range []string{"read cp_ab12", "write k-1", "read k ", "read  k", "write k\n", "read a/b"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		c, err := ParseDoorCommand(s)
+		if err != nil {
+			return
+		}
+		if c.Mode != "read" && c.Mode != "write" || c.Mode+" "+c.Key != s {
+			t.Fatal("accepted command does not re-format to itself", c, s)
+		}
+	})
+}

@@ -256,3 +256,88 @@ func TestGrantAndWatchWireNames(t *testing.T) {
 		t.Errorf("watch credential %s", raw)
 	}
 }
+
+func TestParsePolicyRequestStrict(t *testing.T) {
+	for _, op := range []string{"policy_show", "policy_reload"} {
+		raw := `{"version":"` + Version + `","operation":"` + op + `"}`
+		if r, err := ParsePolicyRequest([]byte(raw)); err != nil || r != (PolicyRequest{Version: Version, Operation: op}) {
+			t.Errorf("%s: %v %v", raw, r, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"version":"` + Version + `","operation":"policy_show","key":"card"}`,
+		`{"version":"` + Version + `","operation":"remote_status"}`,
+		`{"version":"` + Version + `","operation":"policy_show","operation":"policy_reload"}`,
+		`{"version":"` + Version + `"}`,
+		`{"version":"v0","operation":"policy_show"}`,
+		`{"version":"` + Version + `","operation":"policy_show"} {}`,
+	} {
+		if r, err := ParsePolicyRequest([]byte(raw)); !errors.Is(err, ErrInvalid) || r != (PolicyRequest{}) {
+			t.Errorf("%s: accepted %v %v", raw, r, err)
+		}
+	}
+}
+
+func TestPolicyWireNames(t *testing.T) {
+	raw, _ := json.Marshal(PolicySummary{Coordinators: []PolicyCoordinator{{Name: "suite", UID: 990, Ceiling: []string{"board=*"}, MaxGrantHours: 24}},
+		Keys: []PolicyKey{{Name: "alice", Principal: "alice", Fingerprint: "SHA256:a", Grants: []PolicyKeyGrant{{GrantID: testGrant, Mode: "read", Scope: "label:board=a"}}}}})
+	want := `{"keys_enabled":false,"watchers_enabled":false,"coordinators":[{"name":"suite","uid":990,"ceiling":["board=*"],"max_grant_hours":24}],"keys":[{"name":"alice","principal":"alice","fingerprint":"SHA256:a","grants":[{"grant_id":"` + testGrant + `","mode":"read","scope":"label:board=a"}]}]}`
+	if string(raw) != want {
+		t.Errorf("policy summary %s", raw)
+	}
+}
+
+func TestParseDoorCommand(t *testing.T) {
+	for raw, want := range map[string]DoorCommand{"read cp_ab12": {"read", "cp_ab12"}, "write k-1": {"write", "k-1"}} {
+		if got, err := ParseDoorCommand(raw); err != nil || got != want {
+			t.Errorf("%q: %v %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"", "read", "read ", "read  k", "read k ", "read k\n", "Read k", "delete k", "read k extra", "read " + strings.Repeat("k", MaxDoorCommand), "read k\x00", "read a/b", " read k", "read\tk"} {
+		if got, err := ParseDoorCommand(raw); !errors.Is(err, ErrInvalid) || got != (DoorCommand{}) {
+			t.Errorf("%q: accepted %v %v", raw, got, err)
+		}
+	}
+	if DoorUser != "credential" || MaxDoorCommand != 512 || OperationKeyCredential != "key_credential" {
+		t.Error("door constants")
+	}
+}
+
+func TestKeyCredentialWireNames(t *testing.T) {
+	var c KeyCredential
+	c.Certificate, c.User, c.Address, c.HostKey, c.HostKeyFingerprint = "c", "u", "a", "h", "f"
+	c.Mode, c.Principal, c.GrantID, c.ValidBefore, c.WorkingDirectory = "read", "p", "g", "v", "w"
+	raw, _ := json.Marshal(c)
+	want := `{"certificate":"c","user":"u","address":"a","host_key":"h","host_key_fingerprint":"f","mode":"read","principal":"p","grant_id":"g","valid_before":"v","working_directory":"w","grant_expires_at":""}`
+	if string(raw) != want {
+		t.Errorf("key credential %s", raw)
+	}
+}
+
+func TestParseKeyCredentialReply(t *testing.T) {
+	want := KeyCredential{Certificate: "c", User: "u", Address: "a", HostKey: "h", HostKeyFingerprint: "f", Mode: "read", Principal: "p", GrantID: "g", ValidBefore: "2026-11-30T00:00:00Z", WorkingDirectory: "w"}
+	result, _ := json.Marshal(want)
+	env := func(op, body string) []byte {
+		return []byte(`{"version":"` + Version + `","operation":"` + op + `",` + body + `}`)
+	}
+	ok := env(OperationKeyCredential, `"ok":true,"result":`+string(result))
+	if got, err := ParseKeyCredentialReply(ok); err != nil || got != want {
+		t.Fatal("ok reply", got, err)
+	}
+	var api *APIError
+	refused := env(OperationKeyCredential, `"ok":false,"error":{"code":"not_holder","message":"the lease is not held"}`)
+	if _, err := ParseKeyCredentialReply(refused); !errors.As(err, &api) || api.Code != "not_holder" {
+		t.Fatal("refusal not an APIError", err)
+	}
+	for name, raw := range map[string][]byte{
+		"unknown-envelope-field":  env(OperationKeyCredential, `"ok":true,"result":`+string(result)+`,"x":1`),
+		"unknown-result-field":    env(OperationKeyCredential, `"ok":true,"result":{"certificate":"c","x":1}`),
+		"wrong-operation":         env(OperationWatcher, `"ok":true,"result":`+string(result)),
+		"wrong-operation-refusal": env(OperationWatcher, `"ok":false,"error":{"code":"c","message":"m"}`),
+		"empty":                   nil,
+	} {
+		if _, err := ParseKeyCredentialReply(raw); err == nil || errors.As(err, &api) {
+			t.Errorf("%s: accepted: %v", name, err)
+		}
+	}
+}

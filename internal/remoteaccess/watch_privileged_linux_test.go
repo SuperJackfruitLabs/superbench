@@ -111,9 +111,13 @@ type stdio struct {
 type daemonConfig struct {
 	CA, Scopes, Root, LayoutID, PublicKey string
 	Claims                                remoteca.Claims
+	Policy                                []byte // a key list: also serve the credential user
 }
 
-type daemonReply struct{ Certificate, HostKey, Address, Error string }
+type daemonReply struct {
+	Certificate, HostKey, Address, Error string
+	Sessions                             int64 // session rows, for a key-list fixture
+}
 
 // watchDaemon is benchd's door for one watcher, as the daemon uid: the real
 // remotessh server and installed launcher, a fixed read admission and real
@@ -147,12 +151,17 @@ func watchDaemon() int {
 		}
 		return remotestate.Admission{Key: fixtureKey, BenchID: got.BenchID, LayoutID: c.LayoutID, Root: c.Root, Claims: got, Access: "read"}, nil
 	}
+	audit := &memoryAudit{}
+	cfg := remotessh.Config{Authority: auth, Admit: admit, Launcher: logged{remotesession.Installed{}}, Audit: audit, Registry: remotessh.NewRegistry(), Watch: &hostWatch{root: c.Scopes, open: map[string]execution.Execution{}}}
+	keys, err := keyDoor(&cfg, auth, c)
+	if err != nil {
+		return fail(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	cfg := remotessh.Config{Authority: auth, Admit: admit, Launcher: logged{remotesession.Installed{}}, Audit: &memoryAudit{}, Registry: remotessh.NewRegistry(), Watch: &hostWatch{root: c.Scopes, open: map[string]execution.Execution{}}}
 	go func() { done <- remotessh.Serve(ctx, l, cfg) }()
 	_ = out.Encode(daemonReply{Certificate: issued.Line, HostKey: auth.HostKeyLine(), Address: l.Addr().String()})
-	_, _ = io.Copy(io.Discard, in)
+	daemonCommands(in, out, keys, audit)
 	cancel()
 	if err := <-done; err != nil {
 		fmt.Fprintln(os.Stderr, "serve:", err)
@@ -180,8 +189,8 @@ type memoryAudit struct {
 func (m *memoryAudit) SessionStarted(a remotestate.Admission, r remoteschema.SessionRecord) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r.Access != "read" || a.Access != "read" {
-		return 0, errors.New("a watcher session without read access")
+	if r.Access != a.Access {
+		return 0, errors.New("a session without its admission's access")
 	}
 	m.n++
 	return m.n, nil
@@ -253,6 +262,7 @@ type watcherFixture struct {
 	daemon               *exec.Cmd
 	daemonIn             io.WriteCloser
 	daemonErr            *lockedBuffer
+	daemonOut            *json.Decoder
 }
 
 func must(t *testing.T, err error) {
@@ -304,7 +314,7 @@ func appendLine(t *testing.T, path, line string) {
 // account and its sudo rule), the fixed helper and bench-sftp, one bench
 // whose member is a Git repository as bootstrap makes it, a delegated cgroup
 // root, and the daemon serving the watcher's door.
-func installedWatcher(t *testing.T) *watcherFixture {
+func installedWatcher(t *testing.T, keys bool) *watcherFixture {
 	guardNamespaces(t) // Before any mount, file or child.
 	cgroupRoot := os.Getenv("SUPERBENCH_EXECUTION_CGROUP_ROOT")
 	if !strings.HasPrefix(cgroupRoot, "/sys/fs/cgroup/superbench-identity-ci-") {
@@ -413,7 +423,7 @@ func installedWatcher(t *testing.T) *watcherFixture {
 	if out, err := exec.Command("ip", "link", "set", "lo", "up").CombinedOutput(); err != nil {
 		t.Fatalf("ip link set lo up: %v %s", err, out)
 	}
-	f.startDaemon(filepath.Join(base, "daemon"), layoutID)
+	f.startDaemon(filepath.Join(base, "daemon"), layoutID, keys)
 	return f
 }
 
@@ -455,7 +465,7 @@ func (f *watcherFixture) repository() string {
 
 // startDaemon runs this binary as the daemon uid in its own child of the
 // delegated root, and takes the watcher certificate it issues.
-func (f *watcherFixture) startDaemon(state, layoutID string) {
+func (f *watcherFixture) startDaemon(state, layoutID string, keys bool) {
 	t, p := f.t, f.p
 	mkdir(t, state, p.DaemonUID, p.DaemonGID, 0700)
 	mkdir(t, f.client, 0, 0, 0700)
@@ -485,12 +495,17 @@ func (f *watcherFixture) startDaemon(state, layoutID string) {
 	f.daemon, f.daemonIn = cmd, in
 	t.Cleanup(f.stopDaemon)
 	claims := remoteca.Claims{BenchID: randomHex(t), Mode: "read", GrantID: randomHex(t), Principal: "agentpod:watcher"}
-	config, err := json.Marshal(daemonConfig{CA: filepath.Join(state, "remote"), Scopes: p.CgroupRoot, Root: f.bench, LayoutID: layoutID, PublicKey: strings.TrimSpace(string(public)), Claims: claims})
+	c := daemonConfig{CA: filepath.Join(state, "remote"), Scopes: p.CgroupRoot, Root: f.bench, LayoutID: layoutID, PublicKey: strings.TrimSpace(string(public)), Claims: claims}
+	if keys {
+		c.Policy = keyListPolicy(c.PublicKey, claims.BenchID)
+	}
+	config, err := json.Marshal(c)
 	must(t, err)
 	_, err = in.Write(append(config, '\n'))
 	must(t, err)
 	var reply daemonReply
-	if err := json.NewDecoder(out).Decode(&reply); err != nil || reply.Error != "" {
+	f.daemonOut = json.NewDecoder(out)
+	if err := f.daemonOut.Decode(&reply); err != nil || reply.Error != "" {
 		t.Fatalf("daemon: %v %s %s", err, reply.Error, f.daemonErr.String())
 	}
 	f.user = remoteca.Principal(claims.BenchID)
@@ -580,7 +595,7 @@ func (f *watcherFixture) unchanged(before, what string) {
 }
 
 func TestInstalledWatcherWritesRefused(t *testing.T) {
-	f := installedWatcher(t)
+	f := installedWatcher(t, false)
 	before := f.digest()
 
 	// ssh: every write is the kernel's EROFS.

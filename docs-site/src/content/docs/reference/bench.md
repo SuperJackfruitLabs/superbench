@@ -138,8 +138,9 @@ Operations: `create`, `recover`, `lease`, `setup`, `run`, `checkpoint`, `release
 
 ### Remote access operations
 
-`remote-credential`, `remote-status`, `remote-grant` and `remote-watch` talk to the daemon's
-`/v2/remote/*` routes and need `--socket`; see [Remote access](/concepts/remote-access/).
+`remote-credential`, `remote-status`, `remote-grant`, `remote-watch` and `remote-policy` talk to the
+daemon's `/v2/remote/*` routes and need `--socket`, except `remote-credential --remote`, which asks the
+SSH door; see [Remote access](/concepts/remote-access/).
 
 ```sh
 bench workspace remote-credential --socket SOCKET --public-key FILE [--certificate-out FILE] [--token TOKEN] KEY
@@ -148,6 +149,8 @@ bench workspace remote-grant --socket SOCKET add --principal P [--expires 8h] (-
 bench workspace remote-grant --socket SOCKET list [--principal P] [KEY]
 bench workspace remote-grant --socket SOCKET remove GRANT_ID
 bench workspace remote-watch --socket SOCKET --principal P --public-key FILE [--certificate-out FILE] KEY
+bench workspace remote-policy --socket SOCKET show|reload
+bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--certificate-out FILE] KEY
 ```
 
 `remote-credential` takes the lease token from `--token` or `BENCH_LEASE_TOKEN`, writes the
@@ -161,6 +164,21 @@ the grant never expires, which only an operator may ask for. `remove` takes the 
 `remote_watchers` is off, all three `remote-grant` verbs and `remote-watch` answer `watchers_off`. `remote-watch`
 asks for a 15-minute read-only certificate for one principal on one workspace under a grant that
 covers it, takes no lease token, and accepts an `ssh-ed25519` or `ecdsa-sha2-nistp256` key.
+
+`remote-policy show` prints the remote policy in force: the `remote_keys` and `remote_watchers`
+switches, the coordinators and each listed key by name, principal and fingerprint with its grants
+and their IDs. `remote-policy reload` re-reads `/etc/superbench/remote-policy.json` and applies it
+without a restart, cutting what the new list no longer covers; a file that is refused keeps the
+running policy. Both are for an operator and answer `policy_off` while `remote_watchers` and
+`remote_keys` are both off.
+
+`remote-credential --remote` is for a key in the operator key list, from a machine with no access to
+the socket. It runs the stock `ssh` as the user `credential` with `--identity` (the private key,
+never a `.pub`), checks the host key against `--known-hosts` (required), asks for `--mode` `read`
+(the default, a watcher certificate) or `write` (a writer certificate, with the lease held for the
+key's principal), writes the certificate to `--certificate-out` (default: the identity file name
+plus `-cert.pub`, mode 0644) and prints the reply as JSON. It cannot be combined with `--socket`,
+`--public-key` or `--token`.
 
 `create` and `recover` take `--label key=value`, repeatable up to 8 times. Labels are set once and
 never change; a label grant can then cover every workspace that carries one.

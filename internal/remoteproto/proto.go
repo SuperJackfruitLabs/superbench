@@ -21,12 +21,20 @@ const (
 	Version = "superbench.remote.v1"
 	MaxBody = 16 << 10
 
-	OperationCredential  = "writer_certificate"
-	OperationStatus      = "remote_status"
-	OperationGrantAdd    = "grant_add"
-	OperationGrantRemove = "grant_remove"
-	OperationGrantList   = "grant_list"
-	OperationWatcher     = "watcher_certificate"
+	OperationCredential   = "writer_certificate"
+	OperationStatus       = "remote_status"
+	OperationGrantAdd     = "grant_add"
+	OperationGrantRemove  = "grant_remove"
+	OperationGrantList    = "grant_list"
+	OperationWatcher      = "watcher_certificate"
+	OperationPolicyShow   = "policy_show"
+	OperationPolicyReload = "policy_reload"
+	// OperationKeyCredential is the SSH door's reply to a listed key.
+	OperationKeyCredential = "key_credential"
+	// DoorUser is the SSH door's user for listed keys; MaxDoorCommand bounds
+	// its one exec command.
+	DoorUser       = "credential"
+	MaxDoorCommand = 512
 	// MaxGrantList bounds the grants one grant_list reply carries.
 	MaxGrantList = 200
 	maxPublicKey = 8 << 10
@@ -143,7 +151,7 @@ type Status struct {
 	Certificates       []Certificate     `json:"certificates"`
 	Sessions           []Session         `json:"sessions"`
 	// Features lists what this host supports, sorted. It is "labels", plus
-	// "watchers" when remote_watchers is on.
+	// "keys" when remote_keys is on and "watchers" when remote_watchers is on.
 	Features []string `json:"features"`
 	// Workspace is set only when the request named a key.
 	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
@@ -275,6 +283,53 @@ type GrantList struct {
 	Grants []Grant `json:"grants"`
 }
 
+// PolicyRequest shows the remote policy benchd serves, or reloads it from its
+// file. Operators only.
+type PolicyRequest struct {
+	Version   string `json:"version"`
+	Operation string `json:"operation"`
+}
+
+// ParsePolicyRequest accepts exactly the version and policy_show or
+// policy_reload.
+func ParsePolicyRequest(raw []byte) (PolicyRequest, error) {
+	f, ok := fields(raw, []string{"version", "operation"}, nil)
+	if !ok || f["version"] != Version || f["operation"] != OperationPolicyShow && f["operation"] != OperationPolicyReload {
+		return PolicyRequest{}, ErrInvalid
+	}
+	return PolicyRequest{Version: Version, Operation: f["operation"]}, nil
+}
+
+// PolicySummary is the remote policy in force. A key is named by its
+// fingerprint, never its public key line; each key grant carries the ID its
+// certificates name. No slice is null.
+type PolicySummary struct {
+	KeysEnabled     bool                `json:"keys_enabled"`
+	WatchersEnabled bool                `json:"watchers_enabled"`
+	Coordinators    []PolicyCoordinator `json:"coordinators"`
+	Keys            []PolicyKey         `json:"keys"`
+}
+
+type PolicyCoordinator struct {
+	Name          string   `json:"name"`
+	UID           uint32   `json:"uid"`
+	Ceiling       []string `json:"ceiling"`
+	MaxGrantHours uint32   `json:"max_grant_hours"`
+}
+
+type PolicyKey struct {
+	Name        string           `json:"name"`
+	Principal   string           `json:"principal"`
+	Fingerprint string           `json:"fingerprint"`
+	Grants      []PolicyKeyGrant `json:"grants"`
+}
+
+type PolicyKeyGrant struct {
+	GrantID string `json:"grant_id"`
+	Mode    string `json:"mode"`
+	Scope   string `json:"scope"`
+}
+
 // WatchRequest asks for a read-only watcher certificate for PublicKey on Key's
 // bench, under a grant that covers Principal.
 type WatchRequest struct {
@@ -296,6 +351,38 @@ type WatchCredential struct {
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	GrantID            string `json:"grant_id"`
 	Principal          string `json:"principal"`
+	ValidBefore        string `json:"valid_before"`
+	WorkingDirectory   string `json:"working_directory"`
+	GrantExpiresAt     string `json:"grant_expires_at"`
+}
+
+// DoorCommand is the SSH door's one exec command: Mode "read" or "write" for
+// the workspace Key.
+type DoorCommand struct{ Mode, Key string }
+
+// ParseDoorCommand accepts exactly "read KEY" or "write KEY": one ASCII space
+// and a workspace key, nothing else, at most MaxDoorCommand bytes.
+func ParseDoorCommand(s string) (DoorCommand, error) {
+	mode, key, _ := strings.Cut(s, " ")
+	if len(s) > MaxDoorCommand || mode != "read" && mode != "write" || !keyPattern.MatchString(key) {
+		return DoorCommand{}, ErrInvalid
+	}
+	return DoorCommand{Mode: mode, Key: key}, nil
+}
+
+// KeyCredential is the SSH door's certificate for a listed key: a watcher's
+// (read) or a lease writer's (write), naming the grant and principal, never a
+// lease token. Times are whole seconds; GrantExpiresAt is "" for a grant that
+// never expires.
+type KeyCredential struct {
+	Certificate        string `json:"certificate"`
+	User               string `json:"user"`
+	Address            string `json:"address"`
+	HostKey            string `json:"host_key"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Mode               string `json:"mode"`
+	Principal          string `json:"principal"`
+	GrantID            string `json:"grant_id"`
 	ValidBefore        string `json:"valid_before"`
 	WorkingDirectory   string `json:"working_directory"`
 	GrantExpiresAt     string `json:"grant_expires_at"`
@@ -384,6 +471,21 @@ func ParseResponse(raw []byte, status int, operation string) (json.RawMessage, e
 		return nil, ErrResponse
 	}
 	return nil, r.Error
+}
+
+// ParseKeyCredentialReply reads the SSH door's stdout: the strict
+// key_credential envelope, ok:false returned as its *APIError. The door's
+// exit status carries no information the envelope does not.
+func ParseKeyCredentialReply(raw []byte) (KeyCredential, error) {
+	var c KeyCredential
+	result, err := ParseResponse(raw, http.StatusOK, OperationKeyCredential)
+	if err != nil {
+		// Not a success envelope: it is either a refusal or malformed.
+		_, err = ParseResponse(raw, http.StatusServiceUnavailable, OperationKeyCredential)
+		return c, err
+	}
+	err = Decode(result, &c)
+	return c, err
 }
 
 // Decode reads a result strictly into v.

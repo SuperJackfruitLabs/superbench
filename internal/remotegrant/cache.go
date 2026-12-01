@@ -54,3 +54,18 @@ func (c *Cache) All() []Grant {
 	})
 	return out
 }
+
+// ReplaceKeyList swaps the key-list grants for gs in one step: every cached
+// FromKeyList grant goes, gs comes in, and every other grant stays.
+func (c *Cache) ReplaceKeyList(gs []Grant) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, g := range c.grants {
+		if g.FromKeyList() {
+			delete(c.grants, id)
+		}
+	}
+	for _, g := range gs {
+		c.grants[g.ID] = g
+	}
+}

@@ -71,6 +71,11 @@ type Config struct {
 	// Watch serves read certificates; nil refuses every one at
 	// VerifiedPublicKeyCallback.
 	Watch WatchScopes
+	// Credential serves the credential user; nil refuses it at
+	// PublicKeyCallback.
+	Credential CredentialDoor
+	// credentialTimeout replaces CredentialTimeout in tests.
+	credentialTimeout time.Duration
 }
 
 func (c Config) valid() error {
@@ -136,6 +141,9 @@ func serverConfig(c Config) *ssh.ServerConfig {
 			if offers++; offers > maxKeyOffers {
 				return nil, errRefused
 			}
+			if meta.User() == CredentialUser {
+				return c.listedKey(key)
+			}
 			claims, cert, err := c.Authority.Verify(meta.User(), key, c.now())
 			if err != nil {
 				return nil, errRefused
@@ -145,6 +153,9 @@ func serverConfig(c Config) *ssh.ServerConfig {
 			return &ssh.Permissions{ExtraData: map[any]any{identityKey{}: id}}, nil
 		},
 		VerifiedPublicKeyCallback: func(_ ssh.ConnMetadata, _ ssh.PublicKey, p *ssh.Permissions, _ string) (*ssh.Permissions, error) {
+			if key, ok := p.ExtraData[keyIdentityKey{}].(*keyIdentity); ok && c.stillListed(key) {
+				return p, nil
+			}
 			id, ok := p.ExtraData[identityKey{}].(*identity)
 			if !ok {
 				return nil, errRefused
@@ -189,6 +200,10 @@ func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 	c.Registry.leaveHandshake()
 	handshaking = false
 	_ = nc.SetDeadline(time.Time{})
+	if key, ok := sc.Permissions.ExtraData[keyIdentityKey{}].(*keyIdentity); ok {
+		serveCredential(ctx, c, sc, key, chans, reqs)
+		return
+	}
 	id, ok := sc.Permissions.ExtraData[identityKey{}].(*identity)
 	if !ok {
 		_ = sc.Close()

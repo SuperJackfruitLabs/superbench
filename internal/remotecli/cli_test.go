@@ -270,3 +270,35 @@ func TestRemoteGrantAndWatchCLI(t *testing.T) {
 		t.Fatal("refused invocation reached the socket")
 	}
 }
+
+func TestRemotePolicyCLI(t *testing.T) {
+	summary := remoteproto.PolicySummary{KeysEnabled: true, Coordinators: []remoteproto.PolicyCoordinator{}, Keys: []remoteproto.PolicyKey{{Name: "alice", Principal: "alice", Fingerprint: "SHA256:a", Grants: []remoteproto.PolicyKeyGrant{}}}}
+	socket, seen := serve(t, func(path string, body []byte) (int, any) {
+		if path != "/v2/remote/policy" {
+			return 404, &remoteproto.APIError{Code: "not_found", Message: "unknown endpoint"}
+		}
+		return 200, summary
+	})
+	want, _ := json.Marshal(summary)
+	for verb, op := range map[string]string{"show": "policy_show", "reload": "policy_reload"} {
+		var stdout, stderr bytes.Buffer
+		if err := Run(context.Background(), "remote-policy", []string{"--socket", socket, verb}, &stdout, &stderr); err != nil {
+			t.Fatal(verb, err, stderr.String())
+		}
+		if got := string((*seen)[len(*seen)-1]); got != `{"version":"`+remoteproto.Version+`","operation":"`+op+`"}` {
+			t.Errorf("%s sent %s", verb, got)
+		}
+		if stdout.String() != string(want)+"\n" {
+			t.Errorf("%s printed %s", verb, stdout.String())
+		}
+	}
+	sent := len(*seen)
+	for _, args := range [][]string{{"--socket", socket}, {"--socket", socket, "edit"}, {"--socket", socket, "show", "extra"}, {"show"}} {
+		if err := Run(context.Background(), "remote-policy", args, io.Discard, io.Discard); err == nil {
+			t.Error("accepted", args)
+		}
+	}
+	if len(*seen) != sent {
+		t.Fatal("a refused invocation reached the socket")
+	}
+}

@@ -6,7 +6,6 @@ package remotegrant
 
 import (
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,40 +20,25 @@ const (
 
 	operatorPrefix    = "operator:"
 	coordinatorPrefix = "coordinator:"
+	keyListPrefix     = "keylist:"
 )
 
 var (
 	ErrGrant    = errors.New("invalid remote grant")
 	ErrNotFound = errors.New("remote grant not found")
-
-	benchIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // Scope names what a grant reaches: exactly one of a bench ID or a label
-// selector. A label scope never carries the value wildcard.
-type Scope struct {
-	BenchID string
-	Label   benchlabels.Selector
-}
+// selector (benchlabels owns the syntax, the key list shares it).
+type Scope = benchlabels.Scope
 
-// ParseScope reads "bench:<32 hex>" or "label:<k>=<v>".
+// ParseScope reads "bench:<32 hex>" or "label:<k>=<v>"; it refuses with ErrGrant.
 func ParseScope(s string) (Scope, error) {
-	if id, ok := strings.CutPrefix(s, "bench:"); ok && benchIDPattern.MatchString(id) {
-		return Scope{BenchID: id}, nil
+	scope, err := benchlabels.ParseScope(s)
+	if err != nil {
+		return Scope{}, ErrGrant
 	}
-	if text, ok := strings.CutPrefix(s, "label:"); ok {
-		if sel, err := benchlabels.ParseSelector(text); err == nil && sel.Value != "*" {
-			return Scope{Label: sel}, nil
-		}
-	}
-	return Scope{}, ErrGrant
-}
-
-func (s Scope) String() string {
-	if s.BenchID != "" {
-		return "bench:" + s.BenchID
-	}
-	return "label:" + s.Label.String()
+	return scope, nil
 }
 
 // OperatorCreator names a grant made by an operator uid on benchd's socket.
@@ -68,9 +52,8 @@ func CoordinatorCreator(name string) string { return coordinatorPrefix + name }
 // validCreator accepts "operator:<uid>" in canonical decimal or
 // "coordinator:<name>".
 func validCreator(s string) bool {
-	if uid, ok := strings.CutPrefix(s, operatorPrefix); ok {
-		n, err := strconv.ParseUint(uid, 10, 32)
-		return err == nil && OperatorCreator(uint32(n)) == s
+	if strings.HasPrefix(s, operatorPrefix) {
+		return ByOperator(Grant{CreatedBy: s})
 	}
 	name, ok := strings.CutPrefix(s, coordinatorPrefix)
 	return ok && name != ""
@@ -99,7 +82,7 @@ func (g Grant) Active(now time.Time) bool {
 // Covers is the one grant check: g lets principal reach b in mode at now. A
 // coordinator's grant also needs that coordinator still in the policy and b
 // within its ceiling, which includes b's labels having been set by its uid. An
-// operator's label grant covers any bench carrying the label.
+// operator's or key list's label grant covers any bench carrying the label.
 func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepolicy.Policy) bool {
 	if !g.Active(now) || g.Mode != mode || g.Principal != principal || principal == "" {
 		return false
@@ -119,5 +102,5 @@ func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepo
 		c, ok := p.ByName(name)
 		return ok && c.InCeiling(b.Labels, b.LabelsBy)
 	}
-	return validCreator(g.CreatedBy)
+	return validCreator(g.CreatedBy) || g.FromKeyList()
 }

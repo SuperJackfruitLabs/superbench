@@ -17,6 +17,7 @@ type Registry struct {
 	next     uint64
 	total    int // accepted connections not yet closed
 	unauth   int // of those, connections still in the handshake
+	creds    int // of those, credential connections
 	conns    map[uint64]*conn
 	sessions map[slot]int // open session channels
 }
@@ -135,4 +136,16 @@ func (r *Registry) Extend(fingerprint string, c remoteca.Claims, until time.Time
 			x.extend(until)
 		}
 	}
+}
+
+// credential takes (take true) one of the MaxCredentialConns credential
+// slots, or gives one back.
+func (r *Registry) credential(take bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !take || r.creds < MaxCredentialConns {
+		r.creds += map[bool]int{true: 1, false: -1}[take]
+		return true
+	}
+	return false
 }

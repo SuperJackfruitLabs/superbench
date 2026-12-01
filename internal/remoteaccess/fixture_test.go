@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -118,6 +119,8 @@ type fixture struct {
 	scopes *scopes
 	access *Access
 	tokens map[string]string // key -> lease token
+	holder string            // the holder lease acquires for
+	shift  atomic.Int64      // keysFixture's certificate clock offset
 	leases []string          // every token granted, oldest first
 	addr   string
 	done   chan error
@@ -138,14 +141,14 @@ func git(t *testing.T, dir string, args ...string) {
 // same store with the test launcher, fake scopes and a pre-bound listener.
 // The Access is not serving yet, and remote_watchers is off.
 func newFixture(t *testing.T, keys ...string) *fixture {
-	return buildFixture(t, false, keys...)
+	return buildFixture(t, activation.Switches{}, keys...)
 }
 
 // newWatchFixture is newFixture with remote_watchers on and no remote
 // policy file (no coordinators).
 func newWatchFixture(t *testing.T, keys ...string) *fixture {
 	usePolicy(t, filepath.Join(t.TempDir(), "absent-remote-policy.json"))
-	return buildFixture(t, true, keys...)
+	return buildFixture(t, activation.Switches{RemoteWatchers: true}, keys...)
 }
 
 // usePolicy points New at path until the test ends.
@@ -155,7 +158,7 @@ func usePolicy(t *testing.T, path string) {
 	t.Cleanup(func() { policyPath = old })
 }
 
-func buildFixture(t *testing.T, watchers bool, keys ...string) *fixture {
+func buildFixture(t *testing.T, on activation.Switches, keys ...string) *fixture {
 	t.Helper()
 	root, err := os.MkdirTemp("", "sb-remote-")
 	if err != nil {
@@ -165,7 +168,7 @@ func buildFixture(t *testing.T, watchers bool, keys ...string) *fixture {
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{scopes: newScopes(), tokens: map[string]string{}}
+	f := &fixture{scopes: newScopes(), tokens: map[string]string{}, holder: "worker"}
 	f.ops = workspaceops.Manager{Store: bench.Store{State: filepath.Join(root, "state"), Data: filepath.Join(root, "data")}, RemoteScopes: f.scopes}
 	var repos []protocolv2.Repository
 	for _, name := range []string{"api", "web"} {
@@ -183,7 +186,7 @@ func buildFixture(t *testing.T, watchers bool, keys ...string) *fixture {
 	}
 	yes := true
 	for _, key := range keys {
-		create := protocolv2.Request{Version: protocolv2.Version, Operation: "create", Key: key, RequestID: "create-" + key, Initialize: &yes, CheckpointRepository: "api", Repositories: repos}
+		create := protocolv2.Request{Version: protocolv2.Version, Operation: "create", Key: key, RequestID: "create-" + key, Initialize: &yes, CheckpointRepository: "api", Repositories: repos, Labels: map[string]string{"board": "brd_1"}}
 		if _, err := f.ops.Execute(context.Background(), create, operator); err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +198,7 @@ func buildFixture(t *testing.T, watchers bool, keys ...string) *fixture {
 	}
 	t.Cleanup(func() { l.Close() })
 	f.addr = l.Addr().String()
-	on := activation.Switches{FreshPayload: true, RemoteAccess: true, RemoteWatchers: watchers, RemoteFleetAddress: netip.MustParseAddrPort(f.addr)}
+	on.FreshPayload, on.RemoteAccess, on.RemoteFleetAddress = true, true, netip.MustParseAddrPort(f.addr)
 	if f.access, err = New(f.ops.Store, on, map[uint32]bool{operator: true}, map[uint32]bool{reader: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -203,10 +206,11 @@ func buildFixture(t *testing.T, watchers bool, keys ...string) *fixture {
 	return f
 }
 
-// lease acquires key for "worker" and keeps its token.
+// lease acquires key for f.holder ("worker" unless a test changed it) and
+// keeps its token.
 func (f *fixture) lease(t *testing.T, key string) string {
 	t.Helper()
-	held, err := f.ops.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "lease", Key: key, Holder: "worker", RequestID: fmt.Sprintf("lease-%s-%d", key, len(f.leases))}, operator)
+	held, err := f.ops.Execute(context.Background(), protocolv2.Request{Version: protocolv2.Version, Operation: "lease", Key: key, Holder: f.holder, RequestID: fmt.Sprintf("lease-%s-%d", key, len(f.leases))}, operator)
 	if err != nil || held.GrantToken == "" {
 		t.Fatal("lease", err)
 	}

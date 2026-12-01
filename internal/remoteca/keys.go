@@ -7,6 +7,7 @@ package remoteca
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -75,6 +76,16 @@ func Fingerprint(authorizedKey string) (string, error) {
 		return "", err
 	}
 	return ssh.FingerprintSHA256(k), nil
+}
+
+// ClientKey checks a client key line as parseClientKey does and returns it as
+// "type base64" without any comment, with its SHA256 fingerprint.
+func ClientKey(line string) (authorized, fingerprint string, err error) {
+	k, err := parseClientKey(line)
+	if err != nil {
+		return "", "", err
+	}
+	return k.Type() + " " + base64.StdEncoding.EncodeToString(k.Marshal()), ssh.FingerprintSHA256(k), nil
 }
 
 // parseClientKey accepts exactly one bare ssh-ed25519 or ecdsa-sha2-nistp256

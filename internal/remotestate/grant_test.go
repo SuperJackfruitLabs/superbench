@@ -98,7 +98,7 @@ func TestGrantableRefusesEveryOtherState(t *testing.T) {
 		w, l := *ready.Workspace, *ready.Lease
 		b.Workspace, b.Lease = &w, &l
 		change(&b)
-		if _, err := grantable(map[string]*model.Bench{"card": &b}, nil, "card", f.token); !errors.Is(err, ErrConflict) {
+		if _, err := grantable(map[string]*model.Bench{"card": &b}, nil, "card", tokenOwner(f.token)); !errors.Is(err, ErrConflict) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

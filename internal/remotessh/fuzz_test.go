@@ -154,10 +154,13 @@ func FuzzSessionRequests(f *testing.F) {
 	f.Add(encodeRequests(fuzzRequest{"subsystem", true, ssh.Marshal(subsystemMsg{"sftp"})}, fuzzRequest{"shell", true, nil}))
 	f.Add(encodeRequests(fuzzRequest{"env", true, ssh.Marshal(struct{ K, V string }{"A", "B"})}, fuzzRequest{"x11-req", true, nil}, fuzzRequest{"auth-agent-req@openssh.com", true, nil}, fuzzRequest{"signal", false, ssh.Marshal(struct{ S string }{"KILL"})}))
 	f.Add(encodeRequests(fuzzRequest{"pty-req", true, ssh.Marshal(ptyRequestMsg{Term: "x", Cols: 1001, Rows: 1})}, fuzzRequest{"exec", true, []byte{0, 0, 0, 1, 0}}))
-	// Every input runs under both identities: a writer's certificate and a
+	f.Add(encodeRequests(fuzzRequest{"exec", true, ssh.Marshal(execMsg{"read card"})}, fuzzRequest{"exec", true, ssh.Marshal(execMsg{"write card"})}))
+	// Every input runs under three identities: a writer's certificate, a
 	// watcher's (read) one, whose sessions must all launch read-only in its
-	// one watch scope.
+	// one watch scope, and a listed key as the credential user, which never
+	// launches.
 	h, w := NewHarness(f, nil), NewWatcher(f, nil)
+	k, _ := NewCredential(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		fuzzSession(t, h.Launches, raw, func() (*ssh.Client, <-chan struct{}) { return h.Connect(t) })
 		before := len(w.Launches.Admissions())
@@ -166,6 +169,10 @@ func FuzzSessionRequests(f *testing.F) {
 			if a.Access != "read" || a.Execution.Kind != remotestate.KindWatch {
 				t.Fatalf("a watcher session launched with %+v", a)
 			}
+		}
+		fuzzSession(t, k.Launches, raw, func() (*ssh.Client, <-chan struct{}) { return k.ConnectCredential(t) })
+		if n := len(k.Launches.Started()) + k.Lease.Count() + len(k.Log.Snapshot()); n != 0 {
+			t.Fatalf("a credential connection reached a session %d times", n)
 		}
 	})
 }

@@ -43,7 +43,7 @@ func policy(t *testing.T, ceiling ...string) remotepolicy.Policy {
 // fixture's bench board=a, card=c1 as the suite coordinator's uid.
 func watching(t *testing.T, f *fixture, ceiling ...string) {
 	t.Helper()
-	f.m.Grants, f.m.Policy, f.m.Watchers = remotegrant.NewCache(nil), policy(t, ceiling...), true
+	f.m.Grants, f.m.Policy, f.m.Watchers = remotegrant.NewCache(nil), remotepolicy.NewLive(policy(t, ceiling...)), true
 	f.raw(t, map[string]any{"$.Workspace.Labels": map[string]string{"board": "a", "card": "c1"}, "$.Workspace.LabelsBy": suiteUID})
 }
 
@@ -196,7 +196,7 @@ func TestCoordinatorAddGrantRules(t *testing.T) {
 	}
 
 	// F15: a value wildcard in the ceiling admits any value of that key only.
-	f.m.Policy = policy(t, "board=*")
+	f.m.Policy.Store(policy(t, "board=*"))
 	f.add(t, suite, "alice", "label:board=b", "", f.hours(1))
 	if _, err := f.m.AddGrant(suite, "alice", "label:card=c1", "", f.hours(1)); !errors.Is(err, ErrForbidden) {
 		t.Fatal("wildcard on another key", err)

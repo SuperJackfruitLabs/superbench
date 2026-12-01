@@ -11,8 +11,8 @@ isolation of untrusted code**.
 
 ## Turning it on
 
-Two settings in `/etc/superbench/activation.json` (see the pilot installation guide for the whole
-file):
+These settings in `/etc/superbench/activation.json` (see the pilot installation guide for the whole
+file) turn on the door; `remote_watchers` and `remote_keys` are further switches below:
 
 | Setting | Meaning |
 | --- | --- |
@@ -48,7 +48,7 @@ before it is restored. The pilot installation guide has the steps.
 - A **writer certificate** lasts 30 minutes. Its principal is `b-<bench id>`, where the bench id is
   the workspace's id, and it carries the extension `superbench-lease@superbench.dev`, which names
   the lease ID and generation it was issued for.
-- Only an operator on the Unix socket can ask for one, with `POST /v2/remote/credentials` or
+- Only an operator on the Unix socket can ask for one this way (a listed key asks the door instead; see Key list below), with `POST /v2/remote/credentials` or
   `bench workspace remote-credential`, presenting the lease token and the public key to certify.
   The caller keeps the private key. The key must be a bare `ssh-ed25519` or `ecdsa-sha2-nistp256`
   key, not one of `benchd`'s own; an ed25519 key that is not a valid point, or has small order
@@ -188,8 +188,8 @@ under the same label included.
 ### The coordinator ceiling file
 
 A suite coordinator is a uid on the socket that the root-owned file `/etc/superbench/remote-policy.json`
-names, with the label selectors it may grant within. `benchd` reads it once at start, only when
-`remote_watchers` is on; a missing file means no coordinators. A grant outside the ceiling is
+names, with the label selectors it may grant within. `benchd` reads it at start, and again on `remote-policy reload` (see Key list below), only when
+`remote_watchers` or `remote_keys` is on; a missing file means no coordinators. A grant outside the ceiling is
 refused with `forbidden`. A suite node whose uid is an operator and has no entry in the file grants
 as an operator, outside any ceiling, so give every coordinator an entry. A ceiling bounds which
 workspaces a coordinator may grant on, not where their contents came from: a coordinator that is
@@ -252,8 +252,8 @@ At most 8 watcher sessions are open per bench, counted separately from writer se
 These end a watcher's open sessions, each within about a second:
 
 - the grant is removed, or expires;
-- a coordinator's ceiling no longer covers the bench (a narrowed ceiling takes effect when `benchd`
-  next starts, because the file is read at start);
+- a coordinator's ceiling no longer covers the bench (a narrowed ceiling takes effect at the next
+  `remote-policy reload`, or when `benchd` next starts: the file is not watched);
 - the workspace is archived;
 - the workspace is reclaimed, including idle reclaim;
 - the workspace is transferred;
@@ -271,6 +271,157 @@ holds.
 `principal`, so an audit row says who watched and under which grant. For a writer, `access` is
 `write` and the other two are empty. Certificates carry no secret; principals and grant IDs are
 public.
+
+## Key list
+
+The key list lets a remote caller get a certificate **without access to the Unix socket**. The
+operator names the caller's public key in the policy file, and the key asks the SSH door for its own
+certificate. It is **off by default**.
+
+### Turning it on
+
+Set `remote_keys` to `true` in `/etc/superbench/activation.json`; it requires `remote_access`, and
+the file is refused without it. It needs no schema change and no `bench migrate`. With it off, the
+`credential` user is refused, `keys` entries are ignored and no key can get a certificate.
+
+`remote_keys` alone serves **write** requests. A **read** request (a watcher certificate) also needs
+`remote_watchers`: without it the door answers `watchers_off`. Both switches read the same policy
+file.
+
+### The `keys` entries
+
+`/etc/superbench/remote-policy.json` (root:root, mode 0644, the file the coordinator ceiling uses)
+takes an optional `keys` array beside `coordinators`:
+
+```json
+{
+  "version": "superbench.remote-policy.v1",
+  "coordinators": [],
+  "keys": [
+    {
+      "name": "alice-laptop",
+      "principal": "alice",
+      "public_key": "ssh-ed25519 AAAA... alice@laptop",
+      "grants": [
+        {"mode": "read", "scope": "label:team=web"},
+        {"mode": "write", "scope": "bench:0123456789abcdef0123456789abcdef"}
+      ]
+    }
+  ]
+}
+```
+
+- `name` is lowercase letters, digits and `-`, starting with a letter, up to 32 characters, and
+  unique. `principal` follows the watcher grant rules above. `public_key` is one bare `ssh-ed25519`
+  or `ecdsa-sha2-nistp256` public key line (a trailing comment is dropped), and no two entries may
+  share a key. At most 128 keys.
+- `grants` is optional, at most 32 per key. Each is `{"mode": "read" | "write", "scope": ...}` with
+  the scope forms of a watcher grant, `bench:<id>` or `label:<key>=<value>`. A key with no grants is
+  certified for nothing. A key-list grant never expires and covers any workspace carrying the label,
+  as an operator's label grant does.
+- A key with a `write` grant needs a principal that is also a valid lease holder name, which allows
+  only `A-Za-z0-9_.:/-` (starting with a letter or digit). The file is refused otherwise: a
+  principal with `@` or `+` can have read grants only.
+- Unknown fields, duplicate names and a malformed entry refuse the whole file, and a refused file
+  keeps the policy that is running.
+
+A key may use **its own** key-list grants, and the operator's socket grants for its own principal
+(`remote-grant add --principal alice`). It never uses a coordinator's grants.
+
+Principals are free text: nothing ties `alice` to a person. The operator must not give a key the
+principal of a suite coordinator or of a lease holder it does not mean, because a key whose
+principal is the lease's holder can write to that lease's bench.
+
+### Asking for a certificate
+
+A listed key connects to the SSH door as the user `credential`, with that key and no certificate,
+and runs exactly one command, `read KEY` or `write KEY`, where `KEY` is the workspace key. The door
+answers with a JSON reply on stdout and closes. The `credential` user has no shell, no SFTP and
+reaches no bench; at most 8 such connections are open at once and each lasts at most 30 seconds.
+Those are the only bounds: there is **no per-key rate limit**, so a listed key can ask again as often
+as it can connect. Every issued certificate writes an audit row (see `remote-status`); refused
+requests are not audited.
+
+- **read** gives a watcher certificate, as `remote-watch` does, under one of the key's read grants.
+  It needs `remote_watchers`.
+- **write** gives a writer certificate, and needs the workspace's **lease held with the key's
+  principal as its holder**, and one of the key's write grants covering the workspace. The door
+  checks the holder first: asking to write without the lease held for that principal answers
+  `not_holder`, even for a key that has no write grant, and only then `forbidden`.
+
+**Only the key that authenticated is certified.** The door certifies that public key and no other;
+there is no way to ask for a certificate for a different key. The certificate lasts 30 minutes for a
+writer and 15 for a watcher, backdated one minute for clock skew, and names its grant and
+principal. The reply carries the certificate, `user` (the bench's SSH user), the address, the host
+key and fingerprint, `mode`, `principal`, `grant_id`, `valid_before` and `working_directory`.
+Renew by asking again with the same key before `valid_before`: that extends connections that are
+already open, as a renewal over the socket does. A listed writer's certificate also stops when the
+lease ends or changes generation, when its grant stops covering the workspace, or when the key
+is removed.
+
+With plain `ssh` and `jq`, pinning the host key in a `known_hosts` file first (for a port other than
+22 the line starts `[ADDRESS]:PORT`):
+
+```sh
+ssh -o BatchMode=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=./bench_known_hosts \
+  -i ./alice_ed25519 -p PORT credential@ADDRESS read fix-login > reply.json
+jq -r .result.certificate reply.json > ./alice_ed25519-cert.pub
+ssh -i ./alice_ed25519 -o CertificateFile=./alice_ed25519-cert.pub \
+  -o UserKnownHostsFile=./bench_known_hosts -p PORT "$(jq -r .result.user reply.json)@ADDRESS" 'git log --oneline -5'
+```
+
+A refusal is a reply with `"ok": false` and an `error` with a `code`: `forbidden` (key not listed,
+or no grant covers the workspace), `not_holder`, `watchers_off`, `workspace_not_found`, `conflict`
+(the workspace is not usable for remote access), `invalid_request` or `unavailable`.
+
+The same request with the `bench` client, which runs the stock `ssh` itself and writes the
+certificate next to the key (`--certificate-out` changes where):
+
+```sh
+bench workspace remote-credential --remote ADDRESS:PORT --identity ./alice_ed25519 \
+  --known-hosts ./bench_known_hosts --mode write fix-login
+```
+
+`--mode` is `read` (the default) or `write`. `--remote` cannot be combined with `--socket`,
+`--public-key` or `--token`, and `--known-hosts` is required: `ssh` checks the host key.
+
+### Changing the list: `remote-policy`
+
+```sh
+bench workspace remote-policy --socket /run/superbench/benchd.sock show
+bench workspace remote-policy --socket /run/superbench/benchd.sock reload
+```
+
+Both are for an operator on the socket (never a uid the file names as a coordinator) and answer
+`policy_off` while both `remote_watchers` and `remote_keys` are off. `show` prints the switches, the
+coordinators and each key by name, principal and fingerprint (never the key itself) with its grants
+and their IDs. `reload` re-reads the file under the same checks as at start and, if it is refused,
+keeps the policy that is running and says why. Key-list grants are not in `remote-grant list` and
+cannot be removed over the socket: the file owns them.
+
+A reload applies at once to new requests, and the sweep that runs about every second cuts what the
+new list no longer covers:
+
+- A removed key, or one whose name, key, principal or a grant changed, loses the grants it had: its
+  **watcher and writer sessions** are cut, its certificates stop admitting, and the door refuses it.
+  An unchanged entry keeps its grants and sessions.
+- A removed writer's **leftover processes** (anything it detached from its session) are not killed by
+  the cut. They end at `release` or `stop`, which fence the lease's remote
+  execution.
+- A coordinator's changed ceiling or removed entry takes effect the same way, with no restart.
+
+**Edit the file in place; never move it away before a reload.** A reload while
+`/etc/superbench/remote-policy.json` is missing is not refused: a missing file means an empty
+policy, so the reload succeeds, drops every coordinator and every key, and the next sweep cuts their
+sessions and certificates. To remove the file's contents on purpose, write an empty policy
+(`{"version": "superbench.remote-policy.v1", "coordinators": []}`) rather than deleting the file; to change it, replace it atomically with a
+complete file.
+
+Removing a key cuts only the certificates issued **under that key's key-list grants**. An operator's
+socket watch never uses a key-list grant, so an operator who wants a watcher must have an operator
+grant (`remote-grant add`), and a watcher certificate issued under an operator grant lives until that
+grant is removed or its certificate expires, whatever happens to the key. To cut everything for a
+person, remove the key and the operator grants for the principal.
 
 ## Known limits
 
@@ -290,15 +441,16 @@ These are documented follow-ups, not built:
   only while its grant stands.
 - The host key fingerprint is printed by `bench workspace remote-status` and returned with each
   certificate, not by `bench host-status`.
-- Renewal is a request on the Unix socket only; there is no renew request on the open SSH
-  connection.
+- Renewal is a new request, on the Unix socket or, for a listed key, to the door; there is no renew
+  request on an open session's SSH connection.
 
 ## Not built yet
 
-The operator key list (a remote caller with no access to the Unix socket), OIDC authentication, the
-public listener, and the harness wiring that asks for certificates automatically. A suite
-coordinator can ask through its node; the harness wiring ships in its own release. Today a caller
-needs access to the Unix socket to obtain any certificate. A writer certificate needs the lease
-token. A watcher certificate is issued only to an operator or a suite coordinator: a coordinator
-only under grants it made, and a uid in `--reader-uids` (which stays local-only status) cannot watch. `remote_access_public`, and a `keys` or
-`issuers` entry in the policy file, are refused as unknown.
+OIDC authentication, the public listener, and the harness wiring that asks for certificates
+automatically. A suite coordinator can ask through its node; the harness wiring ships in its own
+release. A caller without access to the Unix socket needs a key in the operator key list: there is
+no other way in from the network. A writer certificate over the socket needs the lease token. A
+watcher certificate over the socket is issued only to an operator or a suite coordinator: a
+coordinator only under grants it made, and a uid in `--reader-uids` (which stays local-only status)
+cannot watch. `remote_access_public` and an `issuers` entry in the policy file are refused as
+unknown.

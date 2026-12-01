@@ -1,7 +1,9 @@
 // Package remoteapi serves benchd's /v2/remote/* socket routes: a writer
 // certificate for an operator holding the lease token, remote status for
 // operators and readers, and, while remote_watchers is on, watch grants and
-// read-only watcher certificates for operators and coordinators. The service owns peer authentication; this handler
+// read-only watcher certificates for operators and coordinators, and, while
+// remote_watchers or remote_keys is on, the operator's view and reload of the
+// remote policy. The service owns peer authentication; this handler
 // owns authorization by uid. A lease token read here is passed only to
 // remotestate.Grant and never written to a reply, a log or an audit row.
 package remoteapi
@@ -16,8 +18,8 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
@@ -32,6 +34,9 @@ type Handler struct {
 	Extend             func(fingerprint string, c remoteca.Claims, until time.Time) // registry hook
 	Now                func() time.Time
 	Watchers           bool // remote_watchers is on
+	Keys               bool // remote_keys is on
+	// Reload re-reads the remote policy file for policy_reload; nil refuses it.
+	Reload func() (remotepolicy.Policy, error)
 	// Caller names a uid's role for the grant and watch routes; nil refuses
 	// every uid.
 	Caller func(uid uint32) (remotestate.Caller, bool)
@@ -49,6 +54,8 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, uid uint32, admit
 		h.grants(w, r, uid, admit)
 	case "/v2/remote/watch":
 		h.watch(w, r, uid, admit)
+	case "/v2/remote/policy":
+		h.policy(w, r, uid, admit)
 	default:
 		reply(w, "", 404, nil, "not_found", "unknown endpoint")
 	}
@@ -127,25 +134,12 @@ func (h Handler) credential(w http.ResponseWriter, r *http.Request, uid uint32, 
 		refuse(w, op, err)
 		return
 	}
-	now := h.now()
-	issued, err := h.Authority.IssueWriter(req.PublicKey, g.Claims, now)
-	if errors.Is(err, remoteca.ErrKey) {
-		reply(w, op, 400, nil, "invalid_request", "public key refused")
-		return
-	}
-	if err != nil {
-		reply(w, op, 503, nil, "unavailable", "certificate not issued")
+	issued, fail := h.issueWriter(m, g, req.PublicKey, fingerprint)
+	if fail != nil {
+		reply(w, op, fail.status, nil, fail.code, fail.message)
 		return
 	}
 	c := g.Claims
-	record := remoteschema.CertificateRecord{Serial: issued.Serial, Key: g.Key, BenchID: c.BenchID, LeaseID: c.LeaseID, Generation: c.Generation, ExecutionID: c.ExecutionID, Holder: g.Holder, Fingerprint: fingerprint, IssuedAt: now, ValidBefore: issued.ValidBefore}
-	if err := m.RecordCertificate(record); err != nil {
-		reply(w, op, 503, nil, "unavailable", "certificate not recorded")
-		return
-	}
-	if h.Extend != nil {
-		h.Extend(fingerprint, c, issued.ValidBefore)
-	}
 	// Built field by field: a composite literal of a type named Credential
 	// reads as a process credential switch to the architecture pin.
 	var out remoteproto.Credential
@@ -154,6 +148,13 @@ func (h Handler) credential(w http.ResponseWriter, r *http.Request, uid uint32, 
 	out.LeaseID, out.Generation, out.ValidBefore = c.LeaseID, c.Generation, stamp(issued.ValidBefore)
 	out.WorkingDirectory = g.WorkingDirectory
 	reply(w, op, 200, out, "", "")
+}
+
+// issueWriter is issueWatch for a lease writer: the socket credential route's
+// and the door's. The record names the lease, its holder and, for a listed
+// key, the grant and principal.
+func (h Handler) issueWriter(m remotestate.Manager, g remotestate.Grant, publicKey, fingerprint string) (remoteca.Issued, *failure) {
+	return h.issue(m, h.Authority.IssueWriter, g.Key, g.Holder, publicKey, fingerprint, g.Claims)
 }
 
 // refuse maps a grant refusal to a static reply. Anything unrecognised is
@@ -202,6 +203,9 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		return
 	}
 	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
+	if h.Keys {
+		out.Features = []string{"keys", "labels"}
+	}
 	if h.Watchers {
 		out.Features = append(out.Features, "watchers")
 	}
@@ -233,19 +237,26 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-func reply(w http.ResponseWriter, operation string, status int, result any, code, message string) {
-	response := remoteproto.Response{Version: remoteproto.Version, Operation: operation, OK: status == 200}
-	if response.OK {
+// envelope is a reply body. ok is false for a refusal, and for a result that
+// does not encode, which is then unavailable.
+func envelope(operation string, ok bool, result any, code, message string) ([]byte, bool) {
+	response := remoteproto.Response{Version: remoteproto.Version, Operation: operation, OK: ok}
+	if ok {
 		raw, err := json.Marshal(result)
-		if err != nil {
-			status, response.OK, code, message = 503, false, "unavailable", "reply not encoded"
-		}
-		response.Result = raw
+		response.OK, response.Result, code, message = err == nil, raw, "unavailable", "reply not encoded"
 	}
 	if !response.OK {
 		response.Result, response.Error = nil, &remoteproto.APIError{Code: code, Message: message}
 	}
 	body, _ := json.Marshal(response)
+	return body, response.OK
+}
+
+func reply(w http.ResponseWriter, operation string, status int, result any, code, message string) {
+	body, ok := envelope(operation, status == 200, result, code, message)
+	if !ok && status == 200 {
+		status = 503
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Second))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
