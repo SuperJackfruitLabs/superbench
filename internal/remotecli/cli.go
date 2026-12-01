@@ -34,6 +34,7 @@ func Run(ctx context.Context, op string, args []string, stdout, stderr io.Writer
 		identity := f.String("identity", "", "with --remote: the listed key's private key file")
 		knownHosts := f.String("known-hosts", "", "with --remote: known_hosts file naming the host key")
 		mode := f.String("mode", "", "with --remote: read (default) or write")
+		tokenFile := f.String("id-token-file", "", "with --remote: file (chmod 600) or - for stdin holding an OIDC ID token")
 		if err := f.Parse(args); err != nil {
 			return err
 		}
@@ -42,12 +43,12 @@ func Run(ctx context.Context, op string, args []string, stdout, stderr io.Writer
 				return errors.New("--remote asks the SSH door: do not combine it with --socket, --public-key or --token")
 			}
 			if f.NArg() != 1 {
-				return errors.New("usage: bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--certificate-out FILE] key")
+				return errors.New("usage: bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--id-token-file FILE|-] [--certificate-out FILE] key")
 			}
-			return doorCredential(ctx, doorRequest{*remote, *identity, *knownHosts, *mode, *out, f.Arg(0)}, stdout, stderr)
+			return doorCredential(ctx, doorRequest{*remote, *identity, *knownHosts, *mode, *out, f.Arg(0), *tokenFile}, cliStdin, stdout, stderr)
 		}
-		if *identity != "" || *knownHosts != "" || *mode != "" {
-			return errors.New("--identity, --known-hosts and --mode need --remote")
+		if *identity != "" || *knownHosts != "" || *mode != "" || *tokenFile != "" {
+			return errors.New("--identity, --known-hosts, --mode and --id-token-file need --remote")
 		}
 		if *socket == "" || *public == "" || f.NArg() != 1 {
 			return errors.New("usage: bench workspace remote-credential --socket PATH --public-key FILE [--certificate-out FILE] [--token TOKEN] key")

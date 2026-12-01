@@ -18,6 +18,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -35,8 +36,16 @@ type Handler struct {
 	Now                func() time.Time
 	Watchers           bool // remote_watchers is on
 	Keys               bool // remote_keys is on
+	OIDCOn             bool // remote_oidc is on
+	// OIDC verifies the door's tokens: one Verifier for benchd's life, so its
+	// replay set survives reloads. JWKS is its key source, which policy_show
+	// reports each issuer's key set from.
+	OIDC *remoteoidc.Verifier
+	JWKS *remoteoidc.Source
 	// Reload re-reads the remote policy file for policy_reload; nil refuses it.
-	Reload func() (remotepolicy.Policy, error)
+	// Reloaded, when set, sees each policy once the state serves it.
+	Reload   func() (remotepolicy.Policy, error)
+	Reloaded func(remotepolicy.Policy)
 	// Caller names a uid's role for the grant and watch routes; nil refuses
 	// every uid.
 	Caller func(uid uint32) (remotestate.Caller, bool)
@@ -205,6 +214,9 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
 	if h.Keys {
 		out.Features = []string{"keys", "labels"}
+	}
+	if h.OIDCOn {
+		out.Features = append(out.Features, "oidc")
 	}
 	if h.Watchers {
 		out.Features = append(out.Features, "watchers")

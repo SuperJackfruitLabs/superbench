@@ -780,7 +780,7 @@ managed readiness or proof that a previous execution has stopped.
 benchd reads the default-off v2 switches only from
 `/etc/superbench/activation.json`. No request, environment variable, `benchd.env`
 entry or command-line flag can set them. The file is a JSON object with the exact
-version, any of eight switches, each a literal `true` or `false`, and two
+version, any of nine switches, each a literal `true` or `false`, and two
 settings:
 
 ```json
@@ -793,7 +793,8 @@ settings:
   "registration_observation": false,
   "remote_access": false,
   "remote_watchers": false,
-  "remote_keys": false
+  "remote_keys": false,
+  "remote_oidc": false
 }
 ```
 
@@ -807,6 +808,7 @@ settings:
 | `remote_access` | The certificate-only SSH listener on `remote_fleet_address`, the `/v2/remote/*` socket routes and `bench-sftp` sessions (the "Remote access" docs page). Off, benchd opens no TCP listener. |
 | `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off` and no policy file is read for them; benchd still fences leftover watch scopes, which reads `remote_watch_scopes` at every start with `remote_access` on and around every archive and reclaim while `<state>/remote` exists. |
 | `remote_keys` | The operator key list: `keys` entries in `/etc/superbench/remote-policy.json` and the `credential` SSH user, which gives a listed key its own watcher or writer certificate with no access to the socket; and `bench workspace remote-policy` ([Remote access](#remote-keys-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
+| `remote_oidc` | OIDC issuers: `issuers` entries in `/etc/superbench/remote-policy.json` and the door's `oidc read` or `oidc write` command, which gives any key (listed or not) a certificate for a valid token from a trusted issuer ([Remote access](#remote-oidc-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
 
 | Setting | Means |
 | --- | --- |
@@ -835,6 +837,7 @@ the socket, and refuses a file that breaks one:
 | `remote_access` | `fresh_payload` and `remote_fleet_address` | Sessions run in the Fresh payload layout. The address is refused without `remote_access`. |
 | `remote_watchers` | `remote_access` | Watchers use the remote listener and the CA. Refused without it. |
 | `remote_keys` | `remote_access` | The credential user is on the remote listener. The file is refused with `remote_keys requires remote_access`. |
+| `remote_oidc` | `remote_access` | OIDC runs on the remote listener. The file is refused with `remote_oidc requires remote_access`. |
 | `receipt_lookup`, `cancellation` | nothing | |
 
 So the registered launch, which needs all five, sets every switch to `true`, and
@@ -870,7 +873,7 @@ coordinator, and only an operator can add grants. When present it must be a sing
 file of at most 64 KiB, owned by root:root with mode 0644 (not group- or world-writable), under root-owned
 directories, with the same checks as `activation.json`; otherwise benchd refuses to start. Edit it,
 then run `bench workspace remote-policy --socket /run/superbench/benchd.sock reload`, which applies it without a
-restart (a restart also does; before this release a changed ceiling needed one). With `remote_watchers` and `remote_keys` both off the
+restart (a restart also does; before this release a changed ceiling needed one). With `remote_watchers`, `remote_keys` and `remote_oidc` all off the
 file is never opened. Give every suite coordinator an entry: a suite node whose uid is in
 `BENCHD_OPERATOR_UIDS` and has no entry grants as an operator, with no expiry required, no labels
 checked, and every grant listed and removable.
@@ -912,7 +915,7 @@ volume); such a view is forbidden all the same.
   grant watching only on workspaces whose labels it set itself and that match a selector, on key and
   value.
 - `max_grant_hours` is optional: 1 to 168, default 24. A coordinator's grant must expire within it.
-- Unknown keys are refused: `issuers` (a later milestone) is not accepted yet. The `keys` list is unused unless `remote_keys` is on (below).
+- Unknown keys are refused. The `keys` list is unused unless `remote_keys` is on, and `issuers` unless `remote_oidc` is on (below).
 - Coordinator grants bind by `name`. Renaming a coordinator, or changing its uid, re-scopes its label
   grants; a bench-scope grant it made fails closed. Operator grants are unaffected.
 
@@ -954,7 +957,7 @@ directories. A refused file stops benchd from starting. The file takes an option
   under an operator's `remote-grant` is not cut by it. A removed writer's leftover processes end when
   its lease is ended by `release` or `stop`.
 - The credential door has no per-key rate limit, only at most 8 concurrent connections of 30 seconds
-  each. Every issued certificate writes an audit row; refused requests are not audited.
+  each. Every issued certificate writes an audit row (OIDC ones too: principal, grant, fingerprint, mode, never the token); refused requests are not audited.
 - This release adds **no schema change and no `bench migrate`**: upgrade the
   executables as usual, add `remote_keys` and the `keys` entries, and restart.
 
@@ -965,6 +968,83 @@ directories. A refused file stops benchd from starting. The file takes an option
 reinstall the v0.0.4 executables with `install.py --upgrade` as under
 [Upgrade the executables](#upgrade-the-executables), then start the unit. The state needs no restore:
 the schema is unchanged.
+
+<a id="remote-oidc-policy"></a>
+**OIDC issuers.** With `remote_oidc` on (it requires `remote_access`; a read request also needs
+`remote_watchers`), benchd reads the same `/etc/superbench/remote-policy.json` at start, with the same
+checks, and the optional `issuers` array beside `coordinators` and `keys`. Any key, listed or not,
+may then run `oidc read|write WORKSPACE` at the `credential` user with a token on standard input
+and gets a certificate for that key. The whole model is in
+the "Remote access" docs page (section "OIDC issuers"); this is the
+operator's reference.
+
+```json
+{
+  "version": "superbench.remote-policy.v1",
+  "coordinators": [],
+  "issuers": [
+    {"name": "idp", "issuer": "https://id.example.com",
+     "audience": "https://h-0f3a9c.hosts.example",
+     "jwks_uri": "https://id.example.com/keys",
+     "max_token_seconds": 900,
+     "rules": [
+       {"match": {"groups": "bench-writers"},
+        "grants": [{"mode": "write", "scope": "label:team=web"}]}
+     ]}
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `name` | Required. Lowercase letters, digits and `-`, up to 32, unique. The principal is `<name>:<sub>`. |
+| `issuer` | Required. An `https://` URL, compared exactly with the token's `iss`, unique. |
+| `audience` | Required. 1 to 256 printable ASCII characters; the token's `aud` must equal it or contain it. Use a different one per bench host, and have the issuer put one audience in each token: a token listing several hosts works once at each. |
+| `jwks_uri` or `jwks` | Exactly one. `jwks_uri` is an `https://` URL; `jwks` is an inline JWK Set of 1 to 16 keys, checked at load. |
+| `max_token_seconds` | Optional, 60 to 3600, default 900: the largest `exp - iat` accepted. |
+| `rules` | Optional, 0 to 64. Each is a `match` (1 to 8 claim names with string values; `iss`, `aud`, `exp`, `nbf`, `iat`, `jti` not allowed) and 1 to 32 `grants`, as for `keys`. A claim matches when it equals the string or is an array containing it; all entries must hold. |
+
+At most 8 issuers. An unknown, duplicate or missing field refuses the file.
+
+- **Reload.** `bench workspace remote-policy --socket /run/superbench/benchd.sock reload` applies a
+  changed `issuers` array (a refused file keeps the running policy; a missing file is an empty policy,
+  as above). Within about a second it cuts the sessions and certificates issued under a removed or
+  edited rule or issuer. Edit the file in place.
+- **`show`.** `remote-policy show` lists each issuer: name, issuer, audience, key source
+  (`jwks_uri` or `inline (N keys)`), `max_token_seconds`, each rule with its ID, match and grants,
+  and the state of its key set: when it was last fetched, how many keys, and the class of the last
+  error. Nothing in it is secret.
+- **Rights are bounded by the certificate:** at most 15 minutes for read, 30 for write; a token is
+  single use; a write also needs the lease held for the principal. Issuer grants live in memory and
+  are dropped when benchd restarts, so callers ask again.
+- **Replay memory is lost on restart:** a token can be accepted once more within its lifetime after a
+  restart. It holds at most 32 live tokens per principal (past that, that principal alone is refused
+  `unavailable`, logged `rate`) and 4,096 in all.
+- **Principals are plain strings.** A key-list principal `idp:alice` and issuer `idp`'s subject
+  `alice` are the same principal for operator grants, leases and audit rows. Choose issuer names
+  that no key-list principal or lease holder starts with (as `<name>:`) unless they are meant to be
+  the same person.
+- **The policy file must not be group- or world-writable.** Whoever can write it, or the issuer's key
+  set, decides who may log in. benchd refuses a file that is.
+- **benchd needs outbound HTTPS to the `jwks_uri`** (system root certificates, no proxy, no
+  redirects, 5 seconds, 64 KiB). On a host with no outbound network, use inline `jwks` and reload to
+  rotate. The keys are fetched on the first token, never at start, so an unreachable issuer does not
+  stop benchd; its tokens are refused `unavailable` once the last good set is 24 hours old.
+- **No per-source limit yet.** An unlisted key can hold one of the 8 door slots for up to 30 seconds
+  without sending a token. Keep the listener on the fleet address.
+- **Leave `remote_oidc` off until a rule or grant needs it.** With it on and an issuer configured,
+  any key reaches the door's `oidc` command even when no rule gives anything (bounded by the 8
+  slots of 30 seconds, and one key-set fetch per issuer every 30 seconds). With it off, an unlisted
+  key is refused at authentication.
+- This release adds **no schema change and no `bench migrate`**: upgrade the executables, add
+  `remote_oidc` and the `issuers` entries, and restart.
+
+**Rollback to v0.0.5.** v0.0.5 refuses both the activation key `remote_oidc` and the policy file's
+`issuers` array (`unknown key`), and does not start. So, in this order: stop the unit, remove
+`remote_oidc` from `/etc/superbench/activation.json` and the `issuers` array from
+`/etc/superbench/remote-policy.json`, reinstall the v0.0.5 executables with `install.py --upgrade` as
+under [Upgrade the executables](#upgrade-the-executables), then start the unit. The state needs no
+restore: the schema is unchanged.
 
 **Schema 31.** Remote access comes with state schema 31, and the upgrade to it is required on
 every activated host, with remote access on or off: run `bench migrate` with the unit stopped
@@ -1006,7 +1086,7 @@ and the daemon behaves exactly as without this feature. benchd runs as the
 installer creates it with mode 0755). If it cannot, benchd cannot tell whether
 the file exists and refuses to start. At start
 benchd logs one line with the effective switches, for example
-`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false`
+`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false remote_oidc=false`
 (with `fresh_payload` on and the setting omitted, `fresh_reclaim_idle=24h0m0s`).
 
 **Existing non-Fresh workspaces.** `fresh_payload` changes only new v2 `create`

@@ -157,14 +157,16 @@ func TestArchitecture(t *testing.T) {
 				"internal/remotesftp":              {},                                                                   // SFTP confined to one os.Root; no other authority.
 				"internal/remotepolicy":            {"internal/activation", "internal/benchlabels", "internal/remoteca"}, // Coordinator ceilings; InCeiling is the one ceiling check.
 				"internal/remotegrant":             {"internal/benchlabels", "internal/remotepolicy"},                    // The grant store; Grant.Covers is the one grant check.
+				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
-				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
+				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
 				"internal/remotecli":               {"internal/client", "internal/remoteproto"},
-				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                // Session-mode leaves of the fixed helper.
-				"internal/remotessh":               {"internal/remoteca", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},                                                                                                                // The SSH door; x/crypto/ssh below.
-				"internal/remotessh/remotesshtest": {"internal/remotesftp", "internal/remotessh", "internal/remotestate"},                                                                                                                                         // Test-only launcher.
-				"internal/remoteaccess":            {"internal/activation", "internal/bench", "internal/remoteapi", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remotesession", "internal/remotessh", "internal/remotestate"}, // Composition: listener lifecycle and routes.
+				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                                       // Session-mode leaves of the fixed helper.
+				"internal/remotessh":               {"internal/remoteca", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},                                                                                                                                       // The SSH door; x/crypto/ssh below.
+				"internal/remotessh/remotesshtest": {"internal/remotesftp", "internal/remotessh", "internal/remotestate"},                                                                                                                                                                // Test-only launcher.
+				"internal/remoteaccessit":          {},                                                                                                                                                                                                                                   // Test-only: remote access's root fixtures.
+				"internal/remoteaccess":            {"internal/activation", "internal/bench", "internal/remoteapi", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remotesession", "internal/remotessh", "internal/remotestate"}, // Composition: listener lifecycle and routes.
 				"internal/remotesession":           {"internal/execution", "internal/payloadexec", "internal/payloadwire", "internal/remotessh", "internal/remotestate", "internal/serviceidentity"},
 			}
 			allowed := !strings.Contains(strings.Split(p, "/")[0], ".")

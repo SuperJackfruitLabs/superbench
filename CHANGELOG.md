@@ -6,6 +6,31 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- OIDC issuers, off by default. With `remote_oidc` on (it requires `remote_access`; a read also
+  needs `remote_watchers`), `issuers` entries in `/etc/superbench/remote-policy.json` name an
+  identity provider benchd trusts: its URL, the audience for this host, where its keys are (a
+  `jwks_uri` or an inline `jwks`) and rules that map claims to read and write grants. Nothing is
+  trusted by default.
+- The SSH door's `credential` user takes `oidc read WORKSPACE` and `oidc write WORKSPACE` with an ID
+  token on standard input, from a key that need not be listed: the key gets a certificate for that
+  workspace under the principal `<issuer name>:<sub>`, for 15 minutes (read) or 30 (write; the lease
+  must be held for the principal). A token is single use, and rights last only as long as the
+  certificate. An unlisted key can run nothing else. The issuer's signing keys are fetched lazily over HTTPS
+  (10-minute cache, last good set for 24 hours). Replay memory and issuer grants are lost on
+  restart; there is no per-source limit before authentication yet.
+- At most 32 live tokens per principal (a token is live until 60 seconds after its `exp`): beyond
+  that the door answers `unavailable`, "asking too often", and logs `rate`; other principals are
+  unaffected. A token that earns no grant of the asked mode (from the issuer's rules or an operator
+  grant for its principal) is answered `forbidden` before any workspace lookup.
+- `bench workspace remote-credential --remote … --id-token-file FILE|-` asks the door with a token.
+- `bench workspace remote-policy show` lists issuers, their rules and the state of their key sets;
+  the status gains the `oidc` feature while `remote_oidc` is on. `remote-policy show|reload` now
+  works while only `remote_oidc` is on; it answers `policy_off` only with watchers, keys and OIDC
+  all off.
+- **No schema change and no `bench migrate` for this release.** Rollback to v0.0.5: remove
+  `remote_oidc` from `activation.json` and `issuers` from `remote-policy.json` first, since v0.0.5
+  refuses both, then reinstall the v0.0.5 executables.
+
 ## v0.0.5 — 2026-12-01
 
 - The operator key list, off by default. With `remote_keys` on (it requires `remote_access`; a read

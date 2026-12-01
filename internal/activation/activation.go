@@ -64,12 +64,15 @@ type Switches struct {
 	// RemoteKeys turns on the operator key list and the credential user; it
 	// needs remote_access.
 	RemoteKeys bool
+	// RemoteOIDC turns on token verification against the policy file's
+	// issuers; it needs remote_access.
+	RemoteOIDC bool
 }
 
 // Any reports whether at least one default-off path is enabled. The idle
 // grace is not a path: Check refuses it without fresh_payload.
 func (s Switches) Any() bool {
-	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys
+	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC
 }
 
 // ReclaimIdle is the effective idle grace of a released Fresh bench before the
@@ -87,9 +90,9 @@ func (s Switches) ReclaimIdle() time.Duration {
 }
 
 func (s Switches) String() string {
-	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t",
+	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t",
 		s.FreshPayload, s.FiniteIO, s.ReceiptLookup, s.Cancellation, s.RegistrationObservation, s.ReclaimIdle(),
-		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys)
+		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC)
 }
 
 // validIdleHours is the accepted range of fresh_reclaim_idle_hours: 0 turns the
@@ -114,6 +117,8 @@ func (s *Switches) field(name string) *bool {
 		return &s.RemoteWatchers
 	case "remote_keys":
 		return &s.RemoteKeys
+	case "remote_oidc":
+		return &s.RemoteOIDC
 	}
 	return nil
 }
@@ -130,8 +135,8 @@ func (s *Switches) field(name string) *bool {
 //     so every Fresh create would strand a materializing workspace.
 //   - remote_access needs fresh_payload and remote_fleet_address, and the
 //     address is meaningless without remote_access.
-//   - remote_watchers and remote_keys need remote_access: both use its
-//     listener and CA.
+//   - remote_watchers, remote_keys and remote_oidc need remote_access: all use
+//     its listener and CA.
 //   - finite_io and registration_observation act only on Fresh payload trees,
 //     so they need fresh_payload. So does fresh_reclaim_idle_hours, which only
 //     Fresh benches use, and it must be 0 or 1 to 8760 hours.
@@ -139,6 +144,8 @@ func (s *Switches) field(name string) *bool {
 // receipt_lookup and cancellation have no prerequisite.
 func (s Switches) Check(identity, storage func() error) error {
 	switch {
+	case s.RemoteOIDC && !s.RemoteAccess:
+		return refuse("remote_oidc requires remote_access")
 	case s.RemoteKeys && !s.RemoteAccess:
 		return refuse("remote_keys requires remote_access")
 	case s.RemoteWatchers && !s.RemoteAccess:

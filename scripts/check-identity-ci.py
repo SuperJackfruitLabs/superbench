@@ -64,12 +64,15 @@ TESTS = (
     ('remoteaccess', 'TestFleetListenerServesOnceTheAddressArrives', (
         'FREEBIND_IPV4_SERVED_ONCE_THE_ADDRESS_ARRIVED',
         'FREEBIND_IPV6_SERVED_ONCE_THE_ADDRESS_ARRIVED')),
-    ('remoteaccess', 'TestInstalledWatcherWritesRefused', (
+    ('remoteaccessit', 'TestInstalledWatcherWritesRefused', (
         'WATCHER_SSH_WRITES_EROFS', 'WATCHER_SFTP_WRITES_REFUSED',
         'WATCHER_SCP_REFUSED', 'WATCHER_GIT_READS_WORK')),
-    ('remoteaccess', 'TestInstalledKeyListSessions', (
+    ('remoteaccessit', 'TestInstalledKeyListSessions', (
         'KEYS_WRITER_RUNS_AS_PAYLOAD', 'KEYS_WATCHER_WRITES_EROFS',
         'KEYS_CREDENTIAL_NEVER_LAUNCHES', 'KEYS_RELOAD_FENCES_WATCHER')),
+    ('remoteaccessit', 'TestInstalledOIDCSessions', (
+        'OIDC_WRITER_RUNS_AS_PAYLOAD', 'OIDC_TOKEN_SINGLE_USE', 'OIDC_WATCHER_WRITES_EROFS',
+        'OIDC_UNLISTED_KEY_NEVER_LAUNCHES', 'OIDC_RULE_REMOVAL_FENCES_WATCHER')),
 )
 LIMITS = {'cpu.max': '200000 100000', 'memory.max': str(2 << 30),
           'memory.swap.max': '0', 'pids.max': '512'}
@@ -220,7 +223,8 @@ def inside(binary, selector):
         environment['SUPERBENCH_EXECUTION_CREDENTIAL_FIXTURE'] = '1'
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
-                    'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions'):
+                    'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions',
+                    'TestInstalledOIDCSessions'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):

@@ -163,7 +163,6 @@ func TestPolicyKeyRefusals(t *testing.T) {
 		"null entry":            withKeys(`null`),
 		"keys not an array":     `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":{}}`,
 		"duplicate keys key":    `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[],"keys":[]}`,
-		"issuers":               `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[],"issuers":[]}`,
 	}
 	for name, raw := range cases {
 		if p, err := Parse([]byte(raw)); !errors.Is(err, ErrPolicy) || p.Keys != nil || p.Coordinators != nil {

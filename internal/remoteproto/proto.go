@@ -29,8 +29,12 @@ const (
 	OperationWatcher      = "watcher_certificate"
 	OperationPolicyShow   = "policy_show"
 	OperationPolicyReload = "policy_reload"
-	// OperationKeyCredential is the SSH door's reply to a listed key.
-	OperationKeyCredential = "key_credential"
+	// OperationKeyCredential is the SSH door's reply to a listed key,
+	// OperationOIDCCredential its reply to an OIDC token on stdin, which is at
+	// most MaxDoorToken bytes.
+	OperationKeyCredential  = "key_credential"
+	OperationOIDCCredential = "oidc_credential"
+	MaxDoorToken            = 8 << 10
 	// DoorUser is the SSH door's user for listed keys; MaxDoorCommand bounds
 	// its one exec command.
 	DoorUser       = "credential"
@@ -302,12 +306,47 @@ func ParsePolicyRequest(raw []byte) (PolicyRequest, error) {
 
 // PolicySummary is the remote policy in force. A key is named by its
 // fingerprint, never its public key line; each key grant carries the ID its
-// certificates name. No slice is null.
+// certificates name. An issuer shows no key material. No slice is null.
 type PolicySummary struct {
 	KeysEnabled     bool                `json:"keys_enabled"`
 	WatchersEnabled bool                `json:"watchers_enabled"`
+	OIDCEnabled     bool                `json:"oidc_enabled"`
 	Coordinators    []PolicyCoordinator `json:"coordinators"`
 	Keys            []PolicyKey         `json:"keys"`
+	Issuers         []IssuerSummary     `json:"issuers"`
+}
+
+// IssuerSummary is one trusted token issuer. JWKS is its jwks_uri, or
+// "inline (N keys)" for an inline set.
+type IssuerSummary struct {
+	Name            string        `json:"name"`
+	Issuer          string        `json:"issuer"`
+	Audience        string        `json:"audience"`
+	JWKS            string        `json:"jwks"`
+	MaxTokenSeconds uint32        `json:"max_token_seconds"`
+	Rules           []RuleSummary `json:"rules"`
+	Status          IssuerStatus  `json:"status"`
+}
+
+// RuleSummary is one issuer rule: the ID its grants' creator names, the
+// claims it matches and the grants it gives.
+type RuleSummary struct {
+	ID     string            `json:"id"`
+	Match  map[string]string `json:"match"`
+	Grants []PolicyRuleGrant `json:"grants"`
+}
+
+type PolicyRuleGrant struct {
+	Mode  string `json:"mode"`
+	Scope string `json:"scope"`
+}
+
+// IssuerStatus is an issuer's key set: when it was fetched ("" when inline or
+// never), its usable key count, and the class of the last failed fetch ("").
+type IssuerStatus struct {
+	LastFetched string `json:"last_fetched"`
+	Keys        int    `json:"keys"`
+	LastError   string `json:"last_error"`
 }
 
 type PolicyCoordinator struct {
@@ -357,17 +396,22 @@ type WatchCredential struct {
 }
 
 // DoorCommand is the SSH door's one exec command: Mode "read" or "write" for
-// the workspace Key.
-type DoorCommand struct{ Mode, Key string }
+// the workspace Key, asked with an OIDC token on stdin when OIDC is set.
+type DoorCommand struct {
+	OIDC      bool
+	Mode, Key string
+}
 
-// ParseDoorCommand accepts exactly "read KEY" or "write KEY": one ASCII space
-// and a workspace key, nothing else, at most MaxDoorCommand bytes.
+// ParseDoorCommand accepts exactly "read KEY", "write KEY", "oidc read KEY"
+// or "oidc write KEY": single ASCII spaces and a workspace key, nothing else,
+// at most MaxDoorCommand bytes.
 func ParseDoorCommand(s string) (DoorCommand, error) {
-	mode, key, _ := strings.Cut(s, " ")
+	rest, oidc := strings.CutPrefix(s, "oidc ")
+	mode, key, _ := strings.Cut(rest, " ")
 	if len(s) > MaxDoorCommand || mode != "read" && mode != "write" || !keyPattern.MatchString(key) {
 		return DoorCommand{}, ErrInvalid
 	}
-	return DoorCommand{Mode: mode, Key: key}, nil
+	return DoorCommand{OIDC: oidc, Mode: mode, Key: key}, nil
 }
 
 // KeyCredential is the SSH door's certificate for a listed key: a watcher's
@@ -478,13 +522,18 @@ func ParseResponse(raw []byte, status int, operation string) (json.RawMessage, e
 // exit status carries no information the envelope does not.
 func ParseKeyCredentialReply(raw []byte) (KeyCredential, error) {
 	var c KeyCredential
-	result, err := ParseResponse(raw, http.StatusOK, OperationKeyCredential)
-	if err != nil {
+	err := ErrResponse
+	// An OIDC request is answered with the same shape under its own name.
+	for _, op := range []string{OperationKeyCredential, OperationOIDCCredential} {
+		result, perr := ParseResponse(raw, http.StatusOK, op)
+		if perr == nil {
+			return c, Decode(result, &c)
+		}
 		// Not a success envelope: it is either a refusal or malformed.
-		_, err = ParseResponse(raw, http.StatusServiceUnavailable, OperationKeyCredential)
-		return c, err
+		if _, err = ParseResponse(raw, http.StatusServiceUnavailable, op); !errors.Is(err, ErrResponse) {
+			return c, err
+		}
 	}
-	err = Decode(result, &c)
 	return c, err
 }
 

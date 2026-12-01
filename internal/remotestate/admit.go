@@ -58,20 +58,30 @@ func one(rows benchstate.Database, id string) (*model.Bench, error) {
 	return found, nil
 }
 
-// writing admits writer claims: admitted's lease check, and for a key-list
-// writer's claims (any grant field set) also the key list on, the grant
-// cached and still covering the bench for the principal, and the lease still
-// held for that principal. Admit and SessionStarted both admit writers here.
+// switchedOn reports whether the switch g's source needs is on: remote_oidc
+// for an issuer grant, else remote_keys.
+func (m Manager) switchedOn(g remotegrant.Grant) bool {
+	if g.FromIssuer() {
+		return m.OIDC
+	}
+	return m.Keys
+}
+
+// writing admits writer claims: admitted's lease check, and for a key-list or
+// issuer writer's claims (any grant field set) also the grant cached, its
+// source switched on and still covering the bench for the principal, and the
+// lease still held for that principal. Admit and SessionStarted both admit
+// writers here.
 func (m Manager) writing(rows benchstate.Database, c remoteca.Claims) (*model.Bench, error) {
 	b, err := admitted(rows, c)
 	if err != nil || c.GrantID == "" && c.Principal == "" {
 		return b, err
 	}
-	if !m.Keys || m.Grants == nil || c.Principal == "" || b.Lease.Holder != c.Principal {
+	if m.Grants == nil || c.Principal == "" || b.Lease.Holder != c.Principal {
 		return nil, ErrRevoked
 	}
 	g, ok := m.Grants.Get(c.GrantID)
-	if !ok || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeWrite, m.now(), m.policy()) {
+	if !ok || !m.switchedOn(g) || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeWrite, m.now(), m.policy()) {
 		return nil, ErrRevoked
 	}
 	return b, nil

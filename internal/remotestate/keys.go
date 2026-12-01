@@ -30,8 +30,9 @@ func (m Manager) Lookup(fingerprint string) (Caller, bool) {
 	return Caller{Key: k.Name, Principal: k.Principal}, true
 }
 
-// ReloadPolicy serves p from now on, coordinators included, and swaps the
-// cached key-list grants for p's (none with remote_keys off), both under the
+// ReloadPolicy serves p from now on, coordinators included, swaps the cached
+// key-list grants for p's (none with remote_keys off) and drops every issuer
+// grant made under a rule p no longer has (all with remote_oidc off), under the
 // grant write lock. On an error nothing changes. What p no longer covers is
 // cut by the sweep.
 func (m Manager) ReloadPolicy(p remotepolicy.Policy) error {
@@ -46,17 +47,31 @@ func (m Manager) ReloadPolicy(p remotepolicy.Policy) error {
 	defer grantWrites.Unlock()
 	m.Policy.Store(p)
 	m.Grants.ReplaceKeyList(gs)
+	rules := m.issuerRules(p)
+	m.Grants.PruneIssuers(func(createdBy string) bool { return rules[createdBy] })
 	return nil
 }
 
+// issuerRules is the creator of every issuer rule of p: what an issuer grant
+// may name to stay cached. None with remote_oidc off.
+func (m Manager) issuerRules(p remotepolicy.Policy) map[string]bool {
+	out := map[string]bool{}
+	for _, i := range p.Issuers {
+		for _, r := range i.Rules {
+			out[remotegrant.IssuerCreator(i.Name, r.ID)] = m.OIDC
+		}
+	}
+	return out
+}
+
 // keyWrite is the write grant that lets principal write b: lowest ID first
-// among those c owns. ok is false when there is none.
-func (m Manager) keyWrite(c Caller, b *model.Bench, principal string) (remotegrant.Grant, bool) {
+// among those usable. ok is false when there is none.
+func (m Manager) keyWrite(usable func(remotegrant.Grant) bool, b *model.Bench, principal string) (remotegrant.Grant, bool) {
 	now, p := m.now(), m.policy()
 	var best remotegrant.Grant
 	ok := false
 	for _, g := range m.Grants.All() {
-		if c.owns(g) && g.Covers(grantBench(b), principal, remotegrant.ModeWrite, now, p) && (!ok || g.ID < best.ID) {
+		if usable(g) && g.Covers(grantBench(b), principal, remotegrant.ModeWrite, now, p) && (!ok || g.ID < best.ID) {
 			best, ok = g, true
 		}
 	}
@@ -81,7 +96,7 @@ func (m Manager) KeyWriterGrant(ctx context.Context, c Caller, key string) (Gran
 		return nil
 	}
 	return m.grant(ctx, key, holder, func(b *model.Bench) (remoteca.Claims, error) {
-		g, ok := m.keyWrite(c, b, c.Principal)
+		g, ok := m.keyWrite(c.owns, b, c.Principal)
 		if !ok {
 			return remoteca.Claims{}, ErrForbidden
 		}

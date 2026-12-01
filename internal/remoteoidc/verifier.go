@@ -1,0 +1,236 @@
+package remoteoidc
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"sync"
+	"time"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchlabels"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
+)
+
+const (
+	// Skew is the clock difference allowed on exp, nbf and iat, in seconds.
+	Skew = 60
+
+	maxDate = 1 << 40 // NumericDate ceiling; keeps exp+Skew far from overflow
+)
+
+// Keys yields the candidate keys of an issuer for a token whose header names
+// kid ("" when it names none). An error that is a Refusal refuses the token
+// with that class; any other error is ErrUnavailable.
+type Keys interface {
+	Keys(ctx context.Context, iss remotepolicy.Issuer, kid string) ([]JWK, error)
+}
+
+// Identity is a verified token: the issuer's name, the principal
+// "<issuer name>:<sub>", the grants of every rule the claims match, and the
+// token's exp.
+type Identity struct {
+	Issuer, Principal string
+	Grants            []RuleGrant
+	ExpiresAt         time.Time
+}
+
+// RuleGrant is one grant of a matching rule. CreatedBy names the issuer and
+// rule: "issuer:<name>/<rule id>".
+type RuleGrant struct {
+	CreatedBy, Mode string
+	Scope           benchlabels.Scope
+}
+
+// Verifier verifies tokens and remembers each one it accepts until its exp
+// plus Skew. It is safe for concurrent use.
+type Verifier struct {
+	Keys Keys
+	Now  func() time.Time
+
+	mu   sync.Mutex
+	seen map[[32]byte]entry
+}
+
+func NewVerifier(keys Keys, now func() time.Time) *Verifier {
+	if now == nil {
+		now = time.Now
+	}
+	return &Verifier{Keys: keys, Now: now, seen: map[[32]byte]entry{}}
+}
+
+// Verify accepts a compact JWS from an issuer in p (Rulings 3 to 5): the
+// header, the issuer named by the unverified iss, the key, the signature, then
+// audience, subject and lifetime, and last single use, so only a fully valid
+// token is remembered. A token matching no rule is accepted with no grants.
+// Refusals are Refusal values (errors.Is ErrToken), naming the issuer once iss
+// matched one; ErrUnavailable means the token could not be judged now, and
+// TooOften (also ErrUnavailable) that its principal holds MaxPerPrincipal live
+// tokens.
+func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []byte) (Identity, error) {
+	t, err := split(token)
+	if err != nil {
+		return Identity{}, err
+	}
+	alg, kid, hasKid, err := checkHeader(t.header)
+	if err != nil {
+		return Identity{}, err
+	}
+	iss, _ := t.claims["iss"].(string)
+	issuer, ok := p.ByIssuerURL(iss)
+	if iss == "" || !ok {
+		return Identity{}, refuse(ClassIssuer)
+	}
+	id, err := v.verify(ctx, issuer, t, alg, kid, hasKid)
+	var r Refusal
+	var often TooOften
+	switch {
+	case errors.As(err, &r):
+		return Identity{}, Refusal{Class: r.Class, Issuer: issuer.Name}
+	case errors.As(err, &often):
+		return Identity{}, TooOften{Issuer: issuer.Name}
+	case err != nil:
+		return Identity{}, err // ErrUnavailable or replayFull: verify keeps no source's text
+	}
+	return id, nil
+}
+
+// verify is Verify once the token's iss has chosen issuer.
+func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t compact, alg, kid string, hasKid bool) (Identity, error) {
+	if v.Keys == nil {
+		return Identity{}, ErrUnavailable
+	}
+	keys, err := v.Keys.Keys(ctx, issuer, kid)
+	if err != nil {
+		var r Refusal
+		if errors.As(err, &r) {
+			return Identity{}, Refusal{Class: r.Class}
+		}
+		return Identity{}, ErrUnavailable // never the source's text: it may hold the kid
+	}
+	pub, ok := selectKey(keys, alg, kid, hasKid)
+	if !ok {
+		return Identity{}, refuse(ClassUnknownKey)
+	}
+	if !verifySignature(alg, pub, t.signingInput, t.sig) {
+		return Identity{}, refuse(ClassSignature)
+	}
+	now := v.now().Unix()
+	exp, err := checkClaims(t.claims, issuer, now)
+	if err != nil {
+		return Identity{}, err
+	}
+	id := Identity{
+		Issuer:    issuer.Name,
+		Principal: issuer.Name + ":" + t.claims["sub"].(string),
+		ExpiresAt: time.Unix(exp, 0).UTC(),
+	}
+	for _, r := range issuer.Rules {
+		if matches(r.Match, t.claims) {
+			for _, g := range r.Grants {
+				id.Grants = append(id.Grants, RuleGrant{issuerCreator(issuer.Name, r.ID), g.Mode, g.Scope})
+			}
+		}
+	}
+	if err := v.remember(sha256.Sum256(t.signingInput), id.Principal, exp+Skew, now); err != nil {
+		return Identity{}, err
+	}
+	return id, nil
+}
+
+func (v *Verifier) now() time.Time {
+	if v.Now == nil {
+		return time.Now()
+	}
+	return v.Now()
+}
+
+// checkClaims checks aud, exp, iat, nbf and sub after the signature, and
+// returns exp.
+func checkClaims(c map[string]any, issuer remotepolicy.Issuer, now int64) (int64, error) {
+	if !audienceHolds(c["aud"], issuer.Audience) {
+		return 0, refuse(ClassAudience)
+	}
+	exp, okExp := numericDate(c["exp"])
+	iat, okIat := numericDate(c["iat"])
+	nbf, okNbf := numericDate(c["nbf"])
+	if _, has := c["nbf"]; !okExp || !okIat || has && !okNbf || exp <= iat {
+		return 0, refuse(ClassLifetime)
+	}
+	sub, _ := c["sub"].(string)
+	if sub == "" || !benchlabels.ValidPrincipal(issuer.Name+":"+sub) {
+		return 0, refuse(ClassSubject)
+	}
+	switch {
+	case now >= exp+Skew:
+		return 0, refuse(ClassExpired)
+	case okNbf && nbf > now+Skew:
+		return 0, refuse(ClassNotYetValid)
+	case iat > now+Skew:
+		return 0, refuse(ClassIssuedInFuture)
+	case exp-iat > int64(issuer.MaxTokenSeconds):
+		return 0, refuse(ClassLifetime)
+	}
+	return exp, nil
+}
+
+// audienceHolds: aud is the audience, or an array of strings containing it.
+func audienceHolds(aud any, want string) bool {
+	switch a := aud.(type) {
+	case string:
+		return a == want
+	case []any:
+		found := false
+		for _, item := range a {
+			s, ok := item.(string)
+			if !ok {
+				return false
+			}
+			found = found || s == want
+		}
+		return found
+	}
+	return false
+}
+
+// numericDate accepts a whole number of seconds in [0, maxDate] written
+// without fraction or exponent.
+func numericDate(v any) (int64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	i, err := strconv.ParseInt(string(n), 10, 64)
+	return i, err == nil && i >= 0 && i <= maxDate
+}
+
+// matches reports whether every match entry holds: the claim is a string equal
+// to the value, or an array containing that string. An empty match never holds.
+func matches(match map[string]string, claims map[string]any) bool {
+	for name, want := range match {
+		if !claimHolds(claims[name], want) {
+			return false
+		}
+	}
+	return len(match) > 0
+}
+
+func claimHolds(v any, want string) bool {
+	switch v := v.(type) {
+	case string:
+		return v == want
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok && s == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// issuerCreator is the CreatedBy of a grant made under rule ruleID of issuer
+// name (Ruling 7). remotegrant.IssuerCreator is its twin (this package may not
+// import remotegrant); the two must stay equal.
+func issuerCreator(name, ruleID string) string { return "issuer:" + name + "/" + ruleID }

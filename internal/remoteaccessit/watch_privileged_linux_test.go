@@ -1,6 +1,6 @@
 //go:build linux && serviceidentityfixture
 
-package remoteaccess
+package remoteaccessit
 
 // Opt-in root fixture (F10), run by scripts/check-identity-ci.py in private
 // mount and network namespaces under a bounded cgroup. A watcher's stock ssh,
@@ -111,7 +111,7 @@ type stdio struct {
 type daemonConfig struct {
 	CA, Scopes, Root, LayoutID, PublicKey string
 	Claims                                remoteca.Claims
-	Policy                                []byte // a key list: also serve the credential user
+	Policy                                []byte // a key list or issuers: also serve the credential user
 }
 
 type daemonReply struct {
@@ -313,8 +313,9 @@ func appendLine(t *testing.T, path, line string) {
 // namespaces: a private /etc overlay (fixed policy and registry, the daemon
 // account and its sudo rule), the fixed helper and bench-sftp, one bench
 // whose member is a Git repository as bootstrap makes it, a delegated cgroup
-// root, and the daemon serving the watcher's door.
-func installedWatcher(t *testing.T, keys bool) *watcherFixture {
+// root, and the daemon serving the watcher's door, and the credential user
+// under remote's policy for the client key and bench when it is set.
+func installedWatcher(t *testing.T, remote func(publicKey, benchID string) []byte) *watcherFixture {
 	guardNamespaces(t) // Before any mount, file or child.
 	cgroupRoot := os.Getenv("SUPERBENCH_EXECUTION_CGROUP_ROOT")
 	if !strings.HasPrefix(cgroupRoot, "/sys/fs/cgroup/superbench-identity-ci-") {
@@ -423,7 +424,7 @@ func installedWatcher(t *testing.T, keys bool) *watcherFixture {
 	if out, err := exec.Command("ip", "link", "set", "lo", "up").CombinedOutput(); err != nil {
 		t.Fatalf("ip link set lo up: %v %s", err, out)
 	}
-	f.startDaemon(filepath.Join(base, "daemon"), layoutID, keys)
+	f.startDaemon(filepath.Join(base, "daemon"), layoutID, remote)
 	return f
 }
 
@@ -465,7 +466,7 @@ func (f *watcherFixture) repository() string {
 
 // startDaemon runs this binary as the daemon uid in its own child of the
 // delegated root, and takes the watcher certificate it issues.
-func (f *watcherFixture) startDaemon(state, layoutID string, keys bool) {
+func (f *watcherFixture) startDaemon(state, layoutID string, remote func(publicKey, benchID string) []byte) {
 	t, p := f.t, f.p
 	mkdir(t, state, p.DaemonUID, p.DaemonGID, 0700)
 	mkdir(t, f.client, 0, 0, 0700)
@@ -496,8 +497,8 @@ func (f *watcherFixture) startDaemon(state, layoutID string, keys bool) {
 	t.Cleanup(f.stopDaemon)
 	claims := remoteca.Claims{BenchID: randomHex(t), Mode: "read", GrantID: randomHex(t), Principal: "agentpod:watcher"}
 	c := daemonConfig{CA: filepath.Join(state, "remote"), Scopes: p.CgroupRoot, Root: f.bench, LayoutID: layoutID, PublicKey: strings.TrimSpace(string(public)), Claims: claims}
-	if keys {
-		c.Policy = keyListPolicy(c.PublicKey, claims.BenchID)
+	if remote != nil {
+		c.Policy = remote(c.PublicKey, claims.BenchID)
 	}
 	config, err := json.Marshal(c)
 	must(t, err)
@@ -595,7 +596,7 @@ func (f *watcherFixture) unchanged(before, what string) {
 }
 
 func TestInstalledWatcherWritesRefused(t *testing.T) {
-	f := installedWatcher(t, false)
+	f := installedWatcher(t, nil)
 	before := f.digest()
 
 	// ssh: every write is the kernel's EROFS.

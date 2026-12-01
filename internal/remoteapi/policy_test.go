@@ -115,7 +115,7 @@ func TestPolicyShowListsKeysWithoutKeyLines(t *testing.T) {
 		Keys: []remoteproto.PolicyKey{
 			{Name: "alice", Principal: "alice", Fingerprint: p.Keys[0].Fingerprint, Grants: []remoteproto.PolicyKeyGrant{{GrantID: gs[0].ID, Mode: "read", Scope: "label:board=a"}}},
 			{Name: "bob", Principal: "bob", Fingerprint: p.Keys[1].Fingerprint, Grants: []remoteproto.PolicyKeyGrant{{GrantID: gs[1].ID, Mode: "read", Scope: "label:board=a"}}},
-		}}
+		}, Issuers: []remoteproto.IssuerSummary{}}
 	got, _ := json.Marshal(s)
 	if w, _ := json.Marshal(want); string(got) != string(w) {
 		t.Fatalf("summary %s\nwant %s", got, w)
@@ -170,7 +170,7 @@ func TestReloadRefusalKeepsPolicy(t *testing.T) {
 	before := f.m.Grants.All()
 	for name, raw := range map[string]string{
 		"malformed": `{`,
-		"issuers":   `{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[]}`,
+		"issuers":   `{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[{"name":"acme"}]}`,
 	} {
 		f.h.Reload = func() (remotepolicy.Policy, error) { return remotepolicy.Parse([]byte(raw)) }
 		status, body := f.policy(t, operator, "policy_reload")
@@ -212,13 +212,15 @@ func TestReloadAppliesCoordinatorCeiling(t *testing.T) {
 	}
 }
 
+// TestStatusAdvertisesKeys also covers oidc, advertised while remote_oidc is on.
 func TestStatusAdvertisesKeys(t *testing.T) {
 	f := newFixture(t)
 	for _, c := range []struct {
-		watchers, keys bool
-		want           string
-	}{{false, false, "labels"}, {true, false, "labels,watchers"}, {true, true, "keys,labels,watchers"}, {false, true, "keys,labels"}} {
-		f.h.Watchers, f.h.Keys = c.watchers, c.keys
+		watchers, keys, oidc bool
+		want                 string
+	}{{false, false, false, "labels"}, {true, false, false, "labels,watchers"}, {true, true, false, "keys,labels,watchers"}, {false, true, false, "keys,labels"},
+		{false, false, true, "labels,oidc"}, {true, true, true, "keys,labels,oidc,watchers"}} {
+		f.h.Watchers, f.h.Keys, f.h.OIDCOn = c.watchers, c.keys, c.oidc
 		status, body := f.status(t, "")
 		var st remoteproto.Status
 		decoded(t, status, body, "remote_status", &st)

@@ -48,7 +48,7 @@ func (m Manager) watched(rows benchstate.Database, c remoteca.Claims) (*model.Be
 		return nil, ErrRevoked
 	}
 	g, ok := m.Grants.Get(c.GrantID)
-	if !ok || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeRead, m.now(), m.policy()) {
+	if !ok || g.FromIssuer() && !m.OIDC || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeRead, m.now(), m.policy()) {
 		return nil, ErrRevoked
 	}
 	return b, nil
@@ -62,6 +62,11 @@ func outlasts(a, b remotegrant.Grant) bool {
 // WatchGrant finds the grant that lets principal watch key's bench, among
 // those c may use, preferring the longest lived, and names it in read claims.
 func (m Manager) WatchGrant(c Caller, key, principal string) (WatchGrant, error) {
+	return m.watchGrant(c.owns, key, principal)
+}
+
+// watchGrant is WatchGrant choosing among the grants usable.
+func (m Manager) watchGrant(usable func(remotegrant.Grant) bool, key, principal string) (WatchGrant, error) {
 	if err := m.grants(); err != nil {
 		return WatchGrant{}, err
 	}
@@ -83,7 +88,7 @@ func (m Manager) WatchGrant(c Caller, key, principal string) (WatchGrant, error)
 		now := m.now()
 		var best *remotegrant.Grant
 		for _, g := range m.Grants.All() {
-			if c.owns(g) && g.Covers(grantBench(b), principal, remotegrant.ModeRead, now, m.policy()) && (best == nil || outlasts(g, *best)) {
+			if usable(g) && g.Covers(grantBench(b), principal, remotegrant.ModeRead, now, m.policy()) && (best == nil || outlasts(g, *best)) {
 				best = &g
 			}
 		}

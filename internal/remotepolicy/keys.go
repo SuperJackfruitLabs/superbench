@@ -18,6 +18,10 @@ const (
 // not import protocolv2); TestHolderPatternParity pins it.
 var holderPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$`)
 
+// ValidHolder reports whether s may hold a lease, and so whether a principal
+// named s could ever write.
+func ValidHolder(s string) bool { return holderPattern.MatchString(s) }
+
 // KeyGrant is one thing a listed key may do: Mode "read" or "write" within Scope.
 type KeyGrant struct {
 	Mode  string

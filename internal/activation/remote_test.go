@@ -22,7 +22,7 @@ func TestRemoteAccessParses(t *testing.T) {
 	if err := s.Check(okCheck, okCheck); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(s.String(), " remote_access=true remote_fleet_address=100.64.0.7:2222 remote_watchers=false remote_keys=false") {
+	if !strings.HasSuffix(s.String(), " remote_access=true remote_fleet_address=100.64.0.7:2222 remote_watchers=false remote_keys=false remote_oidc=false") {
 		t.Fatal(s.String())
 	}
 	only, err := Parse([]byte(`{"version":"superbench.activation.v1","remote_access":true}`))

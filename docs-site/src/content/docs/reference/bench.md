@@ -150,7 +150,7 @@ bench workspace remote-grant --socket SOCKET list [--principal P] [KEY]
 bench workspace remote-grant --socket SOCKET remove GRANT_ID
 bench workspace remote-watch --socket SOCKET --principal P --public-key FILE [--certificate-out FILE] KEY
 bench workspace remote-policy --socket SOCKET show|reload
-bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--certificate-out FILE] KEY
+bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--id-token-file FILE|-] [--certificate-out FILE] KEY
 ```
 
 `remote-credential` takes the lease token from `--token` or `BENCH_LEASE_TOKEN`, writes the
@@ -169,16 +169,20 @@ covers it, takes no lease token, and accepts an `ssh-ed25519` or `ecdsa-sha2-nis
 switches, the coordinators and each listed key by name, principal and fingerprint with its grants
 and their IDs. `remote-policy reload` re-reads `/etc/superbench/remote-policy.json` and applies it
 without a restart, cutting what the new list no longer covers; a file that is refused keeps the
-running policy. Both are for an operator and answer `policy_off` while `remote_watchers` and
-`remote_keys` are both off.
+running policy. Both are for an operator and answer `policy_off` only while `remote_watchers`,
+`remote_keys` and `remote_oidc` are all off.
 
-`remote-credential --remote` is for a key in the operator key list, from a machine with no access to
+`remote-credential --remote` is for a key in the operator key list, or, with `--id-token-file`, any key and an OIDC token, from a machine with no access to
 the socket. It runs the stock `ssh` as the user `credential` with `--identity` (the private key,
 never a `.pub`), checks the host key against `--known-hosts` (required), asks for `--mode` `read`
 (the default, a watcher certificate) or `write` (a writer certificate, with the lease held for the
 key's principal), writes the certificate to `--certificate-out` (default: the identity file name
 plus `-cert.pub`, mode 0644) and prints the reply as JSON. It cannot be combined with `--socket`,
 `--public-key` or `--token`.
+
+With `--id-token-file` (a file not readable by group or others, or `-` for standard input) it asks
+for the same certificate with an OIDC token, as `oidc read|write KEY`, and works for a key that is
+not in the key list; see [OIDC issuers](/concepts/remote-access/#oidc-issuers).
 
 `create` and `recover` take `--label key=value`, repeatable up to 8 times. Labels are set once and
 never change; a label grant can then cover every workspace that carries one.
