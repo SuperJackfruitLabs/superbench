@@ -179,8 +179,13 @@ func TestStaleEntriesEvicted(t *testing.T) {
 		s.Fail(addr(i))
 	}
 	c.add(FailureWindow + time.Second)
-	if !s.Allow(netip.MustParseAddr("198.51.100.9")) || len(s.m) != 0 {
-		t.Fatal("stale entries not dropped")
+	nu := netip.MustParseAddr("198.51.100.9")
+	if !s.Allow(nu) {
+		t.Fatal("new source refused")
+	}
+	s.Fail(nu)
+	if len(s.m) != 1 {
+		t.Fatalf("stale entries not dropped: %d", len(s.m))
 	}
 }
 
