@@ -23,12 +23,13 @@ var ErrForbidden = errors.New("remote grant forbidden")
 var grantWrites sync.Mutex
 
 // Caller is who asks for a grant or watch operation. Coordinator is the
-// remote policy name the uid acts as; "" with no Key is an operator. A key
-// caller (Key is its key-list entry name, Principal that entry's principal)
-// has no uid and may only use grants.
+// remote policy name the uid acts as; "" with no Key or Issuer is an operator.
+// A key caller (Key is its key-list entry name, Principal that entry's
+// principal) and an issuer caller (Issuer is the policy's issuer name,
+// Principal the token's) have no uid and may only use grants.
 type Caller struct {
-	UID                         uint32
-	Coordinator, Key, Principal string
+	UID                                 uint32
+	Coordinator, Key, Issuer, Principal string
 }
 
 // CallerFor names uid's role for grant and watch operations. A uid the policy
@@ -55,13 +56,18 @@ func (c Caller) creator() string {
 }
 
 // owns reports whether c may see and use g: an operator any grant but the
-// key list's (P28), a coordinator only its own, a key its own entry's grants
-// and the operator's socket grants for its principal.
+// key list's and issuers' (P28), a coordinator only its own, a key its own
+// entry's grants and an issuer caller its own issuer's grants for its
+// principal, each also the operator's socket grants for its principal.
 func (c Caller) owns(g remotegrant.Grant) bool {
+	if c.Issuer != "" {
+		name, ok := g.IssuerName()
+		return c.Principal != "" && g.Principal == c.Principal && (ok && name == c.Issuer || remotegrant.ByOperator(g))
+	}
 	if c.Key != "" {
 		return g.CreatedBy == c.creator() || remotegrant.ByOperator(g) && g.Principal == c.Principal
 	}
-	return c.Coordinator == "" && !g.FromKeyList() || g.CreatedBy == c.creator()
+	return c.Coordinator == "" && !g.FromKeyList() && !g.FromIssuer() || g.CreatedBy == c.creator()
 }
 
 func (m Manager) grants() error {
@@ -101,7 +107,7 @@ func (m Manager) AddGrant(c Caller, principal, scope, key string, expires time.T
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
 	}
-	if c.Key != "" {
+	if c.Key != "" || c.Issuer != "" {
 		return remotegrant.Grant{}, ErrForbidden
 	}
 	if (scope == "") == (key == "") {
@@ -164,7 +170,8 @@ func (m Manager) coordinatorMay(c Caller, rows benchstate.Database, scope remote
 }
 
 // RemoveGrant removes grant id: an operator any, a coordinator only its own, a
-// key none. A key-list grant is never removed here; the policy file owns it.
+// key or issuer caller none. A key-list or issuer grant is never removed here;
+// the policy file owns it.
 // The database is written first, then the cache. Once the body has removed
 // the row the cache drops it whatever the write then reports, because a
 // commit whose close failed looks like a failed write; an id the store no
@@ -174,7 +181,7 @@ func (m Manager) RemoveGrant(c Caller, id string) (remotegrant.Grant, error) {
 	if err := m.grants(); err != nil {
 		return remotegrant.Grant{}, err
 	}
-	if cached, ok := m.Grants.Get(id); c.Key != "" || ok && cached.FromKeyList() {
+	if cached, ok := m.Grants.Get(id); c.Key != "" || c.Issuer != "" || ok && (cached.FromKeyList() || cached.FromIssuer()) {
 		return remotegrant.Grant{}, ErrForbidden
 	}
 	grantWrites.Lock()

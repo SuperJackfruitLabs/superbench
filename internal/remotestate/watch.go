@@ -48,7 +48,7 @@ func (m Manager) watched(rows benchstate.Database, c remoteca.Claims) (*model.Be
 		return nil, ErrRevoked
 	}
 	g, ok := m.Grants.Get(c.GrantID)
-	if !ok || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeRead, m.now(), m.policy()) {
+	if !ok || g.FromIssuer() && !m.OIDC || !g.Covers(grantBench(b), c.Principal, remotegrant.ModeRead, m.now(), m.policy()) {
 		return nil, ErrRevoked
 	}
 	return b, nil

@@ -47,11 +47,13 @@ type Manager struct {
 	Now    func() time.Time
 	// Grants, Policy and Watchers serve read-only watchers: the grant cache,
 	// the live remote policy (read per call, so a reload applies at once) and
-	// the remote_watchers switch. Keys is the remote_keys switch. Off by default.
+	// the remote_watchers switch. Keys is the remote_keys switch, OIDC the
+	// remote_oidc switch. Off by default.
 	Grants   *remotegrant.Cache
 	Policy   *remotepolicy.Live
 	Watchers bool
 	Keys     bool
+	OIDC     bool
 }
 
 // ForStore binds the store's state authority. Nil scopes means the host.
