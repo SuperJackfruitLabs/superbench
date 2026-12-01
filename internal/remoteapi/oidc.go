@@ -52,13 +52,16 @@ func (h Handler) AnswerOIDC(ctx context.Context, publicKey string, cmd remotepro
 	if len(token) > remoteproto.MaxDoorToken || err != nil {
 		return refuse("invalid_request", "invalid credential request")
 	}
+	if cmd.Mode == "read" && !h.Watchers { // before Verify, which spends the token
+		return refuse("watchers_off", "remote watchers are off")
+	}
 	// The Manager's clock, read before it judges each grant's expiry against
 	// its own now plus the mode's validity.
 	now := time.Now()
 	if m.Now != nil {
 		now = m.Now()
 	}
-	id, err := h.OIDC.Verify(ctx, p, bytes.TrimRight(token, " \t\r\n"))
+	id, err := h.OIDC.Verify(ctx, p, bytes.TrimRight(token, " \t\n\v\f\r"))
 	if r := (remoteoidc.Refusal{}); errors.As(err, &r) {
 		class = r.Class
 		return refuse("invalid_token", "token not accepted")

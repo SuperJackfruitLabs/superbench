@@ -143,7 +143,8 @@ func TestOIDCDoorWrite(t *testing.T) {
 }
 
 func TestOIDCDoorCodes(t *testing.T) {
-	o, public, replayed := oidcDoor(t), ed25519Line(t), []byte(nil)
+	o, public, replayed, spared := oidcDoor(t), ed25519Line(t), []byte(nil), []byte(nil)
+	verifier := o.h.OIDC
 	for _, c := range []struct {
 		command, sub, code, logged string
 		set                        func()
@@ -158,7 +159,10 @@ func TestOIDCDoorCodes(t *testing.T) {
 		{"oidc read card", "bob", "forbidden", "acme forbidden", nil},
 		{"oidc read card", "carol", "forbidden", "acme forbidden", nil},
 		{"oidc write card", "alice", "not_holder", "acme not_holder", nil},
-		{"oidc read card", "alice", "watchers_off", "acme watchers_off", func() { o.h.Watchers = false }},
+		{"oidc read card", "", "watchers_off", "- watchers_off", func() {
+			o.h.Watchers, spared = false, o.jwt("alice")
+			replayed = spared
+		}},
 		{"oidc read card", "alice", "unavailable", "- unavailable", func() {
 			o.h.Watchers, o.h.OIDC = true, remoteoidc.NewVerifier(nil, func() time.Time { return o.now })
 		}},
@@ -179,6 +183,8 @@ func TestOIDCDoorCodes(t *testing.T) {
 	if o.certificates() != 0 || len(o.extends) != 0 {
 		t.Fatal("issued on a refusal")
 	}
+	o.h.OIDC = verifier // watchers_off did not spend its token
+	o.issued(t, public, "oidc read card", spared)
 }
 
 // TestOIDCDoorNeverLeaksToken: answer checks every reply and log line; here
