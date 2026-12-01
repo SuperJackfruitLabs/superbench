@@ -194,32 +194,38 @@ func TestOIDCWithoutKeys(t *testing.T) {
 	}
 }
 
-// Review Focus 4: a reload without carol's rule closes her watcher, writer
-// and idle ssh -N within 2 s and refuses her certificates; a key-list
-// session stays up.
+// Review Focus 4: a reload without carol's rule, or without her issuer,
+// closes her watcher, writer and idle ssh -N within 2 s and refuses her
+// certificates; a key-list session stays up.
 func TestReloadCutsIssuerSessions(t *testing.T) {
-	f, keys, path, a := oidcFixture(t)
-	f.holdFor(t, "card", "acme:carol")
-	c := newClient(t)
-	read, write := f.door(t, c), f.door(t, c)
-	r, w := read.askOIDC(t, "read", "card", a.token("carol")), write.askOIDC(t, "write", "card", a.token("carol"))
-	ls := []*live{read.start(t, r.User, nil, "echo started; exec sleep 30"), write.start(t, w.User, nil, "echo started; exec sleep 30"), write.start(t, w.User, nil)}
-	bob := f.door(t, keys["bob"])
-	kept := bob.start(t, bob.ask(t, "read", "card").User, nil, "echo started; exec sleep 30")
+	for _, removed := range []string{"rule", "issuer"} {
+		t.Run(removed, func(t *testing.T) {
+			f, keys, path, a := oidcFixture(t)
+			f.holdFor(t, "card", "acme:carol")
+			c := newClient(t)
+			read, write := f.door(t, c), f.door(t, c)
+			r, w := read.askOIDC(t, "read", "card", a.token("carol")), write.askOIDC(t, "write", "card", a.token("carol"))
+			ls := []*live{read.start(t, r.User, nil, "echo started; exec sleep 30"), write.start(t, w.User, nil, "echo started; exec sleep 30"), write.start(t, w.User, nil)}
+			bob := f.door(t, keys["bob"])
+			kept := bob.start(t, bob.ask(t, "read", "card").User, nil, "echo started; exec sleep 30")
 
-	writePolicy(t, path, keys, a.issuer("dave"), "alice", "bob")
-	reloaded := time.Now()
-	f.reload(t, http.StatusOK)
-	for i, l := range ls {
-		l.exitedBy(t, reloaded.Add(2*time.Second), []string{"watcher", "writer", "idle"}[i])
-	}
-	read.refused(t, r.User, "removed rule's watcher certificate")
-	write.refused(t, w.User, "removed rule's writer certificate")
-	if out, err := read.oidc(t, "read", "card", a.token("carol")); err == nil || !strings.Contains(out, `"forbidden"`) {
-		t.Fatalf("carol after her rule went: %v %q", err, out)
-	}
-	if !kept.running() {
-		t.Fatalf("a key-list watcher was cut by the reload: %s", kept.stderr.String())
+			issuers := map[string]string{"rule": a.issuer("dave"), "issuer": ""}[removed]
+			writePolicy(t, path, keys, issuers, "alice", "bob")
+			reloaded := time.Now()
+			f.reload(t, http.StatusOK)
+			for i, l := range ls {
+				l.exitedBy(t, reloaded.Add(2*time.Second), []string{"watcher", "writer", "idle"}[i])
+			}
+			read.refused(t, r.User, "removed "+removed+"'s watcher certificate")
+			write.refused(t, w.User, "removed "+removed+"'s writer certificate")
+			out, err := read.oidc(t, "read", "card", a.token("carol"))
+			if err == nil || removed == "rule" && !strings.Contains(out, `"forbidden"`) || removed == "issuer" && out != "" {
+				t.Fatalf("carol after her %s went: %v %q", removed, err, out)
+			}
+			if !kept.running() {
+				t.Fatalf("a key-list watcher was cut by the reload: %s", kept.stderr.String())
+			}
+		})
 	}
 }
 

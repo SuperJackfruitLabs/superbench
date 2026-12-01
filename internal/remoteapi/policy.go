@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
@@ -25,6 +26,10 @@ func policyOperation(raw []byte) string {
 	}
 	return ""
 }
+
+// reloads serializes policy_reload from read to Reloaded, so the last
+// policy served is the last one Reloaded saw.
+var reloads sync.Mutex
 
 // policy shows or reloads the remote policy: an operator only, never a uid the
 // policy lists as a coordinator, and only while watchers, keys or OIDC are
@@ -66,6 +71,8 @@ func (h Handler) policy(w http.ResponseWriter, r *http.Request, uid uint32, admi
 			reply(w, op, 503, nil, "unavailable", "remote policy reload unavailable")
 			return
 		}
+		reloads.Lock()
+		defer reloads.Unlock()
 		if p, err = h.Reload(); err != nil {
 			reply(w, op, 400, nil, "invalid_policy", "remote policy refused: "+err.Error())
 			return
@@ -73,6 +80,9 @@ func (h Handler) policy(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		if err := m.ReloadPolicy(p); err != nil {
 			reply(w, op, 503, nil, "unavailable", "remote policy not reloaded")
 			return
+		}
+		if h.Reloaded != nil {
+			h.Reloaded(p)
 		}
 		log.Printf("remote policy reloaded: %d coordinators, %d keys", len(p.Coordinators), len(p.Keys))
 	}

@@ -43,7 +43,9 @@ type Handler struct {
 	OIDC *remoteoidc.Verifier
 	JWKS *remoteoidc.Source
 	// Reload re-reads the remote policy file for policy_reload; nil refuses it.
-	Reload func() (remotepolicy.Policy, error)
+	// Reloaded, when set, sees each policy once the state serves it.
+	Reload   func() (remotepolicy.Policy, error)
+	Reloaded func(remotepolicy.Policy)
 	// Caller names a uid's role for the grant and watch routes; nil refuses
 	// every uid.
 	Caller func(uid uint32) (remotestate.Caller, bool)

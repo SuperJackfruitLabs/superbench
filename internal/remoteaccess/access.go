@@ -282,17 +282,14 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 
 // handler is the routes' handler, which also answers the credential user.
 // Its policy_reload re-reads the policy file; a file refused keeps the
-// running policy and key caches, one accepted keeps the caches of issuers
-// whose key source is unchanged. a.mu is held.
+// running policy and key caches, and once the state serves an accepted one
+// the key source keeps the caches of issuers whose source is unchanged.
+// a.mu is held.
 func (a *Access) handler() remoteapi.Handler {
 	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
-	jwks := a.jwks
-	h.Reload = func() (remotepolicy.Policy, error) {
-		p, err := readPolicy()
-		if err == nil && jwks != nil {
-			jwks.Retain(p)
-		}
-		return p, err
+	h.Reload = readPolicy
+	if a.jwks != nil {
+		h.Reloaded = a.jwks.Retain
 	}
 	if a.authority != nil {
 		state, operators := a.state, a.operators
