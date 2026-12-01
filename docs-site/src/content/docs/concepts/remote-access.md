@@ -12,7 +12,7 @@ isolation of untrusted code**.
 ## Turning it on
 
 These settings in `/etc/superbench/activation.json` (see the pilot installation guide for the whole
-file) turn on the door; `remote_watchers` and `remote_keys` are further switches below:
+file) turn on the door; `remote_watchers`, `remote_keys` and `remote_oidc` are further switches below:
 
 | Setting | Meaning |
 | --- | --- |
@@ -423,6 +423,187 @@ grant (`remote-grant add`), and a watcher certificate issued under an operator g
 grant is removed or its certificate expires, whatever happens to the key. To cut everything for a
 person, remove the key and the operator grants for the principal.
 
+## OIDC issuers
+
+OIDC issuers let a caller with **no listed key and no socket access** get a certificate by
+presenting a short-lived signed token (a JWT) from an identity provider the operator trusts. It is
+**off by default**, and **nothing is trusted by default**: each issuer is one entry the operator
+writes, and an identity provider the file does not name is refused. An organisation's own identity
+provider, for example the suite's account service, is just one such issuer; benchd knows nothing
+about any provider and needs none.
+
+### Turning it on
+
+Set `remote_oidc` to `true` in `/etc/superbench/activation.json`; it requires `remote_access`, and
+the file is refused without it. It needs no schema change and no `bench migrate`. benchd then reads
+`/etc/superbench/remote-policy.json` (same checks as for the key list) and the optional `issuers`
+array in it. A **read** request also needs `remote_watchers`: without it the door answers
+`watchers_off`, before the token is spent. With `remote_oidc` off, `issuers` is parsed, so a
+malformed entry still refuses the file, but it is never consulted: no key set is fetched and an
+unlisted key is refused at authentication exactly as before. With `remote_oidc` on and no `issuers`
+entry, the door answers `oidc_off`.
+
+### The `issuers` entries
+
+```json
+{
+  "version": "superbench.remote-policy.v1",
+  "coordinators": [],
+  "issuers": [
+    {"name": "idp", "issuer": "https://id.example.com",
+     "audience": "https://h-0f3a9c.hosts.example",
+     "jwks_uri": "https://id.example.com/keys",
+     "max_token_seconds": 900,
+     "rules": [
+       {"match": {"sub": "user-1234"},
+        "grants": [{"mode": "write", "scope": "label:team=web"}]},
+       {"match": {"groups": "bench-readers", "tier": "staff"},
+        "grants": [{"mode": "read", "scope": "label:team=web"}]}
+     ]}
+  ]
+}
+```
+
+- `name` is lowercase letters, digits and `-`, up to 32 characters, and unique. It becomes the
+  front of every principal the issuer produces. `issuer` is an `https://` URL, compared exactly
+  with the token's `iss`, and unique. At most 8 issuers.
+- `audience` is 1 to 256 printable ASCII characters. The token's `aud` must equal it or, when `aud`
+  is an array, contain it. Give each bench host its own audience (an opaque value, not the host's
+  name): a token minted for one host is then useless at another.
+- Exactly one of `jwks_uri` (an `https://` URL of the issuer's published key set) or `jwks` (the
+  key set inline, as a JWK Set object of 1 to 16 keys, checked when the file is loaded). Inline keys
+  suit a host with no outbound network; rotating them means editing the file and reloading.
+- `max_token_seconds` is 60 to 3600, default 900. A token whose `exp - iat` is larger is refused.
+- `rules` is 0 to 64 entries. Each has a `match` of 1 to 8 claim names with string values (a claim
+  name is `[A-Za-z_][A-Za-z0-9_]{0,63}`, and `iss`, `aud`, `exp`, `nbf`, `iat` and `jti` cannot be
+  matched) and 1 to 32 `grants`, written exactly as in the key list: `{"mode": "read" | "write",
+  "scope": "bench:<id>" | "label:<key>=<value>"}`. An issuer with no rules gives nobody anything.
+- Unknown, duplicate, missing or mistyped fields refuse the whole file, and a refused file keeps the
+  policy that is running.
+
+**Rules.** A claim matches a rule entry when it is a string equal to the value, or an array that
+contains that string. Numbers, booleans and objects never match. **All** entries of a rule must
+hold for the rule to apply, and every rule that applies contributes its grants. A token that matches
+no rule is a valid identity with no grant: the request is answered `forbidden`.
+
+**Principal.** The principal is always `<issuer name>:<sub>`, here `idp:user-1234`. It must be a
+valid principal (letters, digits and `._@:+-`, up to 128 characters), or the token is not accepted.
+For a `write` it must also be a valid lease holder name; an issuer whose subjects are not (for
+example, because they contain `@`) can be used for `read` only, and a `write` answers `forbidden`.
+Subjects of different issuers never collide, because the issuer name is part of the principal.
+
+### Asking for a certificate
+
+The caller needs a key pair of its own (the certificate is issued for the key that logged in) and a
+token whose audience is the host's. The token is the command's standard input:
+
+```sh
+ssh -i KEY -o UserKnownHostsFile=KNOWN_HOSTS -p PORT credential@HOST oidc write WORKSPACE < token
+```
+
+or, with the wrapper that also writes the certificate beside the key:
+
+```sh
+bench workspace remote-credential --remote HOST:PORT --identity KEY --known-hosts KNOWN_HOSTS \
+  --mode write --id-token-file - WORKSPACE < token
+```
+
+`--id-token-file` takes a file (a regular file, not readable by group or others) or `-` for
+standard input. The token never goes on a command line or in the environment. The door reads at most
+8 KiB of it until end of input, trims trailing whitespace, and answers a JSON reply on stdout. Any
+key may run `oidc read WORKSPACE` or `oidc write WORKSPACE` as the `credential` user, listed or not,
+while `remote_oidc` is on and an issuer is configured; an **unlisted** key may run nothing else: no
+`read KEY`, no shell, no SFTP, no forwards, no second command.
+
+- A token is **single use**. benchd remembers a verified token until 60 seconds after its `exp`; a
+  second presentation is refused. Ask the issuer for a new token each time.
+- The certificate is a watcher's (15 minutes at most) or a writer's (30 minutes at most), for that
+  one workspace and key, as under the key list.
+- **Rights last only as long as the certificate.** Claims are proven only at the moment the token is
+  presented. The grants the rules give are held in memory for the certificate's life and no longer.
+  A claim that changes at the identity provider (a group removed, an account disabled) takes effect
+  at the latest when the current certificate expires, because the next request needs a new token
+  that no longer matches. To end access sooner, remove the rule or the issuer and reload (below).
+- **Writes still need the lease.** A `write` certificate is issued only while the workspace's
+  lease is held with the principal (`idp:user-1234`) as holder. The caller never sees the lease or
+  its token.
+- A request for a workspace that does not exist is answered `workspace_not_found` only after the
+  token verified, so a caller without a good token learns nothing about which workspaces exist.
+
+### What a token must be
+
+A compact signed token (JWS) of at most 8 KiB, signed with one of three algorithms: `EdDSA`
+(Ed25519 keys), `ES256` (P-256 keys, raw signature) or `RS256` (RSA keys of at least 2048 bits).
+Anything else is refused, including `none`, the `HS` family, a token whose header names a different
+algorithm than its key, and any header with `crit`, `jku`, `x5u`, `jwk` or `x5c`. The key is picked
+by `kid`; with no `kid` it is used only when the key set has exactly one key for that algorithm. A
+key marked for a use other than signing, or for another algorithm, is never used. Duplicate JSON
+keys in the header or the claims are refused. The claims need `iss` (exactly the issuer's), `aud`,
+`sub` (a string), `exp` and `iat`; `nbf` is optional; the clock skew allowed is 60 seconds.
+
+### How benchd gets the issuer's keys
+
+- With `jwks_uri`, keys are fetched **lazily**, on the first token for that issuer, never at start.
+  benchd starts and serves everything else with every issuer unreachable.
+- The fetch is HTTPS only, with the system's root certificates, no proxy and **no redirects**; it
+  must finish in 5 seconds, return at most 64 KiB and be `application/json` or
+  `application/jwk-set+json`. Anything else is a failed fetch.
+- A fetched set is used for 10 minutes. A token with an unknown `kid` triggers a refetch, at most
+  once every 30 seconds per issuer. After a failed fetch there is no retry for 30 seconds.
+- When the issuer cannot be reached, the last good set keeps being used for up to 24 hours, then
+  tokens are refused as `unavailable`. So a signing key the issuer revokes can stay trusted for up
+  to 10 minutes, or longer while benchd cannot reach the issuer.
+- A reload that keeps an issuer's `jwks_uri` keeps its cache.
+
+### Replies and logs
+
+The reply has the same shape as a key-list reply, with the operation `oidc_credential`. Failures:
+
+| Code | Meaning |
+| --- | --- |
+| `invalid_request` | Not a valid command, or more than 8 KiB of token. |
+| `oidc_off` | `remote_oidc` is off, or no issuer is configured. |
+| `invalid_token` | The token was not accepted. The message is always `token not accepted`; the reason is only in the log. |
+| `forbidden` | The token is good but no rule gives this mode on this workspace, or the principal is not a valid holder for `write`. |
+| `not_holder` | `write`, and the lease is not held for this principal. |
+| `workspace_not_found` | No such workspace (after a good token only). |
+| `watchers_off` | `read`, and `remote_watchers` is off. |
+| `conflict` | Another request on the workspace is in the way; ask again. |
+| `unavailable` | The issuer's keys cannot be had, the replay memory is full, or benchd cannot serve now. |
+
+benchd logs one line per certificate, `remote oidc credential: write KEY for idp:user-1234
+(SHA256:…)`, and one per refusal, `remote oidc refused: idp expired`, naming the issuer (`-` before
+one is known) and a class such as `malformed`, `header`, `algorithm`, `issuer`, `unknown_key`,
+`signature`, `audience`, `subject`, `expired`, `not_yet_valid`, `issued_in_future`, `lifetime` or
+`replayed`. The token, and every claim other than the principal, is never logged and never in a
+reply or error. `bench workspace remote-policy show` lists each issuer, its rules and the state of
+its key set (when it was last fetched, how many keys, the class of the last error).
+
+### Changing issuers: reload
+
+`remote-policy reload` applies a changed `issuers` array without a restart. The sweep that runs
+about every second then cuts the sessions and certificates issued under a rule or issuer that is
+gone or changed. A rule is identified by its issuer's name, URL, audience and key source and its own
+content, so editing any of them is a removal plus an addition. Sessions issued under other rules,
+under the key list or under operator grants are untouched.
+
+### Limits
+
+- **Replay memory is lost on restart.** A token already used can be accepted once more if benchd
+  restarts within the token's lifetime (and 60 seconds after). The memory holds at most 4,096
+  tokens; when full, requests are refused `unavailable` until entries expire.
+- **A clock stepped backwards can reopen the replay window** for a short time: remembered tokens
+  expire by the clock.
+- **Issuer grants are dropped on restart.** They live in memory only, with the certificate. After a
+  restart, certificates already issued stop admitting new sessions, and the caller asks again.
+- **No per-source limit yet.** An unlisted key can hold one of the 8 door slots for up to 30 seconds
+  without presenting anything, so a caller that can reach the listener can crowd out the door
+  (listed keys' `read` and `write` too) until per-source limits arrive. The listener stays on the
+  fleet address; do not expose it more widely.
+- benchd checks no claim beyond those named here: an entitlement claim, say, is checked only if a
+  rule's `match` names it. Whoever can write the policy file, or controls the issuer's signing keys,
+  decides who gets in.
+
 ## Known limits
 
 These are documented follow-ups, not built:
@@ -446,11 +627,10 @@ These are documented follow-ups, not built:
 
 ## Not built yet
 
-OIDC authentication, the public listener, and the harness wiring that asks for certificates
+The public listener, per-source limits, and the harness wiring that asks for certificates
 automatically. A suite coordinator can ask through its node; the harness wiring ships in its own
-release. A caller without access to the Unix socket needs a key in the operator key list: there is
-no other way in from the network. A writer certificate over the socket needs the lease token. A
-watcher certificate over the socket is issued only to an operator or a suite coordinator: a
-coordinator only under grants it made, and a uid in `--reader-uids` (which stays local-only status)
-cannot watch. `remote_access_public` and an `issuers` entry in the policy file are refused as
-unknown.
+release. A caller without access to the Unix socket needs a key in the operator key list or a token
+from a trusted OIDC issuer: there is no other way in from the network. A writer certificate over the
+socket needs the lease token. A watcher certificate over the socket is issued only to an operator
+or a suite coordinator: a coordinator only under grants it made, and a uid in `--reader-uids` (which
+stays local-only status) cannot watch. `remote_access_public` is refused as unknown.

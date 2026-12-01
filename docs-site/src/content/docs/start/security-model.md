@@ -57,6 +57,12 @@ sudo, and a sudo caller cannot select another policy. See
 - **Archived trees are read-only to ordinary writes**, and deletion needs an exact reviewed
   manifest after a grace period.
 
+- **OIDC trust is per issuer and opt-in.** With `remote_oidc` off, or with no `issuers` entry, an
+  unlisted key is refused at authentication and no key set is fetched. Nothing is trusted by default,
+  not even the suite's own account service: the operator names each issuer, its audience and the
+  claims that earn each grant. A token is a bearer secret, so it travels only on standard input, is
+  accepted once, and appears in no log, reply or audit row. See [Remote access](/concepts/remote-access/#oidc-issuers).
+
 ## What is not enforced
 
 - **No uid, mount or network isolation per bench.** Neither cooperative nor supervised mode

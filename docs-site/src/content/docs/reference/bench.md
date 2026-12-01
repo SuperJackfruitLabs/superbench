@@ -150,7 +150,7 @@ bench workspace remote-grant --socket SOCKET list [--principal P] [KEY]
 bench workspace remote-grant --socket SOCKET remove GRANT_ID
 bench workspace remote-watch --socket SOCKET --principal P --public-key FILE [--certificate-out FILE] KEY
 bench workspace remote-policy --socket SOCKET show|reload
-bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--certificate-out FILE] KEY
+bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--id-token-file FILE|-] [--certificate-out FILE] KEY
 ```
 
 `remote-credential` takes the lease token from `--token` or `BENCH_LEASE_TOKEN`, writes the
@@ -179,6 +179,10 @@ never a `.pub`), checks the host key against `--known-hosts` (required), asks fo
 key's principal), writes the certificate to `--certificate-out` (default: the identity file name
 plus `-cert.pub`, mode 0644) and prints the reply as JSON. It cannot be combined with `--socket`,
 `--public-key` or `--token`.
+
+With `--id-token-file` (a file not readable by group or others, or `-` for standard input) it asks
+for the same certificate with an OIDC token, as `oidc read|write KEY`, and works for a key that is
+not in the key list; see [OIDC issuers](/concepts/remote-access/#oidc-issuers).
 
 `create` and `recover` take `--label key=value`, repeatable up to 8 times. Labels are set once and
 never change; a label grant can then cover every workspace that carries one.
