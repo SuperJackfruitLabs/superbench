@@ -107,7 +107,7 @@ func (s *Sources) Fail(a netip.Addr) (blocked bool) {
 	return false
 }
 
-// Full reports whether every entry is blocked, so no new source can be added.
+// Full reports whether the table is at MaxSources and every entry is blocked.
 func (s *Sources) Full() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
