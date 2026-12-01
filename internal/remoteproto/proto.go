@@ -473,6 +473,21 @@ func ParseResponse(raw []byte, status int, operation string) (json.RawMessage, e
 	return nil, r.Error
 }
 
+// ParseKeyCredentialReply reads the SSH door's stdout: the strict
+// key_credential envelope, ok:false returned as its *APIError. The door's
+// exit status carries no information the envelope does not.
+func ParseKeyCredentialReply(raw []byte) (KeyCredential, error) {
+	var c KeyCredential
+	result, err := ParseResponse(raw, http.StatusOK, OperationKeyCredential)
+	if err != nil {
+		// Not a success envelope: it is either a refusal or malformed.
+		_, err = ParseResponse(raw, http.StatusServiceUnavailable, OperationKeyCredential)
+		return c, err
+	}
+	err = Decode(result, &c)
+	return c, err
+}
+
 // Decode reads a result strictly into v.
 func Decode(result json.RawMessage, v any) error {
 	d := json.NewDecoder(bytes.NewReader(result))

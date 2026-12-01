@@ -313,3 +313,31 @@ func TestKeyCredentialWireNames(t *testing.T) {
 		t.Errorf("key credential %s", raw)
 	}
 }
+
+func TestParseKeyCredentialReply(t *testing.T) {
+	want := KeyCredential{Certificate: "c", User: "u", Address: "a", HostKey: "h", HostKeyFingerprint: "f", Mode: "read", Principal: "p", GrantID: "g", ValidBefore: "2026-11-30T00:00:00Z", WorkingDirectory: "w"}
+	result, _ := json.Marshal(want)
+	env := func(op, body string) []byte {
+		return []byte(`{"version":"` + Version + `","operation":"` + op + `",` + body + `}`)
+	}
+	ok := env(OperationKeyCredential, `"ok":true,"result":`+string(result))
+	if got, err := ParseKeyCredentialReply(ok); err != nil || got != want {
+		t.Fatal("ok reply", got, err)
+	}
+	var api *APIError
+	refused := env(OperationKeyCredential, `"ok":false,"error":{"code":"not_holder","message":"the lease is not held"}`)
+	if _, err := ParseKeyCredentialReply(refused); !errors.As(err, &api) || api.Code != "not_holder" {
+		t.Fatal("refusal not an APIError", err)
+	}
+	for name, raw := range map[string][]byte{
+		"unknown-envelope-field":  env(OperationKeyCredential, `"ok":true,"result":`+string(result)+`,"x":1`),
+		"unknown-result-field":    env(OperationKeyCredential, `"ok":true,"result":{"certificate":"c","x":1}`),
+		"wrong-operation":         env(OperationWatcher, `"ok":true,"result":`+string(result)),
+		"wrong-operation-refusal": env(OperationWatcher, `"ok":false,"error":{"code":"c","message":"m"}`),
+		"empty":                   nil,
+	} {
+		if _, err := ParseKeyCredentialReply(raw); err == nil || errors.As(err, &api) {
+			t.Errorf("%s: accepted: %v", name, err)
+		}
+	}
+}

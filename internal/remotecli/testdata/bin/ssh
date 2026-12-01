@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fake ssh: records its argv, prints the canned reply, exits as told.
+for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_SSH_ARGV"
+cat "$FAKE_SSH_REPLY"
+exit "${FAKE_SSH_EXIT:-0}"

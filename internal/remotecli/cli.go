@@ -30,8 +30,24 @@ func Run(ctx context.Context, op string, args []string, stdout, stderr io.Writer
 		public := f.String("public-key", "", "file holding one ssh-ed25519 or ecdsa-sha2-nistp256 public key (required)")
 		out := f.String("certificate-out", "", "write the certificate here (0644), as OpenSSH's <key>-cert.pub")
 		token := f.String("token", "", "lease token; defaults to BENCH_LEASE_TOKEN")
+		remote := f.String("remote", "", "ask the SSH door at HOST:PORT with a listed key, instead of the socket")
+		identity := f.String("identity", "", "with --remote: the listed key's private key file")
+		knownHosts := f.String("known-hosts", "", "with --remote: known_hosts file naming the host key")
+		mode := f.String("mode", "", "with --remote: read (default) or write")
 		if err := f.Parse(args); err != nil {
 			return err
+		}
+		if *remote != "" {
+			if *socket != "" || *public != "" || *token != "" {
+				return errors.New("--remote asks the SSH door: do not combine it with --socket, --public-key or --token")
+			}
+			if f.NArg() != 1 {
+				return errors.New("usage: bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hosts FILE [--mode read|write] [--certificate-out FILE] key")
+			}
+			return doorCredential(ctx, doorRequest{*remote, *identity, *knownHosts, *mode, *out, f.Arg(0)}, stdout, stderr)
+		}
+		if *identity != "" || *knownHosts != "" || *mode != "" {
+			return errors.New("--identity, --known-hosts and --mode need --remote")
 		}
 		if *socket == "" || *public == "" || f.NArg() != 1 {
 			return errors.New("usage: bench workspace remote-credential --socket PATH --public-key FILE [--certificate-out FILE] [--token TOKEN] key")
