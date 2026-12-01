@@ -24,7 +24,7 @@ func (h Handler) Answer(ctx context.Context, c remotestate.Caller, publicKey, co
 		return body, 1
 	}
 	cmd, err := remoteproto.ParseDoorCommand(command)
-	if err != nil {
+	if err != nil || cmd.OIDC {
 		return refuse("invalid_request", "invalid credential command")
 	}
 	if h.Authority == nil || h.State == nil {
@@ -38,6 +38,21 @@ func (h Handler) Answer(ctx context.Context, c remotestate.Caller, publicKey, co
 	if listed, ok := m.Lookup(fingerprint); err != nil || !ok || c.Key == "" || listed != c {
 		return refuse("forbidden", "key not listed")
 	}
+	out, fail := h.certify(m, cmd, publicKey, fingerprint,
+		func() (remotestate.WatchGrant, error) { return m.WatchGrant(c, cmd.Key, c.Principal) },
+		func() (remotestate.Grant, error) { return m.KeyWriterGrant(ctx, c, cmd.Key) })
+	if fail != nil {
+		return refuse(fail.code, fail.message)
+	}
+	log.Printf("remote key credential: %s %s for %s (%s)", cmd.Mode, cmd.Key, c.Principal, fingerprint)
+	return doorReply(op, out)
+}
+
+// certify is the door's issuance once its caller is settled: read is a
+// watcher certificate under watch's grant while watchers are on, write a lease
+// writer's under writer's. A grant refusal is its doorCode.
+func (h Handler) certify(m remotestate.Manager, cmd remoteproto.DoorCommand, publicKey, fingerprint string,
+	watch func() (remotestate.WatchGrant, error), writer func() (remotestate.Grant, error)) (remoteproto.KeyCredential, *failure) {
 	var (
 		out    remoteproto.KeyCredential
 		issued remoteca.Issued
@@ -46,52 +61,58 @@ func (h Handler) Answer(ctx context.Context, c remotestate.Caller, publicKey, co
 	)
 	if cmd.Mode == "read" {
 		if !h.Watchers {
-			return refuse("watchers_off", "remote watchers are off")
+			return out, &failure{code: "watchers_off", message: "remote watchers are off"}
 		}
-		g, err := m.WatchGrant(c, cmd.Key, c.Principal)
+		g, err := watch()
 		if err != nil {
-			return refuse(doorCode(err))
+			return out, doorCode(err)
 		}
 		issued, fail = h.issueWatch(m, g, publicKey, fingerprint)
 		claims = g.Claims
 		out.WorkingDirectory, out.GrantExpiresAt = g.WorkingDirectory, remoteproto.Stamp(g.GrantExpiresAt)
 	} else {
-		g, err := m.KeyWriterGrant(ctx, c, cmd.Key)
+		g, err := writer()
 		if err != nil {
-			return refuse(doorCode(err))
+			return out, doorCode(err)
 		}
 		issued, fail = h.issueWriter(m, g, publicKey, fingerprint)
 		claims, out.WorkingDirectory = g.Claims, g.WorkingDirectory
 	}
 	if fail != nil {
-		return refuse(fail.code, fail.message)
+		return out, fail
 	}
-	log.Printf("remote key credential: %s %s for %s (%s)", cmd.Mode, cmd.Key, c.Principal, fingerprint)
 	// Built field by field: a composite literal of a type named *Credential
 	// reads as a process credential switch to the architecture pin.
 	out.Certificate, out.User, out.Address = issued.Line, remoteca.Principal(claims.BenchID), h.Address
 	out.HostKey, out.HostKeyFingerprint = h.Authority.HostKeyLine(), h.Authority.HostFingerprint()
 	out.Mode, out.Principal, out.GrantID = cmd.Mode, claims.Principal, claims.GrantID
 	out.ValidBefore = remoteproto.Stamp(issued.ValidBefore)
-	if body, ok := envelope(op, true, out, "", ""); ok {
-		return body, 0
+	return out, nil
+}
+
+// doorReply is a certificate's success envelope with exit 0, or unavailable
+// with exit 1 when it does not encode.
+func doorReply(op string, out remoteproto.KeyCredential) ([]byte, uint32) {
+	body, ok := envelope(op, true, out, "", "")
+	if !ok {
+		return body, 1
 	}
-	return refuse("unavailable", "reply not encoded")
+	return body, 0
 }
 
 // doorCode is a grant refusal's door code and static message. An unknown
 // workspace is never forbidden, and anything unrecognised is unavailable.
-func doorCode(err error) (code, message string) {
+func doorCode(err error) *failure {
 	switch {
 	case errors.Is(err, bench.ErrNotFound):
-		return "workspace_not_found", "unknown workspace"
+		return &failure{code: "workspace_not_found", message: "unknown workspace"}
 	case errors.Is(err, remotestate.ErrForbidden):
-		return "forbidden", "no grant covers this workspace for this key"
+		return &failure{code: "forbidden", message: "no grant covers this workspace for this key"}
 	case errors.Is(err, remotestate.ErrNotHolder):
-		return "not_holder", "the workspace's lease is not held for this principal"
+		return &failure{code: "not_holder", message: "the workspace's lease is not held for this principal"}
 	case errors.Is(err, remotestate.ErrConflict):
-		return "conflict", "workspace is not usable for remote access"
+		return &failure{code: "conflict", message: "workspace is not usable for remote access"}
 	default:
-		return "unavailable", "remote access unavailable"
+		return &failure{code: "unavailable", message: "remote access unavailable"}
 	}
 }

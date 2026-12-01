@@ -281,14 +281,20 @@ func TestParsePolicyRequestStrict(t *testing.T) {
 func TestPolicyWireNames(t *testing.T) {
 	raw, _ := json.Marshal(PolicySummary{Coordinators: []PolicyCoordinator{{Name: "suite", UID: 990, Ceiling: []string{"board=*"}, MaxGrantHours: 24}},
 		Keys: []PolicyKey{{Name: "alice", Principal: "alice", Fingerprint: "SHA256:a", Grants: []PolicyKeyGrant{{GrantID: testGrant, Mode: "read", Scope: "label:board=a"}}}}})
-	want := `{"keys_enabled":false,"watchers_enabled":false,"coordinators":[{"name":"suite","uid":990,"ceiling":["board=*"],"max_grant_hours":24}],"keys":[{"name":"alice","principal":"alice","fingerprint":"SHA256:a","grants":[{"grant_id":"` + testGrant + `","mode":"read","scope":"label:board=a"}]}]}`
+	want := `{"keys_enabled":false,"watchers_enabled":false,"oidc_enabled":false,"coordinators":[{"name":"suite","uid":990,"ceiling":["board=*"],"max_grant_hours":24}],"keys":[{"name":"alice","principal":"alice","fingerprint":"SHA256:a","grants":[{"grant_id":"` + testGrant + `","mode":"read","scope":"label:board=a"}]}],"issuers":null}`
 	if string(raw) != want {
 		t.Errorf("policy summary %s", raw)
+	}
+	raw, _ = json.Marshal(IssuerSummary{Name: "acme", Issuer: "https://id.example", Audience: "https://h.example", JWKS: "inline (1 keys)", MaxTokenSeconds: 900,
+		Rules: []RuleSummary{{ID: "0123456789abcdef", Match: map[string]string{"sub": "alice"}, Grants: []PolicyRuleGrant{{Mode: "read", Scope: "label:board=a"}}}}, Status: IssuerStatus{Keys: 1}})
+	want = `{"name":"acme","issuer":"https://id.example","audience":"https://h.example","jwks":"inline (1 keys)","max_token_seconds":900,"rules":[{"id":"0123456789abcdef","match":{"sub":"alice"},"grants":[{"mode":"read","scope":"label:board=a"}]}],"status":{"last_fetched":"","keys":1,"last_error":""}}`
+	if string(raw) != want {
+		t.Errorf("issuer summary %s", raw)
 	}
 }
 
 func TestParseDoorCommand(t *testing.T) {
-	for raw, want := range map[string]DoorCommand{"read cp_ab12": {"read", "cp_ab12"}, "write k-1": {"write", "k-1"}} {
+	for raw, want := range map[string]DoorCommand{"read cp_ab12": {Mode: "read", Key: "cp_ab12"}, "write k-1": {Mode: "write", Key: "k-1"}} {
 		if got, err := ParseDoorCommand(raw); err != nil || got != want {
 			t.Errorf("%q: %v %v", raw, got, err)
 		}
@@ -298,8 +304,21 @@ func TestParseDoorCommand(t *testing.T) {
 			t.Errorf("%q: accepted %v %v", raw, got, err)
 		}
 	}
-	if DoorUser != "credential" || MaxDoorCommand != 512 || OperationKeyCredential != "key_credential" {
+	if DoorUser != "credential" || MaxDoorCommand != 512 || OperationKeyCredential != "key_credential" || OperationOIDCCredential != "oidc_credential" || MaxDoorToken != 8192 {
 		t.Error("door constants")
+	}
+}
+
+func TestParseDoorCommandOIDC(t *testing.T) {
+	for raw, want := range map[string]DoorCommand{"oidc read k": {OIDC: true, Mode: "read", Key: "k"}, "oidc write cp_ab12": {OIDC: true, Mode: "write", Key: "cp_ab12"}} {
+		if got, err := ParseDoorCommand(raw); err != nil || got != want {
+			t.Errorf("%q: %v %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"oidc", "oidc ", "oidc read", "oidc  read k", "OIDC read k", "oidc delete k", "oidc read k x", "oidc read k ", " oidc read k", "oidc\tread k", "oidc oidc read k", "read oidc k x", "oidc read " + strings.Repeat("k", MaxDoorCommand)} {
+		if got, err := ParseDoorCommand(raw); !errors.Is(err, ErrInvalid) || got != (DoorCommand{}) {
+			t.Errorf("%q: accepted %v %v", raw, got, err)
+		}
 	}
 }
 

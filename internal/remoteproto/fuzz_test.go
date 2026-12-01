@@ -103,7 +103,7 @@ func FuzzParsePolicyRequest(f *testing.F) {
 }
 
 func FuzzParseDoorCommand(f *testing.F) {
-	for _, s := range []string{"read cp_ab12", "write k-1", "read k ", "read  k", "write k\n", "read a/b"} {
+	for _, s := range []string{"read cp_ab12", "write k-1", "read k ", "read  k", "write k\n", "read a/b", "oidc read k", "oidc  write k", "oidc oidc read k"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -111,7 +111,11 @@ func FuzzParseDoorCommand(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if c.Mode != "read" && c.Mode != "write" || c.Mode+" "+c.Key != s {
+		prefix := ""
+		if c.OIDC {
+			prefix = "oidc "
+		}
+		if c.Mode != "read" && c.Mode != "write" || prefix+c.Mode+" "+c.Key != s {
 			t.Fatal("accepted command does not re-format to itself", c, s)
 		}
 	})
