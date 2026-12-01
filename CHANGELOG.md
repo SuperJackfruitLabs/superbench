@@ -15,8 +15,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   a source (an IPv4 address, or an IPv6 /64) for 10 minutes; a blocked source is accepted and closed
   before any SSH bytes. A success never resets the count, and people sharing an IPv4 address can
   block each other. The source table holds 4096 sources. It cannot stop an attack spread over many
-  addresses. The public side takes at most 8 of the 16 unauthenticated connections (2 per source)
-  and 4 of the 8 credential-door connections (1 per source); the fleet listener always keeps the rest.
+  addresses. The public side takes at most 32 of the 64 connections, 8 of the 16 unauthenticated connections (2 per source)
+  and 4 of the 8 credential-door connections (1 per source); the fleet listener always keeps the rest. A source can record about 12 failures, not exactly 10.
 - If the public listener fails, `benchd` logs it and keeps the fleet listener running. The status and
   certificate replies gain an optional `public_address`, and the feature `public` while it serves.
   The activation log line ends with `remote_access_public=… remote_public_address=…`.

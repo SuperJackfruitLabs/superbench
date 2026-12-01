@@ -694,14 +694,31 @@ The public listener's caps sit inside the host-wide ones:
 
 | Cap | Public | Host-wide |
 | --- | --- | --- |
+| All connections, authenticated or not | 32 | 64 |
 | Unauthenticated connections | 8 | 16 |
 | Unauthenticated connections per source | 2 | |
 | Credential-door connections | 4 | 8 |
 | Door connections per source | 1 | |
 
-So the fleet listener always keeps 8 unauthenticated slots and 4 door slots, whatever the public
-side is doing. The per-workspace session caps (8 writer, 8 watcher) and the 64-connection total stay
-host-wide.
+So the fleet listener always keeps 32 connections in all, 8 unauthenticated slots and 4 door slots,
+whatever the public side is doing. A certificate holder cannot take every slot through the public
+listener. The per-workspace session caps (8 writer, 8 watcher) stay host-wide.
+
+### Accepted risks
+
+- **Outage under attack.** An attacker with many addresses (an IPv6 /48, a botnet) can keep the
+  public listener's slots and source table busy, so new public sources are refused. The fleet
+  listener is unaffected.
+- **The limit bounds load, not guessing.** Authentication by key, certificate or signed token cannot
+  be guessed anyway.
+- **Shared addresses.** A shared IPv4 address (CGNAT, an office) can block itself for 10 minutes.
+  Retries after a lease lapses, and a client that offers several keys, count as failures.
+- **Slightly more than 10.** A source can record about 12 failures in a window, not exactly 10,
+  because connections run concurrently.
+- **The firewall is the real defence against a flood.** Every connection is accepted before the
+  source check, and `benchd`'s file-descriptor limit is shared by both listeners.
+- **Certificates.** While public is on, any valid certificate also works from the internet until it
+  expires.
 
 ### If it fails
 

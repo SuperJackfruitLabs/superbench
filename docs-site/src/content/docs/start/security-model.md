@@ -75,8 +75,11 @@ sudo, and a sudo caller cannot select another policy. See
 - **The public listener limits failures per source, and that is all it does.** With
   `remote_access_public` on, 10 failed authentications within 10 minutes from one IPv4 address (or
   one IPv6 /64) block it for 10 minutes, and the public side has its own, smaller connection caps
-  inside the host-wide ones. This does not stop an attack spread over many addresses, and people
-  sharing one IPv4 address can block each other. Run it behind your own firewall. See
+  inside the host-wide ones (32 of the 64 connections in all). This does not stop an attack spread over many addresses, and people
+  sharing one IPv4 address can block each other. A source can record about 12 failures, not
+  exactly 10. Every connection is accepted before the source check, so your firewall is the real
+  defence against a flood. While public is on, any valid certificate also works from the internet
+  until it expires. Run it behind your own firewall. See
   [Remote access](/concepts/remote-access/#public-listener).
 - **Remote sessions are not isolation of untrusted code.** A session sees only its bench, but a
   supervised run on the same host can still reach a live session through `/proc` and ptrace, and
