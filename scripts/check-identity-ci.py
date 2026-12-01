@@ -73,6 +73,8 @@ TESTS = (
     ('remoteaccessit', 'TestInstalledOIDCSessions', (
         'OIDC_WRITER_RUNS_AS_PAYLOAD', 'OIDC_TOKEN_SINGLE_USE', 'OIDC_WATCHER_WRITES_EROFS',
         'OIDC_UNLISTED_KEY_NEVER_LAUNCHES', 'OIDC_RULE_REMOVAL_FENCES_WATCHER')),
+    ('remoteaccess', 'TestInstalledPublicListener', (
+        'PUBLIC_TWO_LISTENERS', 'PUBLIC_BLOCK', 'PUBLIC_FLEET_UNAFFECTED', 'PUBLIC_OFF_ONE_PORT')),
 )
 LIMITS = {'cpu.max': '200000 100000', 'memory.max': str(2 << 30),
           'memory.swap.max': '0', 'pids.max': '512'}
