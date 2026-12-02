@@ -1020,7 +1020,7 @@ The drill runs its own throwaway benchd instance and never restarts or reconfigu
 
 ---
 
-### Task 18: Staging deployment and test on workbench
+### Task 18: Staging deployment and test on the staging host
 
 Staging only: the staging bench host (benchd installed there by M1/M2), the staging hub, and the staging node on that host. Production is not touched.
 
@@ -1045,7 +1045,7 @@ Staging only: the staging bench host (benchd installed there by M1/M2), the stag
 - [ ] **Step 6: AgentPod on staging.** Merge order: SuperBench PR, then treaty PR and release, then AgentPod PR. A merge to `main` deploys the staging hub. Install the merged AgentPod node build on the staging bench host the way the staging node runbook in `estate/` says (read it). Expected: `fleet bench doctor` is clean for the staging stage, and the node advertises `bench.watch`.
 - [ ] **Step 7: Suite drill.** Send a new card through the staging bench stage (remote execution if staging has one, else one-shot with `--keep-bench`). Then:
   1. `bench workspace remote-status --socket … <bench key>` shows `labels {board, card}` with `labels_by` = the node uid.
-  2. On the staging host, `ssh-keygen -t ed25519 -N "" -f /var/tmp/sbm3-watch/key`, then `fleet bench watch <card> --public-key /var/tmp/sbm3-watch/key.pub --known-hosts-out /var/tmp/sbm3-watch/kh` (the workbench CLI is staging). Expected: a certificate and the ssh line.
+  2. On the staging host, `ssh-keygen -t ed25519 -N "" -f /var/tmp/sbm3-watch/key`, then `fleet bench watch <card> --public-key /var/tmp/sbm3-watch/key.pub --known-hosts-out /var/tmp/sbm3-watch/kh` (the staging CLI is staging). Expected: a certificate and the ssh line.
   3. Using the printed line: `git -C <member> log -1 --oneline` prints, `touch x` fails with "Read-only file system", and `sftp put` fails.
   4. While the agent works (remote stage), `cat` a file it wrote. Expected: the watcher sees it.
   5. With a watcher `ssh … sleep 120` open, run `fleet bench unwatch <card>`. Expected: ssh exits within 2 s, and `remote-status` shows the session ended `revoked`.
@@ -1057,9 +1057,9 @@ Staging only: the staging bench host (benchd installed there by M1/M2), the stag
 
 ---
 
-### Task 19: Production release and check on bench-1
+### Task 19: Production release and check on the production bench host
 
-Operator-approved for this goal. Every command on the production bench host runs as `ssh foundry 'ssh bench-1 "<command>"'`. Only the operator pushes `v*` tags, and the guard asks before each.
+Operator-approved for this goal. Every command on the production bench host runs as the jump route the production runbook gives. Only the operator pushes `v*` tags, and the guard asks before each.
 
 **Prerequisites:**
 - The SuperBench PR is merged, and the operator has tagged `v0.0.4`. Per `release.yml` this only publishes binaries; read `.github/release-config.json` to confirm.
@@ -1067,9 +1067,9 @@ Operator-approved for this goal. Every command on the production bench host runs
 - The AgentPod PR is merged, and the operator has tagged `v0.1.137` (deploys the production hub and publishes node binaries).
 - Run the `release-prep` agent for each product before asking for its tag.
 
-- [ ] **Step 1: Check bench-1.** Run `df -h /`, `systemctl is-active superbench`, the schema check (expect 31), and `cat /etc/superbench/activation.json` (expect `remote_access` and `fresh_payload` true). Diff the shipped `deploy/linux/install.py` against the one installed before running it (memory rule: diff live before deploying provision scripts).
+- [ ] **Step 1: Check the production bench host.** Run `df -h /`, `systemctl is-active superbench`, the schema check (expect 31), and `cat /etc/superbench/activation.json` (expect `remote_access` and `fresh_payload` true). Diff the shipped `deploy/linux/install.py` against the one installed before running it (memory rule: diff live before deploying provision scripts).
 - [ ] **Step 2: Upgrade.**
-  1. Download the `v0.0.4` release archive to `/var/tmp/sbm3-v004/` on bench-1 and verify its checksum against the release.
+  1. Download the `v0.0.4` release archive to `/var/tmp/sbm3-v004/` on the production bench host and verify its checksum against the release.
   2. `sudo systemctl stop superbench`.
   3. `sudo cp -a /var/lib/superbench/state /var/backups/superbench-state-pre32-<yyyymmdd>`.
   4. `sudo python3 deploy/linux/install.py --upgrade`.
@@ -1081,7 +1081,7 @@ Operator-approved for this goal. Every command on the production bench host runs
 - [ ] **Step 5: Production check.** On a card that has a live bench created after Step 4 (labels present; check with `remote-status <key>`), from the laptop:
   1. `fleet bench watch <card> --public-key <laptop key>.pub --known-hosts-out <file>`, then run the printed ssh with `git log -1` (expect it to work) and `touch x` (expect it to fail, read-only).
   2. `fleet bench unwatch <card>` cuts an open `sleep 60` within 2 s.
-  3. `remote-status <key>` on bench-1 shows the read certificate and sessions (`access read`) and no token.
+  3. `remote-status <key>` on the production bench host shows the read certificate and sessions (`access read`) and no token.
   4. The writer path is unaffected: the next remote-stage or one-shot card on that host settles.
 - [ ] **Step 6: Record.** Write a short evidence note in the SuperBench PR thread and the session ledger (fingerprints and grant IDs only, no host names in shipped docs).
 
