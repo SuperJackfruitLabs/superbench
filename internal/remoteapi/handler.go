@@ -31,6 +31,7 @@ type Handler struct {
 	Authority          *remoteca.Authority
 	State              func() (remotestate.Manager, error)
 	Address            string
+	PublicAddress      string // set only while the public listener serves: feature "public"
 	Operators, Readers map[uint32]bool
 	Extend             func(fingerprint string, c remoteca.Claims, until time.Time) // registry hook
 	Now                func() time.Time
@@ -152,7 +153,7 @@ func (h Handler) credential(w http.ResponseWriter, r *http.Request, uid uint32, 
 	// Built field by field: a composite literal of a type named Credential
 	// reads as a process credential switch to the architecture pin.
 	var out remoteproto.Credential
-	out.Certificate, out.User, out.Address = issued.Line, remoteca.Principal(c.BenchID), h.Address
+	out.Certificate, out.User, out.Address, out.PublicAddress = issued.Line, remoteca.Principal(c.BenchID), h.Address, h.PublicAddress
 	out.HostKey, out.HostKeyFingerprint = h.Authority.HostKeyLine(), h.Authority.HostFingerprint()
 	out.LeaseID, out.Generation, out.ValidBefore = c.LeaseID, c.Generation, stamp(issued.ValidBefore)
 	out.WorkingDirectory = g.WorkingDirectory
@@ -211,12 +212,15 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		reply(w, op, 503, nil, "unavailable", "remote status unavailable")
 		return
 	}
-	out := remoteproto.Status{Address: h.Address, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
+	out := remoteproto.Status{Address: h.Address, PublicAddress: h.PublicAddress, HostKeyFingerprint: h.Authority.HostFingerprint(), Remote: []remoteproto.RemoteExecution{}, Certificates: []remoteproto.Certificate{}, Sessions: []remoteproto.Session{}, Features: []string{"labels"}}
 	if h.Keys {
 		out.Features = []string{"keys", "labels"}
 	}
 	if h.OIDCOn {
 		out.Features = append(out.Features, "oidc")
+	}
+	if h.PublicAddress != "" {
+		out.Features = append(out.Features, "public")
 	}
 	if h.Watchers {
 		out.Features = append(out.Features, "watchers")

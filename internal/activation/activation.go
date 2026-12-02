@@ -67,12 +67,18 @@ type Switches struct {
 	// RemoteOIDC turns on token verification against the policy file's
 	// issuers; it needs remote_access.
 	RemoteOIDC bool
+	// RemotePublic starts the public SSH listener; it needs remote_access and
+	// RemotePublicAddress.
+	RemotePublic bool
+	// RemotePublicAddress is remote_public_address, the one public listener
+	// address. Zero (invalid) unless the file names it.
+	RemotePublicAddress netip.AddrPort
 }
 
 // Any reports whether at least one default-off path is enabled. The idle
 // grace is not a path: Check refuses it without fresh_payload.
 func (s Switches) Any() bool {
-	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC
+	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC || s.RemotePublic
 }
 
 // ReclaimIdle is the effective idle grace of a released Fresh bench before the
@@ -90,9 +96,10 @@ func (s Switches) ReclaimIdle() time.Duration {
 }
 
 func (s Switches) String() string {
-	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t",
+	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s",
 		s.FreshPayload, s.FiniteIO, s.ReceiptLookup, s.Cancellation, s.RegistrationObservation, s.ReclaimIdle(),
-		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC)
+		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC,
+		s.RemotePublic, fleetAddressText(s.RemotePublicAddress))
 }
 
 // validIdleHours is the accepted range of fresh_reclaim_idle_hours: 0 turns the
@@ -119,6 +126,8 @@ func (s *Switches) field(name string) *bool {
 		return &s.RemoteKeys
 	case "remote_oidc":
 		return &s.RemoteOIDC
+	case "remote_access_public":
+		return &s.RemotePublic
 	}
 	return nil
 }
@@ -137,6 +146,9 @@ func (s *Switches) field(name string) *bool {
 //     address is meaningless without remote_access.
 //   - remote_watchers, remote_keys and remote_oidc need remote_access: all use
 //     its listener and CA.
+//   - remote_access_public needs remote_access and remote_public_address, the
+//     address is meaningless without it, and it must differ from the fleet
+//     address.
 //   - finite_io and registration_observation act only on Fresh payload trees,
 //     so they need fresh_payload. So does fresh_reclaim_idle_hours, which only
 //     Fresh benches use, and it must be 0 or 1 to 8760 hours.
@@ -156,6 +168,14 @@ func (s Switches) Check(identity, storage func() error) error {
 		return refuse("remote_access requires remote_fleet_address")
 	case !s.RemoteAccess && s.RemoteFleetAddress.IsValid():
 		return refuse("remote_fleet_address requires remote_access")
+	case s.RemotePublic && !s.RemoteAccess:
+		return refuse("remote_access_public requires remote_access")
+	case s.RemotePublic && !s.RemotePublicAddress.IsValid():
+		return refuse("remote_access_public requires remote_public_address")
+	case s.RemotePublicAddress.IsValid() && !s.RemotePublic:
+		return refuse("remote_public_address requires remote_access_public")
+	case s.RemotePublicAddress.IsValid() && s.RemotePublicAddress.Addr().Unmap() == s.RemoteFleetAddress.Addr().Unmap() && s.RemotePublicAddress.Port() == s.RemoteFleetAddress.Port():
+		return refuse("remote_public_address must differ from remote_fleet_address")
 	case s.FiniteIO && !s.FreshPayload:
 		return refuse("finite_io requires fresh_payload")
 	case s.RegistrationObservation && !s.FreshPayload:
@@ -228,12 +248,16 @@ func Parse(raw []byte) (Switches, error) {
 			s.ReclaimIdleHours, s.ReclaimIdleSet = hours, true
 			continue
 		}
-		if key == "remote_fleet_address" {
-			addr, ok := fleetAddress(value)
+		if key == "remote_fleet_address" || key == "remote_public_address" {
+			addr, ok := listenAddress(value)
 			if !ok {
-				return Switches{}, refuse("remote_fleet_address must be an ip:port string with a nonzero port, no zone and a specific address")
+				return Switches{}, refuse(key + " must be an ip:port string with a nonzero port, no zone and a specific address")
 			}
-			s.RemoteFleetAddress = addr
+			if key == "remote_fleet_address" {
+				s.RemoteFleetAddress = addr
+			} else {
+				s.RemotePublicAddress = addr
+			}
 			continue
 		}
 		target := s.field(key)
@@ -273,9 +297,9 @@ func idleHours(value json.Token) (uint32, bool) {
 	return uint32(hours), true
 }
 
-// fleetAddress accepts only a JSON string that is a literal ip:port: not a host
+// listenAddress accepts only a JSON string that is a literal ip:port: not a host
 // name, no zone, port above 0 and not the unspecified address.
-func fleetAddress(value json.Token) (netip.AddrPort, bool) {
+func listenAddress(value json.Token) (netip.AddrPort, bool) {
 	text, ok := value.(string)
 	if !ok {
 		return netip.AddrPort{}, false

@@ -83,7 +83,7 @@ func (h Handler) certify(m remotestate.Manager, cmd remoteproto.DoorCommand, pub
 	}
 	// Built field by field: a composite literal of a type named *Credential
 	// reads as a process credential switch to the architecture pin.
-	out.Certificate, out.User, out.Address = issued.Line, remoteca.Principal(claims.BenchID), h.Address
+	out.Certificate, out.User, out.Address, out.PublicAddress = issued.Line, remoteca.Principal(claims.BenchID), h.Address, h.PublicAddress
 	out.HostKey, out.HostKeyFingerprint = h.Authority.HostKeyLine(), h.Authority.HostFingerprint()
 	out.Mode, out.Principal, out.GrantID = cmd.Mode, claims.Principal, claims.GrantID
 	out.ValidBefore = remoteproto.Stamp(issued.ValidBefore)

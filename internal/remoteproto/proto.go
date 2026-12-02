@@ -85,6 +85,7 @@ type Credential struct {
 	Certificate        string `json:"certificate"`
 	User               string `json:"user"`
 	Address            string `json:"address"`
+	PublicAddress      string `json:"public_address,omitempty"` // the public listener's, only while it serves
 	HostKey            string `json:"host_key"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	LeaseID            string `json:"lease_id"`
@@ -150,12 +151,15 @@ type Session struct {
 
 type Status struct {
 	Address            string            `json:"address"`
+	PublicAddress      string            `json:"public_address,omitempty"` // the public listener's, only while it serves
 	HostKeyFingerprint string            `json:"host_key_fingerprint"`
 	Remote             []RemoteExecution `json:"remote"`
 	Certificates       []Certificate     `json:"certificates"`
 	Sessions           []Session         `json:"sessions"`
 	// Features lists what this host supports, sorted. It is "labels", plus
-	// "keys" when remote_keys is on and "watchers" when remote_watchers is on.
+	// "keys" when remote_keys is on, "oidc" when remote_oidc is on, "public"
+	// while the public listener serves and "watchers" when remote_watchers is
+	// on.
 	Features []string `json:"features"`
 	// Workspace is set only when the request named a key.
 	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
@@ -386,6 +390,7 @@ type WatchCredential struct {
 	Certificate        string `json:"certificate"`
 	User               string `json:"user"`
 	Address            string `json:"address"`
+	PublicAddress      string `json:"public_address,omitempty"` // the public listener's, only while it serves
 	HostKey            string `json:"host_key"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	GrantID            string `json:"grant_id"`
@@ -422,6 +427,7 @@ type KeyCredential struct {
 	Certificate        string `json:"certificate"`
 	User               string `json:"user"`
 	Address            string `json:"address"`
+	PublicAddress      string `json:"public_address,omitempty"` // the public listener's, only while it serves
 	HostKey            string `json:"host_key"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	Mode               string `json:"mode"`

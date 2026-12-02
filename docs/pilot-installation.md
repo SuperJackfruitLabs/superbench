@@ -809,11 +809,13 @@ settings:
 | `remote_watchers` | Read-only watchers: the `/v2/remote/grants` and `/v2/remote/watch` socket routes, watch grants and 15-minute read certificates ([Remote access](#remote-watchers-policy)). Requires `remote_access`. Off, those routes answer `watchers_off` and no policy file is read for them; benchd still fences leftover watch scopes, which reads `remote_watch_scopes` at every start with `remote_access` on and around every archive and reclaim while `<state>/remote` exists. |
 | `remote_keys` | The operator key list: `keys` entries in `/etc/superbench/remote-policy.json` and the `credential` SSH user, which gives a listed key its own watcher or writer certificate with no access to the socket; and `bench workspace remote-policy` ([Remote access](#remote-keys-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
 | `remote_oidc` | OIDC issuers: `issuers` entries in `/etc/superbench/remote-policy.json` and the door's `oidc read` or `oidc write` command, which gives any key (listed or not) a certificate for a valid token from a trusted issuer ([Remote access](#remote-oidc-policy)). Requires `remote_access`; a read also needs `remote_watchers`. Needs no schema change and no `bench migrate`. |
+| `remote_access_public` | A second, public SSH listener on `remote_public_address`, with per-source failure limits and its own caps. It shares the CA, host key, grants and leases with the fleet listener (see "Public listener" on the Remote access docs page). Requires `remote_access`. Off, there is one listener and no source table. Put it behind your own firewall. |
 
 | Setting | Means |
 | --- | --- |
 | `fresh_reclaim_idle_hours` | How long a released Fresh bench stays idle before benchd reclaims it: a whole number of hours, `0` (never: reclaim by hand) or `1` to `8760`, for example `"fresh_reclaim_idle_hours": 72`. Omitted, it is `24`. It applies only while `fresh_payload` is on, and is refused without it. |
 | `remote_fleet_address` | The one address the remote listener binds: an `ip:port` string such as `"100.64.0.7:2222"`, a specific address with a nonzero port, no zone, never a wildcard. Required with `remote_access` and refused without it. |
+| `remote_public_address` | The public listener's address: an `ip:port` string such as `"203.0.113.5:2222"`, with the same rules as `remote_fleet_address`, and different from it (the IPv4-mapped form counts as the same). Required with `remote_access_public` and refused without it. |
 
 An omitted switch is off. An unknown, duplicated or non-boolean key, a
 `fresh_reclaim_idle_hours` that is not a whole number from 0 to 8760, a missing or
@@ -838,6 +840,7 @@ the socket, and refuses a file that breaks one:
 | `remote_watchers` | `remote_access` | Watchers use the remote listener and the CA. Refused without it. |
 | `remote_keys` | `remote_access` | The credential user is on the remote listener. The file is refused with `remote_keys requires remote_access`. |
 | `remote_oidc` | `remote_access` | OIDC runs on the remote listener. The file is refused with `remote_oidc requires remote_access`. |
+| `remote_access_public` | `remote_access` and `remote_public_address` | The public listener shares the fleet listener's CA and host key. The file is refused without `remote_access`, or without the address. The address is refused without `remote_access_public`, and when it equals `remote_fleet_address`. |
 | `receipt_lookup`, `cancellation` | nothing | |
 
 So the registered launch, which needs all five, sets every switch to `true`, and
@@ -1030,8 +1033,9 @@ At most 8 issuers. An unknown, duplicate or missing field refuses the file.
   redirects, 5 seconds, 64 KiB). On a host with no outbound network, use inline `jwks` and reload to
   rotate. The keys are fetched on the first token, never at start, so an unreachable issuer does not
   stop benchd; its tokens are refused `unavailable` once the last good set is 24 hours old.
-- **No per-source limit yet.** An unlisted key can hold one of the 8 door slots for up to 30 seconds
-  without sending a token. Keep the listener on the fleet address.
+- **The fleet listener has no per-source limit.** An unlisted key can hold one of the 8 door slots
+  for up to 30 seconds without sending a token. Keep the fleet listener on a private address. The
+  public listener does have per-source limits (see "Public listener" on the Remote access docs page).
 - **Leave `remote_oidc` off until a rule or grant needs it.** With it on and an issuer configured,
   any key reaches the door's `oidc` command even when no rule gives anything (bounded by the 8
   slots of 30 seconds, and one key-set fetch per issuer every 30 seconds). With it off, an unlisted
@@ -1045,6 +1049,13 @@ At most 8 issuers. An unknown, duplicate or missing field refuses the file.
 `/etc/superbench/remote-policy.json`, reinstall the v0.0.5 executables with `install.py --upgrade` as
 under [Upgrade the executables](#upgrade-the-executables), then start the unit. The state needs no
 restore: the schema is unchanged.
+
+**Rollback to v0.0.6.** v0.0.6 refuses the activation keys `remote_access_public` and
+`remote_public_address` (`unknown key`), and does not start. So, in this order: stop the unit, remove
+both keys from `/etc/superbench/activation.json`, reinstall the v0.0.6 executables with
+`install.py --upgrade` as under [Upgrade the executables](#upgrade-the-executables), then start the
+unit. The state needs no restore: this release adds no schema change, and the source table lives in
+memory only.
 
 **Schema 31.** Remote access comes with state schema 31, and the upgrade to it is required on
 every activated host, with remote access on or off: run `bench migrate` with the unit stopped
@@ -1086,7 +1097,7 @@ and the daemon behaves exactly as without this feature. benchd runs as the
 installer creates it with mode 0755). If it cannot, benchd cannot tell whether
 the file exists and refuses to start. At start
 benchd logs one line with the effective switches, for example
-`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false remote_oidc=false`
+`activation: fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false remote_oidc=false remote_access_public=false remote_public_address=-`
 (with `fresh_payload` on and the setting omitted, `fresh_reclaim_idle=24h0m0s`).
 
 **Existing non-Fresh workspaces.** `fresh_payload` changes only new v2 `create`

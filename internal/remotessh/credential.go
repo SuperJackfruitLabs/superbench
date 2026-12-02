@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -44,6 +45,10 @@ type keyIdentity struct {
 	caller                 remotestate.Caller
 	fingerprint, publicKey string
 }
+
+// unlisted is a key the list does not name: admitted only for OIDC, it
+// proved nothing.
+func (id *keyIdentity) unlisted() bool { return id.caller == remotestate.Caller{} }
 
 type keyIdentityKey struct{}
 
@@ -90,23 +95,32 @@ type doorConn struct {
 	cfg Config
 	sc  *ssh.ServerConn
 	id  *keyIdentity
+	src source
 	ctx context.Context
 	wg  sync.WaitGroup
+	// answered is set once a reply was decided; an unlisted key's public
+	// connection that ends without one is a failed authentication.
+	answered atomic.Bool
 }
 
 // serveCredential serves a credential connection until it closes: once its
-// answer was sent, at CredentialTimeout, or at once without a free slot.
-func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyIdentity, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
+// answer was sent, at CredentialTimeout, or at once without a free slot. On
+// the public listener, an unlisted key's connection that ends unanswered
+// (no slot, channel, exec or token EOF) is a failed authentication.
+func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyIdentity, src source, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request) {
 	defer sc.Close()
-	if !c.Registry.credential(true) {
+	if !c.Registry.credential(src, true) {
+		if id.unlisted() {
+			c.fail(src)
+		}
 		return
 	}
-	defer c.Registry.credential(false)
+	defer c.Registry.credential(src, false)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Cancelled before the close: a token read cut short is never answered.
 	defer time.AfterFunc(c.credentialWait(), func() { cancel(); _ = sc.Close() }).Stop()
-	d := &doorConn{cfg: c, sc: sc, id: id, ctx: ctx}
+	d := &doorConn{cfg: c, sc: sc, id: id, src: src, ctx: ctx}
 	d.guard(func() { ssh.DiscardRequests(reqs) })
 	opened := false
 	for ch := range chans {
@@ -122,6 +136,9 @@ func serveCredential(ctx context.Context, c Config, sc *ssh.ServerConn, id *keyI
 	_ = sc.Close()
 	cancel()
 	d.wg.Wait()
+	if !d.answered.Load() && id.unlisted() {
+		c.fail(src)
+	}
 }
 
 // guard runs f on its own goroutine; a panic closes the connection.
@@ -161,7 +178,9 @@ func (d *doorConn) requests(ch ssh.Channel, reqs <-chan *ssh.Request) {
 // channel, then the connection once the client left or leaveGrace passed.
 // With OIDC on, an oidc command's token is stdin up to EOF: at most
 // MaxDoorToken bytes, one more is answered at once (too long). Anything else
-// goes to Answer without reading stdin, which refuses an unlisted key.
+// goes to Answer without reading stdin, which refuses an unlisted key. On
+// the public listener a counted refusal is a failed authentication, recorded
+// before the client sees it.
 func (d *doorConn) answer(ch ssh.Channel, command string) {
 	reply, exit := []byte(nil), uint32(1)
 	cmd, err := remoteproto.ParseDoorCommand(command)
@@ -176,6 +195,10 @@ func (d *doorConn) answer(ch ssh.Channel, command string) {
 		reply, exit = d.cfg.Credential.AnswerOIDC(d.ctx, d.id.publicKey, cmd, token)
 	default:
 		reply, exit = d.cfg.Credential.Answer(d.ctx, d.id.caller, d.id.publicKey, command)
+	}
+	d.answered.Store(true)
+	if d.src.public && countedRefusal(reply, d.id.unlisted()) {
+		d.cfg.fail(d.src)
 	}
 	_, _ = ch.Write(reply)
 	_ = ch.CloseWrite()

@@ -1,4 +1,4 @@
-package remotessh_test
+package remotesshit
 
 import (
 	"bufio"
@@ -25,14 +25,13 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh/remotesshtest"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
 )
 
 func TestExecRunsAndAudits(t *testing.T) {
-	h := remotessh.NewHarness(t, remotesshtest.Local{})
+	h := NewHarness(t, remotesshtest.Local{})
 	c, _ := h.Connect(t)
 	s, err := c.NewSession()
 	if err != nil {
@@ -50,7 +49,7 @@ func TestExecRunsAndAudits(t *testing.T) {
 	}
 	rows := h.Log.WaitReasons(t, 1, "exit", 5*time.Second)
 	r := rows[0]
-	if r.Kind != "exec" || r.CommandName != "read" || r.Serial != h.Issued.Serial || r.Fingerprint != h.Issued.Fingerprint || r.Key != "card" || r.BenchID != remotessh.TestBench || r.BytesIn != 6 || r.BytesOut != uint64(stdout.Len()+stderr.Len()) {
+	if r.Kind != "exec" || r.CommandName != "read" || r.Serial != h.Issued.Serial || r.Fingerprint != h.Issued.Fingerprint || r.Key != "card" || r.BenchID != TestBench || r.BytesIn != 6 || r.BytesOut != uint64(stdout.Len()+stderr.Len()) {
 		t.Fatalf("audit %+v", r)
 	}
 	s2, err := c.NewSession()
@@ -72,10 +71,10 @@ func samePath(got, want string) bool {
 // TestSweepClosesRevoked: a revoked lease closes the connection within the
 // sweep, terminates its running command and ends the audit row "revoked".
 func TestSweepClosesRevoked(t *testing.T) {
-	h := remotessh.NewHarness(t, remotesshtest.Local{})
+	h := NewHarness(t, remotesshtest.Local{})
 	addr := h.ServeTCP(t)
-	c := h.DialTCP(t, addr, remotessh.CertSigner(t, h.Key, h.Issued))
-	idle := h.DialTCP(t, addr, remotessh.CertSigner(t, h.Key, h.Issued))
+	c := h.DialTCP(t, addr, CertSigner(t, h.Key, h.Issued))
+	idle := h.DialTCP(t, addr, CertSigner(t, h.Key, h.Issued))
 	s, err := c.NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +96,7 @@ func TestSweepClosesRevoked(t *testing.T) {
 	}
 	h.Lease.Set(remotestate.ErrRevoked)
 	for _, x := range []*ssh.Client{c, idle} {
-		if !remotessh.ClosedWithin(x, 2*time.Second) {
+		if !ClosedWithin(x, 2*time.Second) {
 			t.Fatal("connection open after revocation")
 		}
 	}
@@ -209,14 +208,14 @@ func TestNoLeaseTokenReachesClientAuditOrLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := remotessh.NewHarness(t, remotesshtest.Local{})
+	h := NewHarness(t, remotesshtest.Local{})
 	h.Cfg.Admit, h.Cfg.Audit = f.m.Admit, f.m
-	key := remotessh.NewKey(t)
-	issued := remotessh.Issue(t, h.Auth, key, g.Claims, time.Now())
+	key := NewKey(t)
+	issued := Issue(t, h.Auth, key, g.Claims, time.Now())
 	addr := h.ServeTCP(t)
 	var seen []string // everything the client was shown
 	user := remoteca.Principal(g.Claims.BenchID)
-	cfg := h.ClientConfig(user, ssh.PublicKeys(remotessh.CertSigner(t, key, issued)))
+	cfg := h.ClientConfig(user, ssh.PublicKeys(CertSigner(t, key, issued)))
 	cfg.BannerCallback = func(m string) error { seen = append(seen, m); return nil }
 	c, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
@@ -235,7 +234,7 @@ func TestNoLeaseTokenReachesClientAuditOrLog(t *testing.T) {
 	}
 	seen = append(seen, stdout.String(), stderr.String())
 	// Refusals: another bench's user, a session after the lease is fenced.
-	other := h.ClientConfig(remoteca.Principal(strings.Repeat("0", 32)), ssh.PublicKeys(remotessh.CertSigner(t, key, issued)))
+	other := h.ClientConfig(remoteca.Principal(strings.Repeat("0", 32)), ssh.PublicKeys(CertSigner(t, key, issued)))
 	if _, err := ssh.Dial("tcp", addr, other); err == nil {
 		t.Fatal("another bench's user authenticated")
 	} else {
@@ -251,7 +250,7 @@ func TestNoLeaseTokenReachesClientAuditOrLog(t *testing.T) {
 	if err := f.m.Fence(context.Background(), "card", f.token, false); err != nil {
 		t.Fatal(err)
 	}
-	if !remotessh.ClosedWithin(c, 2*time.Second) {
+	if !ClosedWithin(c, 2*time.Second) {
 		t.Fatal("connection open after the fence")
 	}
 	if _, err := ssh.Dial("tcp", addr, cfg); err == nil {
@@ -301,11 +300,11 @@ func TestNoLeaseTokenReachesClientAuditOrLog(t *testing.T) {
 // A grant that stops admitting the watcher closes its connection within the
 // sweep, terminates its command, ends its row "revoked" and closes its scope.
 func TestSweepRevokesWatcher(t *testing.T) {
-	w := remotessh.NewWatcher(t, remotesshtest.Local{})
+	w := NewWatcher(t, remotesshtest.Local{})
 	addr := w.ServeTCP(t)
-	c := w.DialTCP(t, addr, remotessh.CertSigner(t, w.WatchKey, w.WatchIssued))
-	idle := w.DialTCP(t, addr, remotessh.CertSigner(t, w.WatchKey, w.WatchIssued))
-	writer := w.DialTCP(t, addr, remotessh.CertSigner(t, w.Key, w.Issued))
+	c := w.DialTCP(t, addr, CertSigner(t, w.WatchKey, w.WatchIssued))
+	idle := w.DialTCP(t, addr, CertSigner(t, w.WatchKey, w.WatchIssued))
+	writer := w.DialTCP(t, addr, CertSigner(t, w.Key, w.Issued))
 	s, err := c.NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -328,7 +327,7 @@ func TestSweepRevokesWatcher(t *testing.T) {
 	opened, _ := w.Watch.Scopes()
 	w.Grant.Set(remotestate.ErrRevoked)
 	for _, x := range []*ssh.Client{c, idle} {
-		if !remotessh.ClosedWithin(x, 2*time.Second) {
+		if !ClosedWithin(x, 2*time.Second) {
 			t.Fatal("watcher connection open after revocation")
 		}
 	}
@@ -343,14 +342,14 @@ func TestSweepRevokesWatcher(t *testing.T) {
 	if closed := w.Watch.WaitClosed(t, 1, time.Second); len(opened) != 1 || !slices.Equal(closed, opened) {
 		t.Fatalf("opened %v closed %v", opened, closed)
 	}
-	if remotessh.ClosedWithin(writer, 1500*time.Millisecond) {
+	if ClosedWithin(writer, 1500*time.Millisecond) {
 		t.Fatal("revoking the watcher closed the writer")
 	}
 }
 
 // F27: a watcher's session row names its access, grant and principal.
 func TestWatcherSessionAuditNamesWho(t *testing.T) {
-	w := remotessh.NewWatcher(t, remotesshtest.Local{})
+	w := NewWatcher(t, remotesshtest.Local{})
 	c, _ := w.ConnectWatcher(t)
 	s, err := c.NewSession()
 	if err != nil {
@@ -367,7 +366,7 @@ func TestWatcherSessionAuditNamesWho(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := w.Log.WaitReasons(t, 2, "exit", 5*time.Second)
-	if r := rows[0]; r.Access != "read" || r.GrantID != remotessh.TestGrant || r.Principal != "agentpod:watcher" || r.Serial != w.WatchIssued.Serial || r.Fingerprint != w.WatchIssued.Fingerprint || r.Kind != "exec" || r.CommandName != "echo" {
+	if r := rows[0]; r.Access != "read" || r.GrantID != TestGrant || r.Principal != "agentpod:watcher" || r.Serial != w.WatchIssued.Serial || r.Fingerprint != w.WatchIssued.Fingerprint || r.Kind != "exec" || r.CommandName != "echo" {
 		t.Fatalf("watcher row %+v", r)
 	}
 	if r := rows[1]; r.Access != "write" || r.GrantID != "" || r.Principal != "" {

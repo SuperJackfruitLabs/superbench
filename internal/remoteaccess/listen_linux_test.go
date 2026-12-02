@@ -36,7 +36,7 @@ func requireNonlocalBindOff(t *testing.T) {
 // on that exact address.
 func TestFleetListenerBindsBeforeTheAddressExists(t *testing.T) {
 	requireNonlocalBindOff(t)
-	l, err := listenFleet(context.Background(), netip.AddrPortFrom(absent4, 0))
+	l, err := listenOn(context.Background(), netip.AddrPortFrom(absent4, 0))
 	if err != nil {
 		t.Fatal("bind before the address exists:", err)
 	}
@@ -45,7 +45,7 @@ func TestFleetListenerBindsBeforeTheAddressExists(t *testing.T) {
 		t.Fatalf("bound %s, not the configured address", got)
 	}
 	// An address in use is still a bind error.
-	if again, err := listenFleet(context.Background(), l.Addr().(*net.TCPAddr).AddrPort()); err == nil {
+	if again, err := listenOn(context.Background(), l.Addr().(*net.TCPAddr).AddrPort()); err == nil {
 		again.Close()
 		t.Fatal("a second bind of the same address succeeded")
 	}
@@ -57,7 +57,7 @@ func TestServeStartsBeforeTheAddressExists(t *testing.T) {
 	requireNonlocalBindOff(t)
 	f := newFixture(t, "card")
 	f.access.listener = nil
-	probe, err := listenFleet(context.Background(), netip.AddrPortFrom(absent4, 0))
+	probe, err := listenOn(context.Background(), netip.AddrPortFrom(absent4, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func arrives(t *testing.T) {
 		{absent4, []string{"addr", "add", "192.0.2.77/32", "dev", "lo"}, "FREEBIND_IPV4_SERVED_ONCE_THE_ADDRESS_ARRIVED"},
 		{absent6, []string{"-6", "addr", "add", "2001:db8::77/128", "dev", "lo", "nodad"}, "FREEBIND_IPV6_SERVED_ONCE_THE_ADDRESS_ARRIVED"},
 	} {
-		l, err := listenFleet(context.Background(), netip.AddrPortFrom(x.addr, 0))
+		l, err := listenOn(context.Background(), netip.AddrPortFrom(x.addr, 0))
 		if err != nil {
 			t.Fatalf("%s: bind before the address exists: %v", x.addr, err)
 		}

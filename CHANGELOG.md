@@ -6,6 +6,21 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- A public SSH listener, off by default. `remote_access_public` and `remote_public_address` in
+  `/etc/superbench/activation.json` start a second listener beside the fleet one (public requires
+  `remote_access`; the address must differ from the fleet address). Both listeners share the CA,
+  host key, grants and leases: a certificate from either works on both, and a lease that ends or
+  changes generation cuts writer sessions on both listeners. Put it behind your own firewall.
+- Per-source limits on the public listener only: 10 failed authentications within 10 minutes block
+  a source (an IPv4 address, or an IPv6 /64) for 10 minutes; a blocked source is accepted and closed
+  before any SSH bytes. A success never resets the count, and people sharing an IPv4 address can
+  block each other. The source table holds 4096 sources. It cannot stop an attack spread over many
+  addresses. The public side takes at most 32 of the 64 connections, 8 of the 16 unauthenticated connections (2 per source)
+  and 4 of the 8 credential-door connections (1 per source); the fleet listener always keeps the rest. A source can record about 12 failures, not exactly 10.
+- If the public listener fails, `benchd` logs it and keeps the fleet listener running. The status and
+  certificate replies gain an optional `public_address`, and the feature `public` while it serves.
+  The activation log line ends with `remote_access_public=… remote_public_address=…`.
+
 ## v0.0.6 — 2026-12-01
 
 - OIDC issuers, off by default. With `remote_oidc` on (it requires `remote_access`; a read also

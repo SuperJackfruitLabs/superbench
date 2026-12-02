@@ -10,7 +10,7 @@ func TestRemoteOIDCSwitch(t *testing.T) {
 	if err != nil || !s.RemoteOIDC || !s.RemoteAccess || !s.Any() || s.Check(okCheck, okCheck) != nil {
 		t.Fatalf("%+v %v", s, err)
 	}
-	if !strings.HasSuffix(s.String(), " remote_keys=false remote_oidc=true") {
+	if !strings.HasSuffix(s.String(), " remote_keys=false remote_oidc=true remote_access_public=false remote_public_address=-") {
 		t.Fatal(s.String())
 	}
 	for _, raw := range []string{remoteHead + `,"remote_oidc":true}`, `{"version":"superbench.activation.v1","remote_oidc":true}`} {

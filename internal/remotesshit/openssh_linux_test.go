@@ -1,4 +1,4 @@
-package remotessh_test
+package remotesshit
 
 import (
 	"bytes"
@@ -18,7 +18,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh/remotesshtest"
 )
 
@@ -33,7 +32,7 @@ func TestStockOpenSSHClient(t *testing.T) {
 			t.Skipf("%s not installed", bin)
 		}
 	}
-	h := remotessh.NewHarness(t, remotesshtest.Local{})
+	h := NewHarness(t, remotesshtest.Local{})
 	root := h.Lease.Root
 	if err := os.Mkdir(filepath.Join(root, "member"), 0700); err != nil {
 		t.Fatal(err)
@@ -52,7 +51,7 @@ func TestStockOpenSSHClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	key, cert, kh := filepath.Join(dir, "key"), filepath.Join(dir, "key-cert.pub"), filepath.Join(dir, "known_hosts")
-	issued := remotessh.Issue(t, h.Auth, signer, remotessh.WriterClaims(), time.Now())
+	issued := Issue(t, h.Auth, signer, WriterClaims(), time.Now())
 	write(t, key, string(pem.EncodeToMemory(block)))
 	write(t, cert, issued.Line+"\n")
 	addr := h.ServeTCP(t)
@@ -61,7 +60,7 @@ func TestStockOpenSSHClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, kh, "[127.0.0.1]:"+port+" "+h.Auth.HostKeyLine()+"\n")
-	target := remoteca.Principal(remotessh.TestBench) + "@127.0.0.1"
+	target := remoteca.Principal(TestBench) + "@127.0.0.1"
 	options := func(knownHosts string) []string {
 		return []string{"-F", "/dev/null", "-i", key, "-o", "CertificateFile=" + cert, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "UserKnownHostsFile=" + knownHosts, "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}
 	}

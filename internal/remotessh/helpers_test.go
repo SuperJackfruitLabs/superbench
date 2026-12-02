@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -201,6 +202,7 @@ type Harness struct {
 	Cfg      Config
 	Key      ssh.Signer // the client's key
 	Issued   remoteca.Issued
+	From     netip.Addr // when valid, Pipe's server end reports it as its TCP source
 }
 
 func NewHarness(t testing.TB, inner Launcher) *Harness {
@@ -271,6 +273,9 @@ func (h *Harness) CertAuth(t testing.TB) ssh.AuthMethod {
 func (h *Harness) Pipe(t *testing.T) (net.Conn, <-chan struct{}) {
 	t.Helper()
 	server, client := socketPair(t)
+	if h.From.IsValid() {
+		server = fromConn{server, net.TCPAddrFromAddrPort(netip.AddrPortFrom(h.From, 40000))}
+	}
 	done := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {

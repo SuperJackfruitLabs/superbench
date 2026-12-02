@@ -1,7 +1,8 @@
 // Package remoteaccess composes benchd's remote access: the CA and host key,
-// the fleet SSH listener and the /v2/remote/* socket routes. It exists only
-// when activation enables remote_access; New opens nothing, and the CA, the
-// host key and the listener are opened by Serve alone.
+// the fleet SSH listener (with remote_public on, also the public one) and
+// the /v2/remote/* socket routes. It exists only when activation enables
+// remote_access; New opens nothing, and the CA, the host key and the
+// listeners are opened by Serve alone.
 package remoteaccess
 
 import (
@@ -20,8 +21,10 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -48,6 +51,7 @@ var loadPolicy = remotepolicy.LoadFrom
 type Access struct {
 	store              bench.Store
 	address            netip.AddrPort
+	publicAddress      netip.AddrPort // valid only with remote_public on
 	operators, readers map[uint32]bool
 	watchers           bool                // remote_watchers
 	keys               bool                // remote_keys
@@ -58,6 +62,7 @@ type Access struct {
 	scopes             remotestate.Scopes // nil means the host's cgroups
 	listener           net.Listener       // tests only: a pre-bound listener
 	now                func() time.Time   // tests only: the certificate clock
+	limitNow           func() time.Time   // tests only: the public source table's clock
 	host               *host              // tests only: nil means the installed host
 	// verifier and jwks exist only with remote_oidc on: one of each for the
 	// process's life, so a reload keeps the replay set and the fetched keys.
@@ -66,6 +71,7 @@ type Access struct {
 
 	mu        sync.Mutex
 	serving   bool
+	public    string // the public address while its listener serves
 	authority *remoteca.Authority
 	state     remotestate.Manager
 }
@@ -86,6 +92,9 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		return nil, errors.Join(ErrOff, errors.New("remote_access requires remote_fleet_address"))
 	}
 	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, keys: s.RemoteKeys, oidc: s.RemoteOIDC, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
+	if s.RemotePublic {
+		a.publicAddress = s.RemotePublicAddress
+	}
 	if a.watchers || a.keys || a.oidc {
 		p, err := readPolicy()
 		if err != nil {
@@ -114,10 +123,16 @@ func readPolicy() (remotepolicy.Policy, error) {
 }
 
 // Serve opens the CA and host key under <state>/remote, fences every watch
-// scope a previous process left, listens on the fleet address and serves SSH
-// until ctx ends. It refuses, before it opens anything, a host that misses a
-// deploy requirement (ErrHost), and it refuses state no earlier start
-// migrated, a grant store it cannot load and leftover scopes it cannot fence.
+// scope a previous process left, listens on the fleet address and, with
+// remote_public on, the public address, and serves SSH on both until ctx
+// ends. Both listeners share the CA, host key, handler and connection
+// registry, so a certificate from either works on both and a fence reaches
+// sessions on both. A public listener that fails to bind, or stops, is
+// logged and dropped: the fleet listener and benchd keep serving, without
+// feature "public", until a restart. It refuses, before it opens anything,
+// a host that misses a deploy requirement (ErrHost), and it refuses state no
+// earlier start migrated, a grant store it cannot load and leftover scopes
+// it cannot fence.
 // Read certificates are accepted only with remote_watchers on, and only on a
 // host where no other mount exposes the data root: otherwise it logs why and
 // serves writers alone. It returns only after every connection it served
@@ -181,20 +196,31 @@ func (a *Access) Serve(ctx context.Context) error {
 		return err
 	}
 	if l == nil {
-		if l, err = listenFleet(ctx, a.address); err != nil {
+		if l, err = listenOn(ctx, a.address); err != nil {
 			return err
+		}
+	}
+	var public net.Listener
+	if a.publicAddress.IsValid() {
+		if public, err = listenOn(ctx, a.publicAddress); err != nil {
+			log.Printf("remote access: public listener stopped: %v", err)
 		}
 	}
 	a.mu.Lock()
 	a.authority, a.state = authority, state
-	api := a.handler()
+	if public != nil {
+		a.public = a.publicAddress.String()
+	}
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
-		a.authority, a.state = nil, remotestate.Manager{}
+		a.authority, a.state, a.public = nil, remotestate.Manager{}, ""
 		a.mu.Unlock()
 	}()
 	log.Printf("remote access: listening on %s, host key %s", l.Addr(), authority.HostFingerprint())
+	if public != nil {
+		log.Printf("remote access: public listener on %s, host key %s", public.Addr(), authority.HostFingerprint())
+	}
 	cfg := remotessh.Config{Authority: authority, Admit: admit(state), Launcher: a.launcher, Audit: state, Registry: a.registry}
 	if a.watchers {
 		cfg.Watch = state
@@ -206,22 +232,58 @@ func (a *Access) Serve(ctx context.Context) error {
 		log.Printf("remote access: OIDC on, %d issuers", len(a.policy.Issuers))
 	}
 	if a.keys || a.oidc {
-		cfg.Credential = door{state, api}
+		cfg.Credential = door{state, a}
 	}
-	return remotessh.Serve(ctx, l, cfg)
+	if public == nil {
+		return remotessh.Serve(ctx, l, cfg)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		pub := cfg
+		pub.Public, pub.Sources = true, remotelimit.New(a.limitNow)
+		if err := remotessh.Serve(ctx, public, pub); err != nil {
+			a.mu.Lock()
+			a.public = ""
+			a.mu.Unlock()
+			log.Printf("remote access: public listener stopped: %v", err)
+		}
+	}()
+	err = remotessh.Serve(ctx, l, cfg)
+	cancel()
+	wg.Wait()
+	return err
 }
 
 // door is the credential user's key list and answer: the state manager's
-// Lookup names listed keys, and the socket routes' handler Answers.
+// Lookup names listed keys, and the socket routes' handler, as it is at each
+// answer, Answers.
 type door struct {
 	remotestate.Manager
-	remoteapi.Handler
+	a *Access
+}
+
+func (d door) api() remoteapi.Handler {
+	d.a.mu.Lock()
+	defer d.a.mu.Unlock()
+	return d.a.handler()
+}
+
+func (d door) Answer(ctx context.Context, c remotestate.Caller, publicKey, command string) ([]byte, uint32) {
+	return d.api().Answer(ctx, c, publicKey, command)
+}
+
+func (d door) AnswerOIDC(ctx context.Context, publicKey string, cmd remoteproto.DoorCommand, token []byte) ([]byte, uint32) {
+	return d.api().AnswerOIDC(ctx, publicKey, cmd, token)
 }
 
 // OIDC is whether the door takes tokens now: remote_oidc on and the live
 // policy naming at least one issuer.
 func (d door) OIDC() bool {
-	return d.Manager.OIDC && d.Handler.OIDC != nil && d.Policy != nil && len(d.Policy.Load().Issuers) > 0
+	return d.Manager.OIDC && d.a.verifier != nil && d.Policy != nil && len(d.Policy.Load().Issuers) > 0
 }
 
 // watch sets the watchers, keys and OIDC switches on the authority and the
@@ -286,7 +348,7 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 // the key source keeps the caches of issuers whose source is unchanged.
 // a.mu is held.
 func (a *Access) handler() remoteapi.Handler {
-	h := remoteapi.Handler{Address: a.address.String(), Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
+	h := remoteapi.Handler{Address: a.address.String(), PublicAddress: a.public, Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
 	h.Reload = readPolicy
 	if a.jwks != nil {
 		h.Reloaded = a.jwks.Retain
