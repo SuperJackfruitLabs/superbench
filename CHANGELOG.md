@@ -18,6 +18,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 - Public listener: only the fleet listener sweeps leases (the public one swept the same connections
   a second time each second), and status drops the `public` feature as soon as the listeners begin
   shutting down.
+- A checkpoint import failed with `packfile … cannot be mapped … Cannot allocate memory` when the
+  member's mirror held a pack larger than the import memory limit (1 GiB) and the host's Git was
+  older than 2.49, such as Ubuntu 24.04's 2.43. Older Git maps each pack whole in the upload-pack
+  that serves the migration from the quarantine, so that one process now also gets the size of the
+  mirror's and the quarantine's packs; every other import Git process keeps the 1 GiB limit.
 
 ## v0.0.7 — 2026-12-02
 

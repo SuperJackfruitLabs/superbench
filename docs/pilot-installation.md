@@ -49,7 +49,9 @@ end-to-end card result:
     and a timeout.
   - It checks that the quarantined commit is the inspected HEAD.
   - Only then does it fetch the objects reachable from that commit into the
-    mirror. A refused bundle leaves the mirror unchanged.
+    mirror. A refused bundle leaves the mirror unchanged. Git older than 2.49
+    maps whole packs in the process that serves this fetch, so that one
+    process may also use the size of the mirror's packs beyond the 1 GiB limit.
 
   The cap is 64 MiB of new objects per member and checkpoint. A larger one fails
   with `fresh checkpoint export exceeds the 64 MiB per-member bundle cap`, and
