@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.8 — 2026-12-02
+
 - Fixed: a workspace finished by `bench workspace continue-initialization` kept its repair marker,
   so it could never be reclaimed (by `reclaim` or the idle sweep) and its key could never be
   created again. Continuation now clears the marker when it publishes ready. To free a workspace
