@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.7 — 2026-12-02
+
 - A public SSH listener, off by default. `remote_access_public` and `remote_public_address` in
   `/etc/superbench/activation.json` start a second listener beside the fleet one (public requires
   `remote_access`; the address must differ from the fleet address). Both listeners share the CA,
