@@ -1,0 +1,16 @@
+# Recorded in a disposable systemd container with its own install of this revision
+# (own accounts, /etc, fixed payload policy, sudo rule, unit, socket and loopback addresses);
+# the staging host's own benchd was not touched. Values are placeholders.
+drill: OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+drill: benchd dev; fleet address <address>; public address <public-address>; client source 127.0.0.1; payload uid <uid>; daemon uid <uid>
+drill: journal: remote access: public listener on <public-address>, host key <fingerprint>
+PASS: remote_access_public on (features ['labels', 'public', 'watchers']): `ss -ltnp` shows benchd (pid <pid>) listening on <address>, <public-address>; status and the credential name address <address> and public_address <public-address>; one writer certificate for b-<bench-id> runs `echo works` on both
+drill: each failed attempt: ssh exit 255, `b-<bench-id>@127.0.0.2: Permission denied (publickey).`
+drill: journal: remote public: blocked 127.0.0.1/32 for 10m after 10 failed authentications
+PASS: 10 connections to <public-address> from 127.0.0.1 with a certificate from a CA the host never trusted each reached the banner and were refused; the 11th, with the good writer certificate, got ssh exit 255 and no "remote software version" line: `Connection closed by <public-address>`
+PASS: while 127.0.0.1 is blocked on the public port, the live fleet writer session is still running, a new fleet writer session runs `echo works`, and a fleet watcher session for b-<bench-id> runs (its `touch x` fails "Read-only file system"), all from the same source
+drill: waiting the real 10-minute block window
+PASS: 570s after the 10th failure the good certificate is still closed before the banner (`Connection closed by <public-address>`); 615s after it the same certificate runs `echo works` on <public-address>; the live fleet session is still running
+PASS: remote_access_public off (restart; features ['labels', 'watchers'], no public_address): benchd listens on <address> only, and ssh to <public-address> gets `ssh: connect to host <public-address>: Connection refused`
+PASS: none of the 1 lease tokens appears in 73 captured outputs or the unit's journal (1174 lines)
+DONE: public listener drill passed
