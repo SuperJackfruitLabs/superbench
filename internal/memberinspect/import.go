@@ -153,7 +153,7 @@ func (i Inspector) quarantine(ctx context.Context, state string, b *model.Bench,
 		return err
 	}
 	repo := filepath.Join(dir, "quarantine.git")
-	if _, err = i.importGit(ctx, dir, nil, "init", "--bare", "--quiet", "--template=", "--object-format="+member.ObjectFormat, repo); err != nil {
+	if _, err = i.importGit(ctx, dir, dir, nil, "init", "--bare", "--quiet", "--template=", "--object-format="+member.ObjectFormat, repo); err != nil {
 		return err
 	}
 	// The quarantine reads the mirror's objects; only its own new objects can
@@ -164,13 +164,13 @@ func (i Inspector) quarantine(ctx context.Context, state string, b *model.Bench,
 	// index-pack --strict checks every object and its links before keeping the
 	// pack, in the quarantine only, whatever the installed Git does when
 	// unbundling. A refused pack never reaches the mirror.
-	if _, err = i.importGit(ctx, repo, pack, "index-pack", "--strict", "--fix-thin", "--stdin"); err != nil {
+	if _, err = i.importGit(ctx, dir, repo, pack, "index-pack", "--strict", "--fix-thin", "--stdin"); err != nil {
 		return errors.Join(ErrBundle, err)
 	}
-	if _, err = i.importGit(ctx, repo, nil, "update-ref", quarantineRef, named); err != nil {
+	if _, err = i.importGit(ctx, dir, repo, nil, "update-ref", quarantineRef, named); err != nil {
 		return errors.Join(ErrBundle, err)
 	}
-	quarantined, err := i.importGit(ctx, repo, nil, "rev-parse", "--verify", quarantineRef+"^{commit}")
+	quarantined, err := i.importGit(ctx, dir, repo, nil, "rev-parse", "--verify", quarantineRef+"^{commit}")
 	if err != nil || strings.TrimSpace(quarantined) != head {
 		return errors.Join(ErrBundle, errors.New("quarantined bundle does not carry the member HEAD"), err)
 	}
@@ -184,7 +184,7 @@ func (i Inspector) quarantine(ctx context.Context, state string, b *model.Bench,
 	if err != nil {
 		return err
 	}
-	if _, err = i.runImportGit(ctx, mirror, nil, mapped, "fetch", "--no-tags", "--no-write-fetch-head", repo, quarantineRef); err != nil {
+	if _, err = i.runImportGit(ctx, dir, mirror, nil, mapped, "fetch", "--no-tags", "--no-write-fetch-head", repo, quarantineRef); err != nil {
 		_, cleanup := migrationLeftovers(mirror, before)
 		return errors.Join(ErrBundle, err, cleanup)
 	}
@@ -224,14 +224,15 @@ func (o *importOutput) Write(p []byte) (int, error) {
 // importGit runs one fixed Git command with no system or global config, no
 // transport but local files, fsck on every object transfer, one pack thread,
 // an address-space limit on Linux and a timeout, inside the caller's Git
-// control scope when it has one.
-func (i Inspector) importGit(ctx context.Context, dir string, stdin []byte, args ...string) (string, error) {
-	return i.runImportGit(ctx, dir, stdin, 0, args...)
+// control scope when it has one. Its config file lives in staging, the
+// import's private directory.
+func (i Inspector) importGit(ctx context.Context, staging, dir string, stdin []byte, args ...string) (string, error) {
+	return i.runImportGit(ctx, staging, dir, stdin, 0, args...)
 }
 
 // runImportGit is importGit for a fetch whose upload-pack may map mappedKiB
 // of packs beyond the limit; see importCommand.
-func (i Inspector) runImportGit(ctx context.Context, dir string, stdin []byte, mappedKiB uint64, args ...string) (string, error) {
+func (i Inspector) runImportGit(ctx context.Context, staging, dir string, stdin []byte, mappedKiB uint64, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, importTimeout)
 	defer cancel()
 	argv := []string{"--no-replace-objects",
@@ -250,7 +251,7 @@ func (i Inspector) runImportGit(ctx context.Context, dir string, stdin []byte, m
 		cmd = exec.CommandContext(ctx, "/bin/sh", importCommand(limit, mappedKiB, argv, args)...)
 	}
 	cmd.Dir = "/"
-	global, err := packWindows(limit, runtime.GOOS == "linux")
+	global, err := packWindows(staging, limit, runtime.GOOS == "linux")
 	if err != nil {
 		return "", err
 	}
@@ -287,10 +288,11 @@ func PackWindows(limitKiB uint64) (window, total uint64) {
 // the upload-pack and pack-objects it starts in the quarantine; they map the
 // mirror's packs through the alternate and must keep the same bounds. With
 // limits, it also names the hook that puts upload-pack's pack-objects back
-// under the import limit (only protected config may set that hook).
-func packWindows(limitKiB uint64, limits bool) (string, error) {
+// under the import limit (only protected config may set that hook). The file
+// is created in dir, a private directory, so no one else can rewrite it.
+func packWindows(dir string, limitKiB uint64, limits bool) (string, error) {
 	window, total := PackWindows(limitKiB)
-	f, err := os.CreateTemp("", "superbench-import-*.gitconfig")
+	f, err := os.CreateTemp(dir, "superbench-import-*.gitconfig")
 	if err != nil {
 		return "", err
 	}

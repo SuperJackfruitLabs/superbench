@@ -21,8 +21,10 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 - A checkpoint import failed with `packfile … cannot be mapped … Cannot allocate memory` when the
   member's mirror held a pack larger than the import memory limit (1 GiB) and the host's Git was
   older than 2.49, such as Ubuntu 24.04's 2.43. Older Git maps each pack whole in the upload-pack
-  that serves the migration from the quarantine, so that one process now also gets the size of the
-  mirror's and the quarantine's packs; every other import Git process keeps the 1 GiB limit.
+  that serves the migration from the quarantine. That upload-pack now gets extra room on top of the
+  1 GiB: the size of the mirror's and the quarantine's packs, with a pack over 512 MiB counted
+  twice. The fetch's hard limit rises by the same amount, while its soft limit, which is the one
+  enforced, stays at 1 GiB. Every other import Git process keeps the 1 GiB limit.
 
 ## v0.0.7 — 2026-12-02
 

@@ -3,11 +3,13 @@
 package memberinspect
 
 import (
+	"bytes"
 	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -52,7 +54,7 @@ func TestImportReadsAMirrorPackLargerThanItsMemoryLimit(t *testing.T) {
 // packObjectsHook from the import's global config, reading /proc limits.
 func TestImportFetchChainKeepsEveryLimitFinite(t *testing.T) {
 	const limit, mapped = 192 << 10, 300 << 10
-	global, err := packWindows(limit, true)
+	global, err := packWindows(t.TempDir(), limit, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,5 +89,72 @@ func TestImportFetchChainKeepsEveryLimitFinite(t *testing.T) {
 	}
 	if argv[len(argv)-2] != "chain" || argv[len(argv)-1] != "--upload-pack="+uploadPack(limit+mapped) {
 		t.Fatalf("the fetch does not start upload-pack under its own limit: %v", argv)
+	}
+}
+
+// A real fetch, started the way runImportGit starts it, runs upload-pack
+// through --upload-pack and its pack-objects through the global config's
+// hook, each under its own limit, whatever the installed Git version; a hook
+// in the quarantine's own config never runs. Probes are spliced in after each
+// ulimit.
+func TestImportFetchStartsUploadPackAndItsHookUnderTheirLimits(t *testing.T) {
+	f := newImport(t)
+	run(t, f.mirror, nil, "repack", "-adq")
+	root := filepath.Dir(f.mirror)
+	repo := filepath.Join(root, "quarantine.git")
+	run(t, root, nil, "init", "-q", "--bare", repo)
+	if err := os.WriteFile(filepath.Join(repo, "objects", "info", "alternates"), []byte(filepath.Join(f.mirror, "objects")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(t, f.source, nil, "push", "-q", repo, "HEAD:"+quarantineRef)
+	marker := filepath.Join(root, "repo-hook-ran")
+	run(t, repo, nil, "config", "uploadpack.packObjectsHook", "touch "+marker+"; exec")
+	const limit = 192 << 10
+	mapped, err := mappedPacksKiB(filepath.Join(f.mirror, "objects", "pack"), filepath.Join(repo, "objects", "pack"))
+	if err != nil || mapped == 0 {
+		t.Fatalf("mapped packs = %d, %v", mapped, err)
+	}
+	global, err := packWindows(t.TempDir(), limit, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := ` && grep "^Max address space" /proc/self/limits >&2 && exec`
+	config, err := os.ReadFile(global)
+	if err != nil || bytes.Count(config, []byte(` && exec"`)) != 1 {
+		t.Fatalf("import config has no pack-objects hook: %s %v", config, err)
+	}
+	probe = strings.ReplaceAll(probe, `"`, `\"`)
+	if err = os.WriteFile(global, bytes.Replace(config, []byte(` && exec"`), []byte(probe+`"`), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	argv := importCommand(limit, mapped, []string{"-c", "protocol.allow=never", "-c", "protocol.file.allow=always", "-C", f.mirror},
+		[]string{"fetch", "--no-tags", "--no-write-fetch-head", repo, quarantineRef})
+	spliced := 0
+	for n, arg := range argv {
+		if strings.HasPrefix(arg, "--upload-pack=") && strings.HasSuffix(arg, " && exec /usr/bin/git upload-pack") {
+			argv[n], spliced = strings.TrimSuffix(arg, " && exec /usr/bin/git upload-pack")+` && grep "^Max address space" /proc/self/limits >&2 && exec /usr/bin/git upload-pack`, spliced+1
+		}
+	}
+	if spliced != 1 {
+		t.Fatalf("the fetch does not start upload-pack under its own limit: %v", argv)
+	}
+	cmd := exec.Command("/bin/sh", argv...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + global}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err = cmd.Run(); err != nil {
+		t.Fatalf("fetch: %v: %s", err, stderr.String())
+	}
+	var got []string
+	for _, m := range regexp.MustCompile(`Max address space +(\d+) +(\d+)`).FindAllStringSubmatch(stderr.String(), -1) {
+		got = append(got, m[1]+" "+m[2])
+	}
+	want := func(soft, hard uint64) string { return fmt.Sprintf("%d %d", soft<<10, hard<<10) }
+	if expected := []string{want(limit+mapped, limit+mapped), want(limit, limit)}; strings.Join(got, "|") != strings.Join(expected, "|") {
+		t.Fatalf("upload-pack, pack-objects limits = %v, want %v\n%s", got, expected, stderr.String())
+	}
+	run(t, f.mirror, nil, "cat-file", "-e", f.head+"^{commit}")
+	if _, err = os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("the quarantine's own packObjectsHook ran: %v", err)
 	}
 }
