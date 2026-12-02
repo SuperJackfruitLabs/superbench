@@ -602,6 +602,9 @@ and root's Begin follows the `reclaimed` intent as after any reclaim. A reclaim
 refused or interrupted part way leaves the record as it was, and the next
 create on the key resumes the same reclaim.
 
+A create that stopped in `prepared`, or with a checkpoint recorded, is not
+stalled and this route refuses it; use [initialization repair](initialization-repair.md).
+
 The daemon's record shows no new phase: it keeps `initializing` until the next
 generation replaces it, because `reclaimed` means a released, checkpointed
 bench. Its capacity is returned when the key is created again; a stalled

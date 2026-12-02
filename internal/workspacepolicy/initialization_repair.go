@@ -67,3 +67,15 @@ func ValidateSchema19(b *model.Bench) error {
 	}
 	return nil
 }
+
+// RepairSettled reports the one marker change outside a repair claim: a
+// completed continuation drops its repair marker as it publishes readiness,
+// or settles a record an older release finished with the marker kept, by a
+// repeated continuation or as its reclaim starts. The record is ready (or,
+// from ready, reclaiming), unleased, idle and neither archived nor
+// transferring; the rest of the transition is checked as any other is.
+func RepairSettled(oldPhase string, hadMarker bool, b *model.Bench) bool {
+	w := b.Workspace
+	phase := w.Phase == "ready" && (oldPhase == "initializing" || oldPhase == "prepared" || oldPhase == "ready") || w.Phase == "reclaiming" && oldPhase == "ready"
+	return hadMarker && phase && w.InitializationRepair == nil && b.Lease == nil && w.Archive == nil && w.Transfer == nil && w.Stage == nil && w.Pending == nil
+}

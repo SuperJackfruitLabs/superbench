@@ -6,6 +6,26 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: a workspace finished by `bench workspace continue-initialization` kept its repair marker,
+  so it could never be reclaimed (by `reclaim` or the idle sweep) and its key could never be
+  created again. Continuation now clears the marker when it publishes ready. To free a workspace
+  an older release finished, reclaim it (no repair token needed; its repair must be completed), or
+  run `continue-initialization` again with the same repair ID and token to keep it. Either way it
+  must be ready and unleased.
+- Public listener: a failed handshake is now counted before its connection closes, so a client that
+  waits for the close and then retries meets the block. The docs now say the 10-minute window is
+  fixed: it starts at a source's first failure.
+- Public listener: only the fleet listener sweeps leases (the public one swept the same connections
+  a second time each second), and status drops the `public` feature as soon as the listeners begin
+  shutting down.
+- A checkpoint import failed with `packfile … cannot be mapped … Cannot allocate memory` when the
+  member's mirror held a pack larger than the import memory limit (1 GiB) and the host's Git was
+  older than 2.49, such as Ubuntu 24.04's 2.43. Older Git maps each pack whole in the upload-pack
+  that serves the migration from the quarantine. That upload-pack now gets extra room on top of the
+  1 GiB: the size of the mirror's and the quarantine's packs, with a pack over 512 MiB counted
+  twice. The fetch's hard limit rises by the same amount, while its soft limit, which is the one
+  enforced, stays at 1 GiB. Every other import Git process keeps the 1 GiB limit.
+
 ## v0.0.7 — 2026-12-02
 
 - A public SSH listener, off by default. `remote_access_public` and `remote_public_address` in

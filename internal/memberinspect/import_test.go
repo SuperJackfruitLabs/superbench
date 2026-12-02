@@ -332,3 +332,23 @@ func TestMigrationLeftoversRemovesOnlyWhatTheFailedFetchCreated(t *testing.T) {
 		t.Fatalf("leftovers after cleanup: %v %v", after, err)
 	}
 }
+
+// upload-pack's room is the size of the packs it may map, twice for a pack
+// Git maps in overlapping windows, and nothing else.
+func TestMappedPacksCountOnlyPackFiles(t *testing.T) {
+	mirror, quarantine := t.TempDir(), t.TempDir()
+	for path, size := range map[string]int64{filepath.Join(mirror, "pack-a.pack"): 1 << 20, filepath.Join(mirror, "pack-a.idx"): 1 << 20,
+		filepath.Join(quarantine, "pack-b.pack"): 600 << 20, filepath.Join(quarantine, "tmp_pack_x"): 1 << 20} {
+		f, err := os.Create(path)
+		if err == nil {
+			err = errors.Join(f.Truncate(size), f.Close()) // sparse
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := mappedPacksKiB(mirror, quarantine, filepath.Join(mirror, "missing"))
+	if want := uint64(1<<10+mapPageKiB) + 2*(600<<10+mapPageKiB); err != nil || got != want {
+		t.Fatalf("mapped packs = %d KiB, %v; want %d KiB", got, err, want)
+	}
+}

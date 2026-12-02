@@ -25,7 +25,7 @@ the bench host, as a one-shot task the hub starts.
 4. Works standalone: a bench host needs no AgentPod, SuperPipeline or Accounts. Outsiders run their
    own `benchd` on their own hosts.
 5. Plain tools work: OpenSSH `ssh`, `scp` and `sftp` (git runs inside the bench). Hermes's
-   existing SSH terminal backend (which every guild agent's harness has) works with configuration
+   existing SSH terminal backend (which every fleet agent's harness has) works with configuration
    only.
 
 ## Non-goals (this design)

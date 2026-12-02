@@ -666,6 +666,9 @@ unmapped first), or the /64 prefix of an IPv6 address.
 
 - **10 failed authentications within 10 minutes block the source for 10 minutes.** A blocked
   source's connection is accepted and closed before any SSH bytes are sent.
+- **The window is fixed, not sliding.** It starts at a source's first failure and lasts 10 minutes;
+  the next failure after it starts a new one. A source that fails 9 times just before its window
+  ends and 9 times just after is not blocked, so it can make up to 9 unblocked tries per window.
 - **A success never resets the count.** A source that fails 10 times and then succeeds once is still
   blocked on its next try inside the window.
 - **Failures are:**

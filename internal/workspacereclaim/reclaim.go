@@ -18,6 +18,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/freshtree"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/hoststorage"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/initrepair"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadbootstrap"
@@ -57,6 +58,9 @@ type Manager struct {
 	// reclaiming: the idle sweep's grace. A refusal records nothing. It does
 	// not apply to a record already reclaiming, whose reclaim always resumes.
 	Eligible func(*model.Bench) error
+	// Journal reads an initialization repair's journal row; nil reads the
+	// state's own (initrepair.Get).
+	Journal func(tx *sql.Tx, benchID, id string) (initrepair.Record, error)
 }
 
 func refuse(why string) error { return errors.Join(ErrConflict, errors.New(why)) }
@@ -114,6 +118,7 @@ func (m Manager) Reclaim(ctx context.Context, key string) (*model.Bench, error) 
 			}
 			candidate := workspace.Clone(b)
 			candidate.Workspace.Phase = "reclaiming"
+			candidate.Workspace.InitializationRepair = nil // ready proved any marker's repair completed
 			rows[key] = candidate
 			committed = workspace.Clone(candidate)
 			return ctx.Err()
@@ -162,10 +167,15 @@ func (m Manager) ready(ctx context.Context, tx *sql.Tx, b *model.Bench) error {
 		return refuse("workspace has an unfinished checkpoint or stage")
 	case w.Checkpoint == nil:
 		return refuse("workspace has no complete checkpoint")
-	case w.Archive != nil || w.Transfer != nil || w.InitializationRepair != nil:
+	case w.Archive != nil || w.Transfer != nil:
 		return refuse("workspace is archived, transferring or under repair")
 	case b.ProjectID == 0:
 		return refuse("workspace has no quota allocation")
+	}
+	if w.InitializationRepair != nil {
+		if err := m.repaired(tx, b); err != nil {
+			return err
+		}
 	}
 	admit := m.Admit
 	if admit == nil {
@@ -181,6 +191,28 @@ func (m Manager) ready(ctx context.Context, tx *sql.Tx, b *model.Bench) error {
 		released = m.released
 	}
 	return released(ctx, b)
+}
+
+// repaired reports a marker an older release kept after its repair completed:
+// the journal row of the marker's epoch is completed under the same approval.
+// The reclaim settles it, dropping the marker as it records reclaiming. Any
+// other marker is a refusal; a journal read failure is returned as it is.
+func (m Manager) repaired(tx *sql.Tx, b *model.Bench) error {
+	r := b.Workspace.InitializationRepair
+	journal := m.Journal
+	if journal == nil {
+		journal = func(tx *sql.Tx, benchID, id string) (initrepair.Record, error) {
+			return initrepair.Get(tx, benchID, id)
+		}
+	}
+	j, err := journal(tx, b.Workspace.ID, r.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err != nil || j.Status != "completed" || j.Key != b.Key || j.Digest != r.Digest {
+		return refuse("workspace is under initialization repair")
+	}
+	return nil
 }
 
 // released inspects the tree through the payload helper, as release does, and

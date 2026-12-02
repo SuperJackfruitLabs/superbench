@@ -512,3 +512,49 @@ func TestBlockLoggedOnce(t *testing.T) {
 		t.Fatalf("log:\n%s", out)
 	}
 }
+
+// A client that waits for its refused connection to close finds the failure
+// already counted: the server records it before closing.
+func TestPublicFailureCountedBeforeClose(t *testing.T) {
+	h := NewHarness(t, nil)
+	h.Public()
+	addr := serve(t, h.Cfg, nil)
+	for i := range remotelimit.MaxFailures {
+		nc, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counted := &countingConn{Conn: nc}
+		if c, _, _, err := ssh.NewClientConn(counted, addr, h.ClientConfig(remoteca.Principal(TestBench), ssh.PublicKeys(foreignKeySigner(t, h.Issued)))); err == nil {
+			_ = c.Close()
+			t.Fatal("a mismatched certificate authenticated")
+		}
+		if counted.read.Load() == 0 {
+			t.Fatalf("connection %d was gated before %d failures", i+1, remotelimit.MaxFailures)
+		}
+		_ = nc.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := nc.Read(make([]byte, 1)); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal("the server never closed a refused connection")
+		}
+		_ = nc.Close()
+	}
+	if banner(t, addr) {
+		t.Fatalf("the connection after %d closed refusals got the server's version line", remotelimit.MaxFailures)
+	}
+}
+
+// NoSweep leaves the lease sweep to another Serve on the same Registry.
+func TestNoSweepLeavesSweepToOther(t *testing.T) {
+	h := NewHarness(t, nil)
+	cfg := h.Cfg
+	cfg.NoSweep = true
+	c := h.DialTCP(t, serve(t, cfg, nil), CertSigner(t, h.Key, h.Issued))
+	h.Lease.Set(remotestate.ErrRevoked)
+	if ClosedWithin(c, 3*remotessh.SweepInterval) {
+		t.Fatal("a NoSweep Serve swept its connection")
+	}
+	serve(t, h.Cfg, nil) // sweeps the shared Registry
+	if !ClosedWithin(c, 3*remotessh.SweepInterval) {
+		t.Fatal("the other Serve did not sweep the connection")
+	}
+}

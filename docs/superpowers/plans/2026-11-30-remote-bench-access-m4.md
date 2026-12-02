@@ -87,7 +87,7 @@ Both recommendations accepted by the operator on 2026-11-30.
 - Merge order: SuperBench, then treaty (+ release).
 - Shipped code and docs never name a local host, agent or team. The product word is "workspace". SuperBench docs pass `docs-site/scripts/honesty.mjs`. Names in test fixtures are fine.
 - **Staging hygiene:**
-  - Every file, directory, container, key and policy entry an agent makes on the staging host starts with `claude-sbm4-`, including the state backup (`/var/backups/claude-sbm4-backup-<timestamp>`).
+  - Every file, directory, container, key and policy entry an agent makes on the staging host starts with `sbm4-`, including the state backup (`/var/backups/sbm4-backup-<timestamp>`).
   - Record each name when you make it. Remove only your own, by that exact recorded name, never by glob.
   - Never touch the shared Go cache volume's contents, and never another session's `/var/tmp` entries.
   - Check `df -h /` for ≥ 2 GiB free before the builds and runs in Tasks 6, 9 and 12.
@@ -231,7 +231,7 @@ Each is the planner's call where the design leaves a choice; the operator can ov
 | --- | --- | --- |
 | Ordinary CI (`check / check`, unprivileged Linux) | every PR | Tasks 1–7, fuzz seeds, stock OpenSSH door tests (`ssh` required; missing fails when `CI=true`), off-state tests. Standalone: no suite product. |
 | Privileged (`check / privileged-identity`, root on the staging host) | protected `main` pushes; by hand before merging Task 6 | Task 6 `TestInstalledKeyListSessions` (tag `serviceidentityfixture`), added to `scripts/check-identity-ci.py` `TESTS` with its markers. |
-| Throwaway-instance drill (staging host) | Task 9, Task 12 | `scripts/test-remote-keys.py`: its own benchd with state, data, socket, port, unit and policy all named `claude-sbm4-drill-*`. It never restarts or reconfigures the shared staging benchd. Output, with placeholders, goes to `docs/remote-keys-output.txt`. |
+| Throwaway-instance drill (staging host) | Task 9, Task 12 | `scripts/test-remote-keys.py`: its own benchd with state, data, socket, port, unit and policy all named `sbm4-drill-*`. It never restarts or reconfigures the shared staging benchd. Output, with placeholders, goes to `docs/remote-keys-output.txt`. |
 
 ---
 
@@ -614,7 +614,7 @@ func TestOffStateOpensNoPort(t *testing.T)             // M1/M3 test extended: r
 
 - [ ] **Step 2:** Run `go test ./internal/remotessh/... ./internal/remoteaccess -run 'Credential|PlainKey|KeyList|KeyWriterCut|Reload|KeysOff|OffState' -v`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Credential handling lives in `credential.go`. `server.go` gains only the branch and the routing.
-- [ ] **Step 4:** Run `python3 scripts/check-ci.py`. Expected: PASS. Then run `go test ./internal/remotessh -run '^$' -fuzz FuzzSessionRequests -fuzztime 120s` with the credential seed (local only), and `wc -l` for `internal/remotessh` (≤ 3800) and `internal/remoteaccess` (≤ 3900). Then, on the staging host: `df -h /` (≥ 2 GiB), then `sudo python3 scripts/check-ci.py --privileged-only` in a `claude-sbm4-` worktree. Expected: every M1/M3 marker plus the four `KEYS_*` markers, and `--- PASS: TestInstalledKeyListSessions`.
+- [ ] **Step 4:** Run `python3 scripts/check-ci.py`. Expected: PASS. Then run `go test ./internal/remotessh -run '^$' -fuzz FuzzSessionRequests -fuzztime 120s` with the credential seed (local only), and `wc -l` for `internal/remotessh` (≤ 3800) and `internal/remoteaccess` (≤ 3900). Then, on the staging host: `df -h /` (≥ 2 GiB), then `sudo python3 scripts/check-ci.py --privileged-only` in a `sbm4-` worktree. Expected: every M1/M3 marker plus the four `KEYS_*` markers, and `--- PASS: TestInstalledKeyListSessions`.
 - [ ] **Step 5: Commit** `git commit -m "remote: the credential user, for listed keys only"`
 
 ---
@@ -685,12 +685,12 @@ The drill runs its own throwaway benchd and never restarts or reconfigures the s
 
 **Files:**
 - Create: `scripts/test-remote-keys.py`, in the style of `scripts/test-remote-watch.py`.
-  - It takes `--bench`, `--benchd`, `--fleet-address` and `--name-prefix` (default `claude-sbm4-drill-`).
-  - It starts its own transient unit `claude-sbm4-drill-benchd`, with:
-    - state `/var/tmp/claude-sbm4-drill-state`;
-    - data `/var/tmp/claude-sbm4-drill-data`;
+  - It takes `--bench`, `--benchd`, `--fleet-address` and `--name-prefix` (default `sbm4-drill-`).
+  - It starts its own transient unit `sbm4-drill-benchd`, with:
+    - state `/var/tmp/sbm4-drill-state`;
+    - data `/var/tmp/sbm4-drill-data`;
     - its own socket, activation file (with `remote_watchers` and `remote_keys`), `remote-policy.json` and port.
-  - It builds its workspaces as bootstrap does, and keeps key pairs under `/var/tmp/claude-sbm4-drill-keys`.
+  - It builds its workspaces as bootstrap does, and keeps key pairs under `/var/tmp/sbm4-drill-keys`.
   - It records every name it creates, and on exit removes exactly those.
   - The installed helper's fixed policy must admit the drill's roots. Check that first, and if it does not, stop and report.
 - Create: `docs/remote-keys-output.txt`, with placeholders only: `<bench-id>`, `<address>`, `<fingerprint>`, `<grant-id>`, `<uid>` (M3 F18).
@@ -706,7 +706,7 @@ The drill runs its own throwaway benchd and never restarts or reconfigures the s
   - a socket-issued writer on another bench stays up throughout.
 - [ ] **Step 2:** On the staging host:
   1. Run `df -h /` (≥ 2 GiB).
-  2. Run the drill after Task 12 Steps 1–3 have installed this branch's build: `sudo python3 scripts/test-remote-keys.py --bench /var/tmp/claude-sbm4-build/bench --benchd /var/tmp/claude-sbm4-build/benchd --fleet-address 127.0.0.1:<free port> > docs/remote-keys-output.txt`.
+  2. Run the drill after Task 12 Steps 1–3 have installed this branch's build: `sudo python3 scripts/test-remote-keys.py --bench /var/tmp/sbm4-build/bench --benchd /var/tmp/sbm4-build/benchd --fleet-address 127.0.0.1:<free port> > docs/remote-keys-output.txt`.
 
   Expected: every `PASS:` line and exit 0, and the shared `superbench` unit's `ActiveEnterTimestamp` unchanged.
 - [ ] **Step 3: Commit** `git commit -m "remote: key-list drill and its recorded output"`
@@ -776,7 +776,7 @@ The drill runs its own throwaway benchd and never restarts or reconfigures the s
 
 ---
 
-### Task 12: Staging deployment and test on workbench
+### Task 12: Staging deployment and test on the staging host
 
 Staging only: the staging bench host, its shared benchd (M3 state, watchers on), the staging hub and the staging node. Production is not touched.
 
@@ -790,35 +790,35 @@ Staging only: the staging bench host, its shared benchd (M3 state, watchers on),
   - `test -f /etc/superbench/remote-policy.json`.
 
   Also confirm on the staging board that no card is mid-way through a remote stage, since Step 3 restarts benchd. Wait if one is.
-- [ ] **Step 2: Build the branch.** In a `claude-sbm4-` worktree of `origin/feat/remote-access-m4`, build the release archive as `.github/workflows/release.yml` does (read it and `.github/release/build.sh`). Copy it to `/var/tmp/claude-sbm4-build/`. Expected: five static linux/amd64 executables.
+- [ ] **Step 2: Build the branch.** In a `sbm4-` worktree of `origin/feat/remote-access-m4`, build the release archive as `.github/workflows/release.yml` does (read it and `.github/release/build.sh`). Copy it to `/var/tmp/sbm4-build/`. Expected: five static linux/amd64 executables.
 - [ ] **Step 3: Stop, back up, install, turn on.**
   1. Run `sudo systemctl stop superbench`.
-  2. Run `sudo cp -a /var/lib/superbench/state /var/backups/claude-sbm4-backup-<timestamp>`, and record the exact name.
+  2. Run `sudo cp -a /var/lib/superbench/state /var/backups/sbm4-backup-<timestamp>`, and record the exact name.
   3. Run the new revision's `sudo python3 deploy/linux/install.py --upgrade` (no `bench migrate`).
-  4. Make a key with `ssh-keygen -t ed25519 -N "" -f /var/tmp/claude-sbm4-keys/op -C claude-sbm4-op`.
-  5. Add `{"name":"claude-sbm4-op","principal":"claude-sbm4-op","public_key":"<op.pub>","grants":[]}` to `keys` in `/etc/superbench/remote-policy.json` (root:root 0644). Keep the `suite` coordinator.
+  4. Make a key with `ssh-keygen -t ed25519 -N "" -f /var/tmp/sbm4-keys/op -C sbm4-op`.
+  5. Add `{"name":"sbm4-op","principal":"sbm4-op","public_key":"<op.pub>","grants":[]}` to `keys` in `/etc/superbench/remote-policy.json` (root:root 0644). Keep the `suite` coordinator.
   6. Add `"remote_keys": true` to `activation.json`, then run `sudo systemctl start superbench`.
 
   Expected: `remote-status` shows `features: ["keys","labels","watchers"]`, the log shows `remote_keys=true` and `key list on, 1 keys`, and the schema is still 32.
 - [ ] **Step 4: SuperBench lanes.** Run `df -h /` (≥ 2 GiB), then `sudo python3 scripts/check-ci.py --privileged-only` and Task 9's drill. Expected: every marker and every `PASS:`.
-- [ ] **Step 5: Key list on the shared benchd, from another tailnet machine.** Use stock OpenSSH only. Copy `op` to the second machine under a `claude-sbm4-` name, and write a known_hosts line from `remote-status`'s host key.
-  1. On the host, run `bench workspace remote-grant --socket … add --principal claude-sbm4-op --expires 1h <a staging bench key>`.
+- [ ] **Step 5: Key list on the shared benchd, from another tailnet machine.** Use stock OpenSSH only. Copy `op` to the second machine under a `sbm4-` name, and write a known_hosts line from `remote-status`'s host key.
+  1. On the host, run `bench workspace remote-grant --socket … add --principal sbm4-op --expires 1h <a staging bench key>`.
   2. Remotely, run `ssh -i op -p <port> -o UserKnownHostsFile=kh credential@<fleet addr> read <key> | jq -r .result.certificate > op-cert.pub`, then `ssh -i op -p <port> -o UserKnownHostsFile=kh b-<id>@<fleet addr> 'git -C <member> log -1 --oneline; touch x'`. Expected: the log prints and `touch` fails read-only.
   3. On the host, remove the grant. Expected: an open `ssh … sleep 60` exits within 2 s.
 - [ ] **Step 6: Write and reload.**
-  1. On the host, create a hand-made bench `claude-sbm4-bench`, as M3 Task 18 Step 8 did, and run `bench workspace lease --holder claude-sbm4-op claude-sbm4-bench`.
+  1. On the host, create a hand-made bench `sbm4-bench`, as M3 Task 18 Step 8 did, and run `bench workspace lease --holder sbm4-op sbm4-bench`.
   2. Add `{"mode":"write","scope":"bench:<its id>"}` to the entry, then run `bench workspace remote-policy --socket … reload`. Expected: the summary lists the grant.
-  3. Remotely, `write claude-sbm4-bench` gives a certificate, and `ssh … 'echo x > f'` lands the file.
+  3. Remotely, `write sbm4-bench` gives a certificate, and `ssh … 'echo x > f'` lands the file.
   4. Remove the grant from the file and reload. Expected: the open writer `sleep 60` exits within 2 s.
   5. Set the file to mode 0664 and reload. Expected: `invalid_policy`. Restore mode 0644.
 - [ ] **Step 7: Suite unaffected.**
-  - `fleet bench doctor` is clean (workbench CLI = staging).
+  - `fleet bench doctor` is clean (staging CLI = staging).
   - A staging card runs through the remote bench stage and settles.
   - `fleet bench watch <card>` still issues a watcher certificate (the node parses status with `keys`).
 - [ ] **Step 8: Clean up**, by the exact names recorded in this task (never a glob):
-  - `/var/tmp/claude-sbm4-build`, `/var/tmp/claude-sbm4-keys`, the remote copy of `op`, the `claude-sbm4-` worktree;
-  - `claude-sbm4-bench` (release, then reclaim);
-  - the `claude-sbm4-op` entry, removed from the file and then reloaded.
+  - `/var/tmp/sbm4-build`, `/var/tmp/sbm4-keys`, the remote copy of `op`, the `sbm4-` worktree;
+  - `sbm4-bench` (release, then reclaim);
+  - the `sbm4-op` entry, removed from the file and then reloaded.
 
   Leave `remote_keys` on for staging with an empty `keys`. Keep the backup until Task 13 has passed, then remove it by its recorded name.
 
@@ -826,13 +826,13 @@ Staging only: the staging bench host, its shared benchd (M3 state, watchers on),
 
 ---
 
-### Task 13: Production release and check on bench-1
+### Task 13: Production release and check on the production bench host
 
-Operator-approved for this goal. Every command on the production bench host runs as `ssh foundry 'ssh bench-1 "<command>"'`. Only the operator pushes `v*` tags, and the guard asks before each.
+Operator-approved for this goal. Every command on the production bench host runs as the jump route the production runbook gives. Only the operator pushes `v*` tags, and the guard asks before each.
 
 **Prerequisites:** the SuperBench PR is merged and tagged `v0.0.5` by the operator (per `release.yml` this publishes binaries only; confirm in `.github/release-config.json`). The treaty PR is merged and tagged `v0.0.24`. AgentPod is unchanged. Run the `release-prep` agent for each product before asking for its tag.
 
-- [ ] **Step 1: Check bench-1.** Run:
+- [ ] **Step 1: Check the production bench host.** Run:
   - `df -h /`;
   - `systemctl is-active superbench`;
   - the schema check (expect 32);
@@ -848,8 +848,8 @@ Operator-approved for this goal. Every command on the production bench host runs
 
   Expected: each step exits 0. No migrate.
 - [ ] **Step 3: Turn on (Open question 2).** Add the operator's laptop public key as `{"name":"operator-laptop","principal":"operator","public_key":"…","grants":[]}`, add `"remote_keys": true`, and start. Expected: `remote-status` lists `["keys","labels","watchers"]`, and `remote-policy show` lists one key and the `suite` coordinator.
-- [ ] **Step 4: Production check from the laptop.** Reach the fleet address directly, or with `-J foundry` if the production runbook in `estate/` says it is not routable from the laptop; record which.
-  1. On bench-1, run `remote-grant add --principal operator --expires 1h <live bench key>`.
+- [ ] **Step 4: Production check from the laptop.** Reach the fleet address directly, or with `-J <jump host>` if the production runbook in `estate/` says it is not routable from the laptop; record which.
+  1. On the production bench host, run `remote-grant add --principal operator --expires 1h <live bench key>`.
   2. On the laptop, run `ssh -i <key> -p <port> credential@<addr> read <key> | jq -r .result.certificate > <key>-cert.pub`, then the read session: `git log -1` works and `touch x` fails.
   3. Remove the grant. Expected: an open `sleep 60` exits within 2 s.
   4. `remote-status <key>` shows the read certificate with principal `operator` and the laptop fingerprint, and no token.

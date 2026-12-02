@@ -32,7 +32,7 @@
 7. **Degrade, not stop.** A public bind or serve failure logs `remote access: public listener stopped: <err>` and leaves the fleet listener and benchd running; `public` then drops from `features`. No retry until restart. A fleet failure keeps today's behaviour.
 8. **Wire.** `remoteproto.Status` and the certificate replies gain `PublicAddress string \`json:"public_address,omitempty"\``; feature `"public"` while the public listener is serving. `Address` stays the fleet address.
 9. **Logs.** On block: `remote public: blocked <source key> for 10m after 10 failed authentications` (once per block). Nothing per failure.
-10. **Production posture after the M6 check:** `remote_access_public` off again (bench-1 has no public address; the check uses its bridge address). Cost if wrong: one activation edit.
+10. **Production posture after the M6 check:** `remote_access_public` off again (the production bench host has no public address; the check uses its bridge address). Cost if wrong: one activation edit.
 11. **remotessh split first (Task 1):** black-box tests move to a test-only package `internal/remotesshit`, as M5 did for `remoteaccessit`.
 
 ## Review Focus
@@ -156,4 +156,4 @@ Upgrade the staging host to the branch build (backups as M5). Enable public on a
 
 ### Task 12: Production
 
-After release (SuperBench v0.0.7, treaty next): upgrade bench-1 as for v0.0.6; enable public on bench-1's bridge address; from foundry prove the block and that the fleet still serves; doctor 24 PASS; a real card through the remote stage; then `remote_access_public` off (Decision 10). Evidence on the PR.
+After release (SuperBench v0.0.7, treaty next): upgrade the production bench host as for v0.0.6; enable public on the production bench host's bridge address; from the VM host prove the block and that the fleet still serves; doctor 24 PASS; a real card through the remote stage; then `remote_access_public` off (Decision 10). Evidence on the PR.

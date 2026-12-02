@@ -59,7 +59,7 @@
 - Merge/release order: treaty (release v0.0.25) → Accounts (bumps treaty; merge → staging; tag → prod) and SuperBench (merge, then v0.0.6) → AgentPod (`fleet token`, tag). Re-read `git tag --sort=-v:refname | head -1` per repo at release time.
 - Before every push: SuperBench `python3 scripts/check-ci.py` (+ docs-site build when docs change); treaty `bun run check`; Accounts and AgentPod: read their workflow and run what it runs. Check the PR is open first (`pr-state`).
 - Shipped code and docs never name a local host, agent or team; the product word is "workspace". Audiences in docs are examples (`https://h-0f3a9c.hosts.example`).
-- Staging hygiene: every name made on the staging host starts with `claude-sbm5-`; remove only recorded names, never by glob. `df -h /` ≥ 2 GiB before builds.
+- Staging hygiene: every name made on the staging host starts with `sbm5-`; remove only recorded names, never by glob. `df -h /` ≥ 2 GiB before builds.
 - Rollback hazard: v0.0.5 refuses `remote_oidc` and `issuers`; a rollback removes both first.
 
 ## Review Focus
@@ -124,7 +124,7 @@ Planner's calls where the design leaves a choice; the operator can overturn any.
 | --- | --- |
 | Ordinary CI | Tasks 1–7; tokens signed in-test with stdlib keys; JWKS over `httptest.NewTLSServer` with its client injected; stock OpenSSH door tests. |
 | Privileged (`check / privileged-identity`) | Task 6 `TestInstalledOIDCSessions` (tag `serviceidentityfixture`), added to `scripts/check-identity-ci.py`. |
-| Drill (staging host) | Task 9 `scripts/test-remote-oidc.py`, names `claude-sbm5-drill-*`, output to `docs/remote-oidc-output.txt`. |
+| Drill (staging host) | Task 9 `scripts/test-remote-oidc.py`, names `sbm5-drill-*`, output to `docs/remote-oidc-output.txt`. |
 
 ---
 
@@ -317,7 +317,7 @@ A fresh reviewer on the most capable model reads Tasks 2, 3, 4, 6 against Review
 
 ### Task 9: Privileged OIDC drill on the staging host (SuperBench)
 
-`scripts/test-remote-oidc.py`, modelled on `scripts/test-remote-keys.py`: throwaway container and benchd (`claude-sbm5-drill-*`), an inline-JWKS issuer whose Ed25519 key `openssl genpkey` makes and whose tokens `openssl pkeyutl -sign -rawin` signs. Checks: read cert → `git log` ok, `touch` refused; write cert with lease held for `drill:alice`; replay refused; wrong audience refused; expired refused; rule removal + reload cuts within 2 s; `remote_oidc` off → unlisted key refused. Records `docs/remote-oidc-output.txt` with placeholders. Commit `remote: OIDC drill`.
+`scripts/test-remote-oidc.py`, modelled on `scripts/test-remote-keys.py`: throwaway container and benchd (`sbm5-drill-*`), an inline-JWKS issuer whose Ed25519 key `openssl genpkey` makes and whose tokens `openssl pkeyutl -sign -rawin` signs. Checks: read cert → `git log` ok, `touch` refused; write cert with lease held for `drill:alice`; replay refused; wrong audience refused; expired refused; rule removal + reload cuts within 2 s; `remote_oidc` off → unlisted key refused. Records `docs/remote-oidc-output.txt` with placeholders. Commit `remote: OIDC drill`.
 
 ### Task 10: Docs, upgrade notes and CHANGELOG (SuperBench)
 
@@ -335,13 +335,13 @@ Per the recon: `src/products/registry.ts` (`"superbench"` in `PRODUCT_IDS`; `par
 
 `apps/node-agent/cmd/agentpod-fleet`: `fleet token --audience URL`, Ruling 14; uses `fleetcred` exchange with the given audience instead of the stored one. Tests: refuses a TTY stdout, refuses a non-https audience, posts the given audience, prints only the token. Run the repo's CI; PR `feat/fleet-token`.
 
-### Task 14: Staging deployment and test on workbench
+### Task 14: Staging deployment and test on the staging host
 
-Install the branch build on the staging bench host. Accounts staging must have the staging host's audience. Policy: issuer `accounts` → staging Accounts, `jwks_uri` from its discovery, rule `{"match":{"sub":"<operator prn on staging>"},"grants":[read label:claude-sbm5=1]}`. From workbench as ops (staging CLIs): `fleet token --audience <aud> | bench workspace remote-credential --remote … --id-token-file - KEY` → read works; replay of the same token refused; a token for another audience (the hub's) refused; lease held for `accounts:<prn>` → write works; rule removed + reload → sessions cut within 2 s; doctor PASS; a staging card runs a remote stage. Clean up by recorded names; leave `remote_oidc` on with the issuer and no rules.
+Install the branch build on the staging bench host. Accounts staging must have the staging host's audience. Policy: issuer `accounts` → staging Accounts, `jwks_uri` from its discovery, rule `{"match":{"sub":"<operator prn on staging>"},"grants":[read label:sbm5=1]}`. From the staging host (staging CLIs): `fleet token --audience <aud> | bench workspace remote-credential --remote … --id-token-file - KEY` → read works; replay of the same token refused; a token for another audience (the hub's) refused; lease held for `accounts:<prn>` → write works; rule removed + reload → sessions cut within 2 s; doctor PASS; a staging card runs a remote stage. Clean up by recorded names; leave `remote_oidc` on with the issuer and no rules.
 
-### Task 15: Production release and check on bench-1
+### Task 15: Production release and check on the production bench host
 
-Releases in order (operator tags): treaty v0.0.25, Accounts (tag after merge), SuperBench v0.0.6, AgentPod (fleet). Upgrade bench-1 as for v0.0.5 (checksums, backups, `.pre-v0.0.6` copies). Policy: issuer `accounts` (production), audience = bench-1's opaque audience, **no rules**; operator socket grant for `accounts:<operator prn>` read on a test bench with `--expires 1h`. From the laptop: `fleet token --audience … | bench … --id-token-file -` → `git log` works, `touch` refused; grant removal cuts within 2 s; replay refused; audit rows show principal and no token; doctor 24 PASS; a real card through the remote stage. Evidence on the SuperBench PR. Posture after: `remote_oidc` on, issuer kept, no rules, no grants.
+Releases in order (operator tags): treaty v0.0.25, Accounts (tag after merge), SuperBench v0.0.6, AgentPod (fleet). Upgrade the production bench host as for v0.0.5 (checksums, backups, `.pre-v0.0.6` copies). Policy: issuer `accounts` (production), audience = the production bench host's opaque audience, **no rules**; operator socket grant for `accounts:<operator prn>` read on a test bench with `--expires 1h`. From the laptop: `fleet token --audience … | bench … --id-token-file -` → `git log` works, `touch` refused; grant removal cuts within 2 s; replay refused; audit rows show principal and no token; doctor 24 PASS; a real card through the remote stage. Evidence on the SuperBench PR. Posture after: `remote_oidc` on, issuer kept, no rules, no grants.
 
 ## Test plan against the design
 

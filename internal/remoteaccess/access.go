@@ -239,12 +239,19 @@ func (a *Access) Serve(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Once shutdown begins, status stops advertising public.
+	defer context.AfterFunc(ctx, func() {
+		a.mu.Lock()
+		a.public = ""
+		a.mu.Unlock()
+	})()
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		pub := cfg
-		pub.Public, pub.Sources = true, remotelimit.New(a.limitNow)
+		// The fleet Serve sweeps the shared Registry, public connections included.
+		pub.Public, pub.Sources, pub.NoSweep = true, remotelimit.New(a.limitNow), true
 		if err := remotessh.Serve(ctx, public, pub); err != nil {
 			a.mu.Lock()
 			a.public = ""

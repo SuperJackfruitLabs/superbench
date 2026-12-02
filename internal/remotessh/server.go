@@ -84,6 +84,9 @@ type Config struct {
 	// against it, and the Public* sub-caps apply. Sources is set iff Public.
 	Public  bool
 	Sources *remotelimit.Sources
+	// NoSweep skips the lease sweep: another Serve on the same Registry
+	// sweeps every connection, this one's included.
+	NoSweep bool
 	// credentialTimeout replaces CredentialTimeout in tests.
 	credentialTimeout time.Duration
 }
@@ -211,10 +214,12 @@ func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 	_ = nc.SetDeadline(time.Now().Add(HandshakeTimeout))
 	sc, chans, reqs, err := ssh.NewServerConn(nc, serverConfig(c))
 	if err != nil {
-		_ = nc.Close()
+		// Count the failure before closing, so a client that reconnects at
+		// once meets the block rather than slipping in one more handshake.
 		if ctx.Err() == nil {
 			c.fail(src)
 		}
+		_ = nc.Close()
 		return
 	}
 	c.Registry.leaveHandshake(src)
@@ -232,8 +237,8 @@ func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 	newConn(ctx, c, sc, id, nc.RemoteAddr().String()).serve(chans, reqs)
 }
 
-// Serve accepts connections on l until ctx ends or l fails, and sweeps every
-// connection's lease each SweepInterval. On return every connection it
+// Serve accepts connections on l until ctx ends or l fails, and, unless
+// c.NoSweep, sweeps every connection's lease each SweepInterval. On return every connection it
 // served is closed and its sessions ended.
 func Serve(ctx context.Context, l net.Listener, c Config) error {
 	if err := c.valid(); err != nil {
@@ -245,11 +250,13 @@ func Serve(ctx context.Context, l net.Listener, c Config) error {
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		sweepLoop(ctx, c)
-	}()
+	if !c.NoSweep {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sweepLoop(ctx, c)
+		}()
+	}
 	var err error
 	var delay time.Duration
 	for {
