@@ -6,6 +6,13 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Public listener: a failed handshake is now counted before its connection closes, so a client that
+  waits for the close and then retries meets the block. The docs now say the 10-minute window is
+  fixed: it starts at a source's first failure.
+- Public listener: only the fleet listener sweeps leases (the public one swept the same connections
+  a second time each second), and status drops the `public` feature as soon as the listeners begin
+  shutting down.
+
 ## v0.0.7 — 2026-12-02
 
 - A public SSH listener, off by default. `remote_access_public` and `remote_public_address` in
