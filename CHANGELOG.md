@@ -6,6 +6,12 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: a workspace finished by `bench workspace continue-initialization` kept its repair marker,
+  so it could never be reclaimed (by `reclaim` or the idle sweep) and its key could never be
+  created again. Continuation now clears the marker when it publishes ready. To free a workspace
+  an older release finished, reclaim it (no repair token needed; its repair must be completed), or
+  run `continue-initialization` again with the same repair ID and token to keep it. Either way it
+  must be ready and unleased.
 - Public listener: a failed handshake is now counted before its connection closes, so a client that
   waits for the close and then retries meets the block. The docs now say the 10-minute window is
   fixed: it starts at a source's first failure.
