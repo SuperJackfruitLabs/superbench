@@ -1050,6 +1050,13 @@ At most 8 issuers. An unknown, duplicate or missing field refuses the file.
 under [Upgrade the executables](#upgrade-the-executables), then start the unit. The state needs no
 restore: the schema is unchanged.
 
+**Rollback to v0.0.6.** v0.0.6 refuses the activation keys `remote_access_public` and
+`remote_public_address` (`unknown key`), and does not start. So, in this order: stop the unit, remove
+both keys from `/etc/superbench/activation.json`, reinstall the v0.0.6 executables with
+`install.py --upgrade` as under [Upgrade the executables](#upgrade-the-executables), then start the
+unit. The state needs no restore: this release adds no schema change, and the source table lives in
+memory only.
+
 **Schema 31.** Remote access comes with state schema 31, and the upgrade to it is required on
 every activated host, with remote access on or off: run `bench migrate` with the unit stopped
 before the first start, as [From v0.0.2](#upgrade-the-executables) describes. Once the state is
