@@ -353,7 +353,7 @@ func ValidateTransition(before IdentitySnapshot, after Database) error {
 		if !transferTransition(old, b, before, after) {
 			return invalid
 		}
-		if !reflect.DeepEqual(old.repair, b.Workspace.InitializationRepair) {
+		if !reflect.DeepEqual(old.repair, b.Workspace.InitializationRepair) && !workspacepolicy.RepairSettled(old.phase, old.repair != nil, b) {
 			if !initializationRepairTransition(old, b) {
 				return invalid
 			}

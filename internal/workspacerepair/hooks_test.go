@@ -3,12 +3,14 @@ package workspacerepair_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/history"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
 )
 
@@ -109,12 +111,24 @@ func TestUnknownOnceApprovalSurvivesStopBeforeReplacementStage(t *testing.T) {
 		t.Fatal("repair chain lost prior approval")
 	}
 	second := f.claim(p, "repair2")
+	retired := f.row().Workspace.InitializationRepair.RetiredRuns
+	if len(retired) != 1 {
+		t.Fatal("unknown original run was lost instead of retired")
+	}
 	out, err := f.m.Continue(context.Background(), "card", "repair2", second.GrantToken)
 	must(t, err)
 	if out.Phase != "ready" || f.count(0, "once") != 2 || f.count(1, "once") != 1 {
 		t.Fatal("explicit repeated repair omitted or duplicated approved once effects")
 	}
-	if len(f.row().Workspace.InitializationRepair.RetiredRuns) != 1 {
-		t.Fatal("unknown original run was lost instead of retired")
+	// Readiness releases the retired run with the rest, then drops the marker.
+	must(t, f.sql(func(tx *sql.Tx) error {
+		r, err := history.Get(tx, retired[0])
+		if err == nil && r.ReleasedAt.IsZero() {
+			t.Fatal("retired run was not released at readiness")
+		}
+		return err
+	}))
+	if f.row().Workspace.InitializationRepair != nil {
+		t.Fatal("readiness kept the repair marker")
 	}
 }

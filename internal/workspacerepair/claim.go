@@ -31,6 +31,7 @@ func (m Manager) Claim(ctx context.Context, p Plan, id string) (out *Result, ope
 		return nil, errors.New("initialization repair plan belongs to another storage root or future observation")
 	}
 	var token string
+	var completed *Result
 	var locks captureLocks
 
 	// Revoke only the exact owner authenticated or committed below. Reconciliation
@@ -60,10 +61,12 @@ func (m Manager) Claim(ctx context.Context, p Plan, id string) (out *Result, ope
 					return errors.New("initialization repair ID is bound to different approval")
 				}
 				b := rows[p.Key]
-				if b == nil || b.Workspace == nil || b.Workspace.ID != p.BenchID || b.Workspace.InitializationRepair == nil || b.Workspace.InitializationRepair.ID != id || b.Workspace.InitializationRepair.Digest != p.Digest {
+				// Readiness drops the marker of the epoch it completed.
+				if b == nil || b.Workspace == nil || b.Workspace.ID != p.BenchID || !(b.Workspace.InitializationRepair == nil && prior.Status == "completed") && (b.Workspace.InitializationRepair == nil || b.Workspace.InitializationRepair.ID != id || b.Workspace.InitializationRepair.Digest != p.Digest) {
 					return errors.New("initialization repair was replaced")
 				}
 				if prior.Status == "completed" && b.Workspace.Phase == "ready" && b.Lease == nil {
+					completed = projection(b, id, true)
 					return nil
 				}
 				if prior.Status != "active" || b.Lease == nil || b.Lease.StopRequested || b.Lease.Continuation == "" || b.Lease.Holder != "initialization" || b.Workspace.Phase == "ready" || hashBytes([]byte(b.Lease.Token)) != prior.OwnerDigest {
@@ -178,6 +181,9 @@ func (m Manager) Claim(ctx context.Context, p Plan, id string) (out *Result, ope
 	})
 	if err != nil {
 		return nil, err
+	}
+	if completed != nil {
+		return completed, nil
 	}
 
 	// A source may have changed while claim committed or its prior reply was lost.

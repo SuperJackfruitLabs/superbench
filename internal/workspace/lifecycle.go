@@ -473,6 +473,9 @@ func (l Lifecycle) FinishInitialization(ctx context.Context, key, token string) 
 			finished = privateRecord(b)
 			finished.Lease = nil
 			finished.Workspace.Phase = "ready"
+			if r := finished.Workspace.InitializationRepair; r != nil && r.ID == l.InitializationRepairID {
+				finished.Workspace.InitializationRepair = nil // readiness settles the repair Released completed
+			}
 			rows[key] = finished
 			return ctx.Err()
 		}); err != nil {
