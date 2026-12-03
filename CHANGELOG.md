@@ -6,6 +6,15 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: browser sign-in and read-only pages in `bench-web`. Signing in is the OpenID Connect code
+  flow with PKCE and a nonce against a configured issuer; shortly before an issuer's grants lapse,
+  `bench-web` signs the viewer in again quietly (`prompt=none`). A `bench web-login` key link opens
+  the key-link page, which works only from loopback, private, link-local or tailnet addresses.
+  Sign-out is a same-origin POST to `/signout`. The session is a `__Host-sb_session` cookie
+  (Secure, HttpOnly, `SameSite=Lax`, no expiry), so a sibling subdomain cannot set it. Each source
+  (an IPv4 address or an IPv6 /64) may start 32 sign-ins per 10 minutes. The pages are the bench
+  list, and per bench Changes, Timeline, Files and Logs, plus a no-access page; they read
+  benchd through `/api/*` (`/api/me`, `/api/benches`, `/api/host` and `/api/k/<key>/…`).
 - New: SuperBench web can be reached beyond a tailnet. `web_public_url` (`https://<hostname>`, a DNS
   name) is now required off loopback; it is the sign-in return address, the same-origin origin and
   the `bench web-login` link. `web_acme` (with optional `web_acme_email`) has `bench-web` get its own
@@ -17,8 +26,6 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   link-local or tailnet addresses; public viewers sign in with an issuer. The installer writes a
   `CAP_NET_BIND_SERVICE`-only drop-in for the unit when `web_acme` or a port below 1024 needs it
   (and removes it otherwise); `install.py --root / --managed --web-capability` refreshes it alone.
-  Fixed: an `Origin` on port 443 or from an IPv4-mapped `web_address` no longer fails the
-  same-origin check.
 - New: `bench-web [--socket PATH]`, the web front end's server. It reads `web_address` and the TLS
   files from the activation file, serves plain HTTP only on loopback and TLS 1.2 or newer anywhere
   else, and relays to benchd's web routes with only the viewer's session. With `web` off it exits 0
