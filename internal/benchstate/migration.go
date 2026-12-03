@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/handoffjournal"
+	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/archivepolicy"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchhistory"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/history"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/initrepair"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
@@ -36,8 +38,8 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 	if version == SchemaVersion {
 		return nil
 	}
-	if version == 30 || version == 31 {
-		return remoteschema.Upgrade(tx, version)
+	if version == 30 || version == 31 || version == 32 {
+		return finish(tx, version)
 	}
 	if version < 29 {
 		if err := handoffjournal.RejectHistorical(tx); err != nil {
@@ -149,7 +151,7 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 		if err != nil {
 			return err
 		}
-		return remoteschema.Upgrade(tx, 30)
+		return finish(tx, 30)
 	}
 	if version != 0 {
 		return fmt.Errorf("unsupported state schema %d", version)
@@ -206,7 +208,16 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 	if err = operationcontrol.Schema(tx); err != nil {
 		return err
 	}
-	return remoteschema.Upgrade(tx, 30)
+	return finish(tx, 30)
+}
+
+// finish ends every upgrade path from schema version (30 to 32): the remote
+// access tables reach 32, then the bench event log reaches 33.
+func finish(tx *sql.Tx, version int) error {
+	if err := remoteschema.Upgrade(tx, version); err != nil {
+		return err
+	}
+	return benchhistory.Upgrade33(tx, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 func historicalTransfers(r Reader) error {

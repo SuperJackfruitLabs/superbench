@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchhistory"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/handoffguard"
 )
 
@@ -17,11 +18,13 @@ func Update(tx *sql.Tx, fn func(Database, *sql.Tx) error) error {
 		return err
 	}
 	before := Capture(records)
+	prior := benchhistory.Take(records)
 	if err = fn(records, tx); err != nil {
 		return err
 	}
 	// Whatever path releases a workspace's writer, the release starts its idle
 	// grace in the same transaction, so no released record is older than it.
+	// The same instant stamps the events of this change.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for key, old := range before {
 		if b := records[key]; old.lease != nil && b != nil && b.Workspace != nil && b.Lease == nil {
@@ -53,5 +56,6 @@ func Update(tx *sql.Tx, fn func(Database, *sql.Tx) error) error {
 			return errors.New("core transition was not durably retained")
 		}
 	}
-	return nil
+	// The event log commits or rolls back with the records it describes.
+	return benchhistory.Record(tx, prior, records, now)
 }
