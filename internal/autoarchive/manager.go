@@ -72,7 +72,8 @@ func (m *Manager) Tick(ctx context.Context, limit int) (Report, error) {
 				result.Status, result.Error = "blocked", err.Error()
 			}
 		}
-		if result.Status == "blocked" {
+		// A cancelled sweep (shutdown, timeout) is not a refusal.
+		if result.Status == "blocked" && ctx.Err() == nil {
 			var generation uint32
 			if b.Workspace != nil {
 				generation = b.Workspace.Generation
