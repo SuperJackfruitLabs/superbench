@@ -6,6 +6,16 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: read access for the web front end in benchd, off by default. It is a new activation switch
+  and a `web` block in the remote policy; nothing listens until both are set.
+- State schema 34 (the web session audit, the `attach` session kind, and web watch scopes).
+  Activated hosts must run `bench migrate` as the service account, with the unit stopped, before
+  the first start after upgrading; an activated benchd never migrates and refuses schema 33. The
+  steps, in order, are in `docs/pilot-installation.md` under "From v0.0.9". The same guide gives the
+  downgrade under "Rollback across schema 34": the SQL drops the web session table and the
+  watch-scope column and loses only the web audit rows. Before going back to v0.0.9 remove the web
+  settings it refuses (also in that guide).
+
 ## v0.0.9 — 2026-12-03
 
 - New: every bench now has an event log, and `bench events [--limit N] [--before ID] <key>` reads

@@ -303,3 +303,46 @@ func TestDowngradeFrom33KeepsBenchChanges(t *testing.T) {
 		t.Fatal("change lost by the re-migration", rows, err)
 	}
 }
+
+// The documented downgrade (docs/pilot-installation.md, Rollback across
+// schema 34) is exactly the SQL below: the state then reads at schema 33 with
+// every bench change, and migrating again brings it back to 34.
+func TestDowngradeFrom34KeepsBenchChanges(t *testing.T) {
+	db := schema(t, 33, registered("card"))
+	if err := migrateForTest(db, t.TempDir(), nil); err != nil {
+		t.Fatal(err)
+	}
+	assertVersion(t, db, 34)
+	tx, err := update(db, func(rows Database, _ *sql.Tx) error {
+		rows["card"].Lease = &model.Lease{ID: strings.Repeat("1", 32), Generation: 1, Token: strings.Repeat("a", 32), Holder: "worker"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO remote_web_sessions(id,principal,method,source,started_at) VALUES ('web1','alice','key','127.0.0.1','2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; PRAGMA user_version=33;"); err != nil {
+		t.Fatal(err)
+	}
+	assertVersion(t, db, 33)
+	state := t.TempDir()
+	rows, err := LoadKinds(db, state)
+	if err != nil || rows["card"] == nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
+		t.Fatal("change lost by the downgrade", rows, err)
+	}
+	if rows, err = Load(db); err != nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
+		t.Fatal("Load lost the change", rows, err)
+	}
+	if err = migrateForTest(db, state, nil); err != nil {
+		t.Fatal("migrating again", err)
+	}
+	assertVersion(t, db, 34)
+	if rows, err = Load(db); err != nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
+		t.Fatal("change lost by the re-migration", rows, err)
+	}
+}
