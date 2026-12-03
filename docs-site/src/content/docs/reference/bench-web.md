@@ -145,8 +145,8 @@ above. With it, `bench-web` does not read the activation file's `web*` keys and 
 `benchd`'s socket; it still refuses to run as root or as the `superbench` user.
 
 The file must be a regular file (never a symlink) owned by `root`, group `superbench-web`, mode
-exactly 0640. It is strict JSON: unknown fields, duplicate keys, `null` and trailing data are
-refused. A config error is printed as `bench-web: workspace config: <reason>` and `bench-web`
+exactly 0640. It is strict JSON: unknown fields, keys not spelled exactly as below (they are all
+lower case), duplicate keys, `null` and trailing data are refused. A config error is printed as `bench-web: workspace config: <reason>` and `bench-web`
 exits 1; nothing is served.
 
 ```json

@@ -14,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"os/user"
+	"reflect"
 	"regexp"
+	"strings"
 	"syscall"
 	"unicode/utf8"
 
@@ -254,8 +256,23 @@ func printable(s string) bool {
 	return utf8.ValidString(s)
 }
 
-// strictDecode reads one JSON object into v: unknown fields, duplicate keys
-// (at any depth), null and trailing data are refused.
+// fieldNames are the config's keys exactly as documented: encoding/json
+// matches a key to a field ignoring case, so "Workspace" or a duplicate
+// differing only in case would pass its own checks.
+var fieldNames = func() map[string]bool {
+	names := map[string]bool{}
+	for _, v := range []any{rawConfig{}, rawIssuer{}, rawHost{}} {
+		t := reflect.TypeOf(v)
+		for i := range t.NumField() {
+			names[strings.Split(t.Field(i).Tag.Get("json"), ",")[0]] = true
+		}
+	}
+	return names
+}()
+
+// strictDecode reads one JSON object into v: unknown fields, keys not
+// spelled exactly as documented, duplicate keys (at any depth), null and
+// trailing data are refused.
 func strictDecode(raw []byte, v any) error {
 	if !utf8.Valid(raw) {
 		return refuse("not valid UTF-8")
@@ -294,6 +311,9 @@ func walk(d *json.Decoder, end json.Delim) error {
 			key, ok := t.(string)
 			if err != nil || !ok {
 				return refuse("malformed key")
+			}
+			if !fieldNames[key] {
+				return refuse("unknown field %q", key)
 			}
 			if seen[key] {
 				return refuse("duplicate key %s", key)
