@@ -31,13 +31,14 @@ func secure(next http.Handler) http.Handler {
 
 // hashedAsset is a build output name with a content hash, as Vite writes
 // them (assets/index-AbCd12_-.js): the only files cached.
-var hashedAsset = regexp.MustCompile(`^assets/[A-Za-z0-9_.]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2|svg|png)$`)
+var hashedAsset = regexp.MustCompile(`^assets/[A-Za-z0-9_.]+-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?|svg|png)$`)
 
 // assetTypes are fixed here rather than read from the host's MIME tables.
 var assetTypes = map[string]string{
 	".js":    "text/javascript; charset=utf-8",
 	".css":   "text/css; charset=utf-8",
 	".woff2": "font/woff2",
+	".woff":  "font/woff",
 	".svg":   "image/svg+xml",
 	".png":   "image/png",
 }

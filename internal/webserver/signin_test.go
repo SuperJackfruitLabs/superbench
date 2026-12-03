@@ -69,6 +69,9 @@ type sessionsBenchd struct {
 	deleted  []string
 	// failDelete answers every DELETE unavailable.
 	failDelete bool
+	// observe answers /v2/web/observe for the session's principal ("" when
+	// the session is not live); nil is a host with no benches.
+	observe func(w http.ResponseWriter, raw []byte, principal string)
 }
 
 func (b *sessionsBenchd) reply(w http.ResponseWriter, op string, result any, code string) {
@@ -141,6 +144,12 @@ func (b *sessionsBenchd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b.sessions[h] = principal
 		b.reply(w, webproto.OperationSession, webproto.Session{Session: h, Principal: principal, ExpiresAt: now.Add(8 * time.Hour), GrantsUntil: now.Add(grants)}, "")
+	case r.URL.Path == "/v2/web/observe":
+		observe := b.observe
+		if observe == nil {
+			observe = (&observer{}).serve
+		}
+		observe(w, raw, b.sessions[r.Header.Get(webproto.HeaderSession)])
 	default:
 		http.NotFound(w, r)
 	}

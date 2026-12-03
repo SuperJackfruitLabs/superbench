@@ -1,0 +1,265 @@
+package webserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
+)
+
+// The page app's URLs and data routes. bench-web decides no access: a bench
+// key resolves to its bench ID only through the viewer's own inventory at
+// benchd, and every read is benchd's answer for the viewer's session.
+
+// maxInventoryPages bounds the inventory read that resolves one key (100
+// benches a page).
+const maxInventoryPages = 20
+
+// fileChunk is the bytes one file or log read asks for (the contract's
+// largest length).
+const fileChunk = 65536
+
+var (
+	benchKeyShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$`)
+	// pageShape: /k/<key> and the bench page's tabs.
+	pageShape = regexp.MustCompile(`^/k/([^/]+)(/(?:changes|timeline|files(?:/.*)?|logs(?:/[a-f0-9]{32})?|terminal))?$`)
+	// apiShape: /api/k/<key>/<read>, and /logs/<run id>.
+	apiShape = regexp.MustCompile(`^/api/k/([^/]+)/(now|changes|diff|tree|file|timeline|logs)(?:/([a-f0-9]{32}))?$`)
+)
+
+// app serves the pages and /api/* behind requireSession.
+func (s *Server) app(w http.ResponseWriter, r *http.Request) {
+	v, _ := viewerFrom(r.Context())
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		s.api(w, r, v)
+		return
+	}
+	if !allow(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	if r.URL.Path == "/" {
+		s.index(w, http.StatusOK)
+		return
+	}
+	m := pageShape.FindStringSubmatch(r.URL.Path)
+	if m == nil {
+		notFound(w, r)
+		return
+	}
+	switch _, status := s.resolve(r.Context(), v, m[1]); {
+	case status != http.StatusOK:
+		s.index(w, status)
+	case m[2] == "":
+		w.Header().Set("Location", "/k/"+m[1]+"/changes")
+		w.WriteHeader(http.StatusFound)
+	default:
+		s.index(w, http.StatusOK)
+	}
+}
+
+// index is the page app's one HTML file. A bench the viewer cannot see is
+// the same file with 404: the app renders the no-access page from its data.
+func (s *Server) index(w http.ResponseWriter, status int) {
+	if s.static == nil {
+		plain(w, http.StatusNotFound, "not found\n")
+		return
+	}
+	raw, err := fs.ReadFile(s.static, "index.html")
+	if err != nil {
+		plain(w, http.StatusNotFound, "not found\n")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	w.Write(raw)
+}
+
+// api answers one GET with one observation of benchd's.
+func (s *Server) api(w http.ResponseWriter, r *http.Request, v Viewer) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
+		return
+	}
+	q := r.URL.Query()
+	switch p := r.URL.Path; p {
+	case "/api/me":
+		writeJSON(w, http.StatusOK, map[string]string{"principal": v.Principal})
+		return
+	case "/api/benches":
+		s.relayObservation(w, r, v, webproto.Observation{Operation: webproto.OpInventory, Cursor: q.Get("cursor"), Snapshot: q.Get("snapshot")})
+		return
+	case "/api/host":
+		s.relayObservation(w, r, v, webproto.Observation{Operation: webproto.OpHost})
+		return
+	}
+	m := apiShape.FindStringSubmatch(r.URL.Path)
+	if m == nil || m[3] != "" && m[2] != "logs" {
+		notFound(w, r)
+		return
+	}
+	id, status := s.resolve(r.Context(), v, m[1])
+	if status != http.StatusOK {
+		s.refusal(w, v, status)
+		return
+	}
+	o, ok := benchRead(m[2], m[3], q)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": webproto.CodeInvalidRequest})
+		return
+	}
+	o.Key, o.BenchID = m[1], id
+	s.relayObservation(w, r, v, o)
+}
+
+// benchRead is the observation one bench route asks for, from its query.
+// The page passes the snapshot of the bench's now reply for content reads.
+func benchRead(route, id string, q url.Values) (webproto.Observation, bool) {
+	o := webproto.Observation{Snapshot: q.Get("snapshot")}
+	offset := func() bool {
+		raw := q.Get("offset")
+		if raw == "" {
+			return true
+		}
+		n, err := strconv.ParseUint(raw, 10, 64)
+		o.Offset = n
+		return err == nil
+	}
+	switch route {
+	case "now":
+		o = webproto.Observation{Operation: webproto.OpNow}
+	case "changes", "diff":
+		o.Operation, o.Compare, o.BaseCheckpoint, o.Cursor = webproto.OpDiff, q.Get("compare"), q.Get("checkpoint"), q.Get("cursor")
+		if route == "diff" {
+			o.Member, o.Path = q.Get("member"), q.Get("path")
+			if o.Path == "" {
+				return o, false
+			}
+		}
+	case "tree":
+		o.Operation, o.Member, o.Path, o.Cursor = webproto.OpTree, q.Get("member"), q.Get("path"), q.Get("cursor")
+	case "file":
+		o.Operation, o.Member, o.Path, o.Length = webproto.OpFile, q.Get("member"), q.Get("path"), fileChunk
+		if !offset() {
+			return o, false
+		}
+	case "timeline", "logs":
+		o.Operation, o.Cursor = webproto.OpTimeline, q.Get("before")
+		if id != "" {
+			o = webproto.Observation{Operation: webproto.OpLog, Snapshot: o.Snapshot, RunID: id, Length: fileChunk}
+			if !offset() {
+				return o, false
+			}
+		}
+	}
+	return o, true
+}
+
+// relayObservation sends o and answers with benchd's reply as it came, once
+// it holds to the contract. Not found and forbidden are the no-access reply.
+func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v Viewer, o webproto.Observation) {
+	raw, err := json.Marshal(o)
+	if err == nil {
+		_, err = webproto.ParseObservation(raw)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": webproto.CodeInvalidRequest})
+		return
+	}
+	_, reply, status, code := s.observe(r.Context(), v, o, raw)
+	switch code {
+	case "":
+		writeReply(w, http.StatusOK, reply)
+	case webproto.CodeNotFound, webproto.CodeForbidden:
+		s.refusal(w, v, http.StatusNotFound)
+	case webproto.CodeUnavailable:
+		if reply == nil {
+			s.refusal(w, v, http.StatusBadGateway)
+			return
+		}
+		fallthrough
+	default:
+		writeReply(w, status, reply)
+	}
+}
+
+// refusal is the no-access reply (404), the same bytes for a bench that
+// does not exist and one outside the grants, or the unavailable one.
+func (s *Server) refusal(w http.ResponseWriter, v Viewer, status int) {
+	if status == http.StatusNotFound {
+		writeJSON(w, status, map[string]string{"error": webproto.CodeNotFound, "principal": v.Principal})
+		return
+	}
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": webproto.CodeUnavailable})
+}
+
+func writeReply(w http.ResponseWriter, status int, reply []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(reply)
+}
+
+// observe makes one observation call and checks the reply against the
+// contract and the request. code is "" for a success, the refusal's code,
+// or unavailable with a nil reply when benchd is unreachable or answered
+// off the contract.
+func (s *Server) observe(ctx context.Context, v Viewer, o webproto.Observation, raw []byte) (webproto.Observed, []byte, int, string) {
+	status, reply, err := s.relay.Do(ctx, http.MethodPost, "/v2/web/observe", v.Handle, raw)
+	if err != nil {
+		log.Printf("web: %s: benchd unreachable", o.Operation)
+		return webproto.Observed{}, nil, 0, webproto.CodeUnavailable
+	}
+	got, err := webproto.ParseReply(reply, status, o)
+	var refused *webproto.APIError
+	switch {
+	case err == nil:
+		return got, reply, status, ""
+	case errors.As(err, &refused):
+		return got, reply, status, refused.Code
+	}
+	log.Printf("web: %s: benchd's reply is off the contract", o.Operation)
+	return webproto.Observed{}, nil, 0, webproto.CodeUnavailable
+}
+
+// resolve finds key's bench ID in the viewer's inventory: 200 and the ID,
+// 404 when the viewer sees no bench of that key (or the key is malformed),
+// or 502 when benchd cannot answer.
+func (s *Server) resolve(ctx context.Context, v Viewer, key string) (string, int) {
+	if !benchKeyShape.MatchString(key) {
+		return "", http.StatusNotFound
+	}
+	o := webproto.Observation{Operation: webproto.OpInventory}
+	for range maxInventoryPages {
+		raw, err := json.Marshal(o)
+		if err != nil {
+			return "", http.StatusBadGateway
+		}
+		got, _, _, code := s.observe(ctx, v, o, raw)
+		switch code {
+		case "":
+		case webproto.CodeNotFound, webproto.CodeForbidden:
+			return "", http.StatusNotFound
+		default:
+			return "", http.StatusBadGateway
+		}
+		list := got.Result.(*webproto.InventoryResult)
+		for _, item := range list.Items {
+			if item.Key == key {
+				return item.BenchID, http.StatusOK
+			}
+		}
+		if list.Complete || list.NextCursor == "" {
+			break
+		}
+		o.Cursor, o.Snapshot = list.NextCursor, got.Snapshot
+	}
+	return "", http.StatusNotFound
+}

@@ -89,8 +89,7 @@ func (s *Server) Handler() http.Handler {
 		case p == "/signout":
 			s.signout(w, r)
 		case p == "/" || strings.HasPrefix(p, "/k/") || strings.HasPrefix(p, "/api/"):
-			// The pages and their data arrive with the page app.
-			s.requireSession(http.HandlerFunc(notFound)).ServeHTTP(w, r)
+			s.requireSession(http.HandlerFunc(s.app)).ServeHTTP(w, r)
 		default:
 			notFound(w, r)
 		}
