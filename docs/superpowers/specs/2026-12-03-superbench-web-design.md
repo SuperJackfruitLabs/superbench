@@ -360,6 +360,13 @@ in `internal/output/capture.go`).
   Hosts run by others use their own issuer.
 - **SuperPipeline link source:** SuperPipeline keeps no bench host record, so a bench stage gets an
   optional web address for its host; the link appears once the card has a bench key. My call.
+- **Reach (operator, 2026-12-03):** bench-web is reachable beyond a tailnet. Default: a public hostname
+  (fleet: under `hosts.superbench.dev`) with its own Let's Encrypt certificate (TLS-ALPN-01), HSTS, and
+  only issuer sign-in from public addresses (key links from private/tailnet addresses only). Alternative:
+  behind an operator's reverse proxy or tunnel via `web_public_url`, trusting `X-Forwarded-For` only from a
+  loopback peer. The strongest setup puts a sign-in gate at the edge in front of it.
+- **Cookies:** `sb_session` and `sb_login` are `SameSite=Lax` (cross-site card links and the issuer's
+  redirect must carry them); every state-changing route is a same-origin POST.
 - **Paging:** the observation contract's limits (1 MiB, 100 entries per response, snapshot and
   cursor) stay; long change lists arrive in pages. My call.
 
