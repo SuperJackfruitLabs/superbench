@@ -117,8 +117,10 @@ file content is ever recorded. The kinds:
 - History starts at the upgrade that adds the event log (state schema 33). Each bench that already existed gets one
   `history_started` event at the upgrade, so nothing earlier is implied.
 - Identical consecutive archive refusals for one bench fold into one row, with `count` and `last_at`.
-  A different reason, or a success, starts a new row.
-- A bench keeps at most 10 000 events. Older ones are dropped, and `dropped` counts them.
+  A different reason, or a success, starts a new row; refusals fold only when the reason text is
+  identical.
+- A bench keeps at most 10 000 events. The oldest are dropped first, including `history_started` and
+  `created`, and `dropped` counts them.
 - Setup failures are in setup receipts and run history, not here.
 
 ## bench workspace
