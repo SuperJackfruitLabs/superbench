@@ -108,3 +108,35 @@ func TestRelayKeyEd25519Only(t *testing.T) {
 		t.Fatal("garbage relay key accepted")
 	}
 }
+
+// The relay and operator-key caps count apart: a full operator list leaves
+// room for relays wherever they sit, and each cap still refuses one more.
+func TestRelayAndKeyCapsCountApart(t *testing.T) {
+	keys := make([]string, MaxKeys)
+	for i := range keys {
+		keys[i] = entry(fmt.Sprintf("k%d", i), "p", edKey(t, ""), "")
+	}
+	relay := relayEntry("front", edKey(t, ""))
+	for name, list := range map[string][]string{
+		"relay after":  append(append([]string{}, keys...), relay),
+		"relay before": append([]string{relay}, keys...),
+	} {
+		if p, err := Parse([]byte(withKeys(list...))); err != nil || len(p.Keys) != MaxKeys || len(p.Relays) != 1 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	over := append(append([]string{}, keys...), entry("one-more", "p", edKey(t, ""), ""))
+	if _, err := Parse([]byte(withKeys(over...))); err == nil || !strings.Contains(err.Error(), "at most 128 keys") {
+		t.Errorf("129 keys: %v", err)
+	}
+	relays := make([]string, MaxRelays+1)
+	for i := range relays {
+		relays[i] = relayEntry(fmt.Sprintf("front-%d", i), edKey(t, ""))
+	}
+	if p, err := Parse([]byte(withKeys(relays[:MaxRelays]...))); err != nil || len(p.Relays) != MaxRelays {
+		t.Errorf("32 relays: %v", err)
+	}
+	if _, err := Parse([]byte(withKeys(relays...))); err == nil || !strings.Contains(err.Error(), "at most 32 relay keys") {
+		t.Errorf("33 relays: %v", err)
+	}
+}

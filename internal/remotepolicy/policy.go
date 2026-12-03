@@ -151,15 +151,15 @@ func Parse(raw []byte) (Policy, error) {
 		case "keys":
 			p.Keys = []Key{}
 			return d.array(key, func() error {
-				if len(p.Keys) == MaxKeys {
-					return refuse("at most 128 keys")
-				}
 				k, isRelay, err := d.listed()
 				if err != nil {
 					return err
 				}
 				if isRelay {
 					return p.addRelay(k)
+				}
+				if len(p.Keys) == MaxKeys {
+					return refuse("at most 128 keys")
 				}
 				if _, dup := p.ByKeyName(k.Name); dup {
 					return refuse("duplicate key name " + k.Name)
