@@ -59,12 +59,18 @@ func (c Config) credentialWait() time.Duration {
 	return CredentialTimeout
 }
 
-// listedKey authenticates the credential user: a plain key the key list
-// names, or with OIDC on any plain key, never a certificate, and never with
-// the door off.
+// listedKey authenticates the credential user: a relay's key for the relay
+// path, a plain key the key list names, or with OIDC on any plain key, never
+// a certificate, and never with the door off.
 func (c Config) listedKey(key ssh.PublicKey) (*ssh.Permissions, error) {
 	id := &keyIdentity{fingerprint: ssh.FingerprintSHA256(key), publicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}
-	if _, cert := key.(*ssh.Certificate); cert || c.Credential == nil {
+	if _, cert := key.(*ssh.Certificate); cert {
+		return nil, errRefused
+	}
+	if p, ok := c.relayKey(id.fingerprint); ok {
+		return p, nil
+	}
+	if c.Credential == nil {
 		return nil, errRefused
 	}
 	caller, ok := c.Credential.Lookup(id.fingerprint)

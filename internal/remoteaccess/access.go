@@ -27,6 +27,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoterelay"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -76,6 +77,7 @@ type Access struct {
 	jwks     *remoteoidc.Source
 	web      *webapi.Handler // nil unless web or web_relay is on
 	webOn    bool            // web (the socket relay and its sign-in link) is on
+	relayOn  bool            // web_relay with remote_keys: relay keys reach the door's relay path
 
 	mu        sync.Mutex
 	serving   bool
@@ -118,7 +120,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
 	}
 	if s.Web || s.WebRelay {
-		a.webOn = s.Web
+		a.webOn, a.relayOn = s.Web, s.WebRelay && s.RemoteKeys
 		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
 	}
 	return a, nil
@@ -204,8 +206,8 @@ func (a *Access) Serve(ctx context.Context) error {
 		closeListener()
 		return err
 	}
-	// Their scopes are gone, so their session rows end too (N2).
-	if err := state.EndLeftoverWatchSessions(); err != nil {
+	// Their scopes are gone, so their session rows end too (N2); relay rows end "restart".
+	if err := errors.Join(state.EndLeftoverWatchSessions(), state.EndLeftoverRelayConns()); err != nil {
 		closeListener()
 		return err
 	}
@@ -255,6 +257,9 @@ func (a *Access) Serve(ctx context.Context) error {
 	}
 	if a.keys || a.oidc {
 		cfg.Credential = door{state, a}
+	}
+	if a.relayOn {
+		cfg.Relay = &remoterelay.Server{Policy: state.Policy.Load, Audit: state}
 	}
 	if public == nil {
 		return remotessh.Serve(ctx, l, cfg)
