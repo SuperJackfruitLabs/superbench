@@ -22,6 +22,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotehost"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
@@ -37,6 +38,9 @@ var (
 	ErrOff = errors.New("remote access is not enabled")
 	// ErrServing is a second Serve on the same Access.
 	ErrServing = errors.New("remote access is already serving")
+	// ErrHost is a host that lacks what a remote session needs. Serve refuses
+	// it before it opens the CA, the host key or the listener.
+	ErrHost = remotehost.ErrHost
 )
 
 // policyPath is the remote policy New reads when remote_watchers,
@@ -65,7 +69,7 @@ type Access struct {
 	listener           net.Listener       // tests only: a pre-bound listener
 	now                func() time.Time   // tests only: the certificate clock
 	limitNow           func() time.Time   // tests only: the public source table's clock
-	host               *host              // tests only: nil means the installed host
+	host               *remotehost.Host   // tests only: nil means the installed host
 	// verifier and jwks exist only with remote_oidc on: one of each for the
 	// process's life, so a reload keeps the replay set and the fetched keys.
 	verifier *remoteoidc.Verifier
@@ -158,16 +162,16 @@ func (a *Access) Serve(ctx context.Context) error {
 			_ = l.Close()
 		}
 	}
-	h := installedHost
+	h := remotehost.Installed()
 	if a.host != nil {
 		h = *a.host
 	}
-	if err := h.check(a.store); err != nil {
+	if err := h.Check(a.store); err != nil {
 		closeListener()
 		return err
 	}
 	if a.watchers {
-		if why := h.watchable(a.store.Data); why != "" {
+		if why := h.Watchable(a.store.Data); why != "" {
 			log.Printf("remote access: watchers refused, writers still served: %s", why)
 			a.mu.Lock()
 			a.watchers = false // The routes answer watchers_off; no read certificate is accepted.
@@ -211,13 +215,13 @@ func (a *Access) Serve(ctx context.Context) error {
 		defer stop()
 	}
 	if l == nil {
-		if l, err = listenOn(ctx, a.address); err != nil {
+		if l, err = remotehost.ListenOn(ctx, a.address); err != nil {
 			return err
 		}
 	}
 	var public net.Listener
 	if a.publicAddress.IsValid() {
-		if public, err = listenOn(ctx, a.publicAddress); err != nil {
+		if public, err = remotehost.ListenOn(ctx, a.publicAddress); err != nil {
 			log.Printf("remote access: public listener stopped: %v", err)
 		}
 	}

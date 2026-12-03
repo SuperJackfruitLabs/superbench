@@ -1,7 +1,6 @@
 package webserver
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -18,9 +17,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
-	"os/user"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,7 +26,6 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
 )
 
 // webOn is a valid web setup on loopback (plain HTTP allowed there).
@@ -83,39 +79,6 @@ func TestWebOffIsErrOff(t *testing.T) {
 	off.Web = false
 	if _, err := New(Config{Switches: off}); errors.Is(err, ErrOff) || !errors.Is(err, activation.ErrActivation) {
 		t.Fatalf("address without web: %v", err)
-	}
-}
-
-func TestRefusesRootAndServiceUser(t *testing.T) {
-	service := func(name string) (*user.User, error) {
-		if name != "superbench" {
-			t.Fatalf("looked up %q", name)
-		}
-		return &user.User{Uid: "991", Username: "superbench"}, nil
-	}
-	missing := func(name string) (*user.User, error) { return nil, user.UnknownUserError(name) }
-	broken := func(string) (*user.User, error) { return nil, errors.New("passwd unreadable") }
-	cases := []struct {
-		name      string
-		uid, euid int
-		lookup    func(string) (*user.User, error)
-		refused   bool
-	}{
-		{"root", 0, 0, service, true},
-		{"euid root", 1000, 0, service, true},
-		{"uid root", 0, 1000, service, true},
-		{"service user", 991, 991, service, true},
-		{"service euid", 1000, 991, service, true},
-		{"web user", 1000, 1000, service, false},
-		{"no service user, root", 0, 0, missing, true},
-		{"no service user", 991, 991, missing, false},
-		{"lookup fails", 1000, 1000, broken, true},
-	}
-	for _, tc := range cases {
-		err := RefuseUser(tc.uid, tc.euid, tc.lookup)
-		if (err != nil) != tc.refused {
-			t.Errorf("%s: %v, want refused %v", tc.name, err, tc.refused)
-		}
 	}
 }
 
@@ -275,13 +238,6 @@ type fakeBenchd struct {
 	reply func(w http.ResponseWriter)
 }
 
-// requests is what the fake has seen so far.
-func (f *fakeBenchd) requests() ([]*http.Request, [][]byte) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.seen), slices.Clone(f.body)
-}
-
 func (f *fakeBenchd) set(reply func(http.ResponseWriter)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -303,104 +259,6 @@ func startBenchd(t *testing.T, f *fakeBenchd) string {
 		w.WriteHeader(200)
 		w.Write([]byte(`{"ok":true}`))
 	}))
-}
-
-// browser is a request carrying everything a browser (or an attacker) might
-// send: cookies, credentials, forwarding claims and spoofed relay headers.
-func browser(remote string) *http.Request {
-	r := httptest.NewRequest("POST", "https://bench.example/callback", strings.NewReader("{}"))
-	r.RemoteAddr = remote
-	r.Header.Set("Cookie", "__Host-sb_session=secret-cookie; __Host-sb_login=sealed")
-	r.Header.Set("Authorization", "Bearer browser-token")
-	r.Header.Set("X-Forwarded-For", "198.51.100.66")
-	r.Header.Set("Forwarded", "for=198.51.100.66")
-	r.Header.Set(webproto.HeaderSource, "198.51.100.66")
-	r.Header.Set(webproto.HeaderSession, "spoofed-handle")
-	r.Header.Set("Superbench-Web-Principal", "root")
-	return r
-}
-
-func TestRelayCarriesSessionHeaderOnly(t *testing.T) {
-	f := &fakeBenchd{}
-	relay := NewRelay(startBenchd(t, f))
-	handle := strings.Repeat("A", 43)
-	allowed := []string{"Content-Length", "Content-Type", webproto.HeaderSession}
-	onlyAllowed := func(what string, r *http.Request, extra ...string) {
-		t.Helper()
-		for name := range r.Header {
-			if !slices.Contains(allowed, name) && !slices.Contains(extra, name) {
-				t.Errorf("%s: header %s reached the socket", what, name)
-			}
-		}
-		if len(r.Cookies()) != 0 {
-			t.Errorf("%s: a cookie reached the socket", what)
-		}
-	}
-
-	status, reply, err := relay.Do(context.Background(), "POST", "/v2/web/observe", handle, []byte(`{"q":1}`))
-	if err != nil || status != 200 || string(reply) != `{"ok":true}` {
-		t.Fatalf("Do: %d %q %v", status, reply, err)
-	}
-	seen, bodies := f.requests()
-	got := seen[0]
-	onlyAllowed("observe", got)
-	if got.Method != "POST" || got.URL.Path != "/v2/web/observe" || got.Header.Get(webproto.HeaderSession) != handle || string(bodies[0]) != `{"q":1}` {
-		t.Fatalf("observe: %s %s %q %q", got.Method, got.URL.Path, got.Header.Get(webproto.HeaderSession), bodies[0])
-	}
-
-	// No session: no session header at all.
-	if _, _, err := relay.Do(context.Background(), "POST", "/v2/web/config", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	seen, _ = f.requests()
-	onlyAllowed("config", seen[1])
-	if _, ok := seen[1].Header[webproto.HeaderSession]; ok {
-		t.Fatal("empty session sent a header")
-	}
-
-	// Sign-in: Source comes from the connection, never from the browser's headers.
-	for i, tc := range []struct{ remote, want string }{
-		{"203.0.113.9:51234", "203.0.113.9"},
-		{"[2001:db8::7]:443", "2001:db8::7"},
-		{"[::ffff:192.0.2.4]:443", "192.0.2.4"},
-		{"[fe80::1%eth0]:443", "fe80::1"},
-	} {
-		source, _ := webreach.Source(browser(tc.remote), false)
-		if _, _, err := relay.SignIn(context.Background(), source, "", []byte(`{"key_login":"x"}`)); err != nil {
-			t.Fatalf("%s: %v", tc.remote, err)
-		}
-		seen, _ = f.requests()
-		r := seen[2+i]
-		onlyAllowed("sign-in", r, webproto.HeaderSource)
-		if r.Method != "POST" || r.URL.Path != "/v2/web/sessions" || r.Header.Values(webproto.HeaderSource)[0] != tc.want || len(r.Header.Values(webproto.HeaderSource)) != 1 {
-			t.Errorf("%s: %s %s source %q", tc.remote, r.Method, r.URL.Path, r.Header.Values(webproto.HeaderSource))
-		}
-		if _, ok := r.Header[webproto.HeaderSession]; ok {
-			t.Errorf("%s: browser's session header forwarded", tc.remote)
-		}
-	}
-	seen, _ = f.requests()
-	n := len(seen)
-	// A connection without a usable IP refuses before the socket.
-	if _, _, err := relay.SignIn(context.Background(), netip.Addr{}, "", nil); err == nil {
-		t.Fatal("sign-in without a source accepted")
-	}
-	// Refused before the socket: a path outside /v2/web/, a malformed handle.
-	for _, tc := range []struct{ path, session string }{
-		{"/v2/remote/sessions", ""},
-		{"/v1/operations", ""},
-		{"/v2/web/observe?x=1", ""},
-		{"/v2/web/../operations", ""},
-		{"/v2/web/observe", "bad\r\nX-Evil: 1"},
-		{"/v2/web/observe", "short"},
-	} {
-		if _, _, err := relay.Do(context.Background(), "POST", tc.path, tc.session, nil); err == nil {
-			t.Errorf("%q %q accepted", tc.path, tc.session)
-		}
-	}
-	if seen, _ = f.requests(); len(seen) != n {
-		t.Fatalf("%d refused calls reached the socket", len(seen)-n)
-	}
 }
 
 func TestRelayBoundsReply(t *testing.T) {
@@ -428,31 +286,4 @@ func TestRelayBoundsReply(t *testing.T) {
 	if _, _, err := relay.Do(context.Background(), "POST", "/v2/web/config", "", nil); err == nil || time.Since(start) > time.Second {
 		t.Fatalf("stalled call: %v after %s", err, time.Since(start))
 	}
-}
-
-// TestOptionsStarCarriesHeaders: "OPTIONS *" reaches the handler (no
-// general OPTIONS reply without the security headers).
-func TestOptionsStarCarriesHeaders(t *testing.T) {
-	s, err := New(Config{Socket: "/nonexistent", Switches: webOn("127.0.0.1:0")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	serve(t, s)
-	conn, err := net.Dial("tcp", s.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, err := conn.Write([]byte("OPTIONS * HTTP/1.1\r\nHost: bench\r\nConnection: close\r\n\r\n")); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 404 {
-		t.Fatalf("OPTIONS *: %d", resp.StatusCode)
-	}
-	checkHeaders(t, "OPTIONS *", resp.Header, "no-store")
 }

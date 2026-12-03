@@ -1,4 +1,4 @@
-package remotestate
+package remotestateit
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
+	. "forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/statestore"
 )
 

@@ -28,6 +28,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotehost"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh/remotesshtest"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -382,6 +383,6 @@ const meetsMountinfo = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n"
 
 // meetsRequirements is a host that has every deploy requirement, so tests
 // may keep their roots in the system temporary directory.
-func meetsRequirements() *host {
-	return &host{varTmp: "/", devShm: "/", mountSetattr: func() error { return nil }, mountinfo: func() ([]byte, error) { return []byte(meetsMountinfo), nil }}
+func meetsRequirements() *remotehost.Host {
+	return &remotehost.Host{VarTmp: "/", DevShm: "/", MountSetattr: func() error { return nil }, Mountinfo: func() ([]byte, error) { return []byte(meetsMountinfo), nil }}
 }
