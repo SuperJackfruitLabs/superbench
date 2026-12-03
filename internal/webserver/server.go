@@ -35,6 +35,9 @@ type Config struct {
 	// webreach.CacheDir.
 	ACMECache string
 	// Relay replaces the relay to Socket (workspace mode); nil is NewRelay(Socket).
+	// A Relay that is also a Front is a workspace front: it binds
+	// Switches.WebAddress (loopback, plain HTTP) without the activation
+	// rules, serves /h/<host>/… and has no key links.
 	Relay Relayer
 }
 
@@ -43,6 +46,7 @@ type Server struct {
 	ln     net.Listener
 	tls    *tls.Config
 	relay  Relayer
+	front  Front // workspace mode; nil standalone
 	now    func() time.Time
 	static fs.FS // the page app: index.html and hashed assets; nil serves none
 
@@ -63,7 +67,17 @@ func New(c Config) (*Server, error) {
 	if cache == "" {
 		cache = webreach.CacheDir
 	}
-	ln, cfg, err := listen(c.Switches, cache)
+	front, _ := c.Relay.(Front)
+	var (
+		ln  net.Listener
+		cfg *tls.Config
+		err error
+	)
+	if front != nil {
+		ln, err = bindLoopback(c.Switches.WebAddress)
+	} else {
+		ln, cfg, err = listen(c.Switches, cache)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +95,7 @@ func New(c Config) (*Server, error) {
 	if relay == nil {
 		relay = NewRelay(c.Socket)
 	}
-	return &Server{ln: ln, tls: cfg, relay: relay, now: now, static: webui.Dist(), address: sw.WebAddress,
+	return &Server{ln: ln, tls: cfg, relay: relay, front: front, now: now, static: webui.Dist(), address: sw.WebAddress,
 		public: sw.WebPublicURL, proxy: sw.WebPublicURL != "" && sw.WebAddress.Addr().Unmap().IsLoopback(),
 		keys: sw.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }
@@ -101,13 +115,15 @@ func (s *Server) Handler() http.Handler {
 			s.signin(w, r)
 		case p == "/callback":
 			s.callback(w, r)
+		case s.front != nil && (p == "/key-login" || p == "/key-login.js"):
+			notFound(w, r) // key links stay per host
 		case p == "/key-login":
 			s.keyLogin(w, r)
 		case p == "/key-login.js":
 			serveKeyLoginScript(w, r)
 		case p == "/signout":
 			s.signout(w, r)
-		case p == "/" || strings.HasPrefix(p, "/k/") || strings.HasPrefix(p, "/api/"):
+		case p == "/" || strings.HasPrefix(p, "/k/") || strings.HasPrefix(p, "/api/") || s.front != nil && strings.HasPrefix(p, "/h/"):
 			s.requireSession(http.HandlerFunc(s.app)).ServeHTTP(w, r)
 		default:
 			notFound(w, r)

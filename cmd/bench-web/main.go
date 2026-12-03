@@ -78,6 +78,21 @@ func run(args []string, e env) int {
 		fmt.Fprintln(e.stderr, "bench-web: web is off")
 		return 0
 	}
+	return serve(s, err, e)
+}
+
+// serveWorkspace serves workspace mode: plain HTTP on the config's loopback
+// listen address in proxy mode, every host reached through its door.
+func serveWorkspace(cfg webfront.Config, e env) int {
+	s, err := webserver.New(cfg.Server())
+	if err == nil {
+		fmt.Fprintf(e.stderr, "bench-web: workspace %s: %d hosts\n", cfg.Workspace, len(cfg.Hosts))
+	}
+	return serve(s, err, e)
+}
+
+// serve answers until SIGINT or SIGTERM; err is New's.
+func serve(s *webserver.Server, err error, e env) int {
 	if err != nil {
 		fmt.Fprintln(e.stderr, "bench-web:", err)
 		return 1
@@ -90,11 +105,4 @@ func run(args []string, e env) int {
 		return 1
 	}
 	return 0
-}
-
-// serveWorkspace is the seam for workspace mode: it receives the validated
-// config. The server itself is not built yet, so it refuses to start.
-func serveWorkspace(cfg webfront.Config, e env) int {
-	fmt.Fprintf(e.stderr, "bench-web: workspace %s: workspace mode is not served yet\n", cfg.Workspace)
-	return 1
 }

@@ -38,11 +38,17 @@ var (
 	apiShape = regexp.MustCompile(`^/api/k/([^/]+)/(now|changes|diff|tree|file|timeline|logs)(?:/([a-f0-9]{32}))?$`)
 )
 
-// app serves the pages and /api/* behind requireSession.
+// app serves the pages and /api/* behind requireSession. In workspace mode
+// /h/<host>/… and /api/h/<host>/… are the standalone paths on that host.
 func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 	v, _ := viewerFrom(r.Context())
-	if strings.HasPrefix(r.URL.Path, "/api/") {
-		s.api(w, r, v)
+	p, prefix := r.URL.Path, ""
+	if host, rest := hostPath(p); s.front != nil && host != "" {
+		r = r.WithContext(WithHost(r.Context(), host))
+		p, prefix = rest, "/h/"+host
+	}
+	if strings.HasPrefix(p, "/api/") {
+		s.api(w, r, v, p)
 		return
 	}
 	if !allow(w, r, http.MethodGet, http.MethodHead) {
@@ -52,24 +58,87 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 		s.index(w, http.StatusOK)
 		return
 	}
-	m := pageShape.FindStringSubmatch(r.URL.Path)
+	m := pageShape.FindStringSubmatch(p)
 	if m == nil {
 		notFound(w, r)
 		return
 	}
+	if s.front != nil && prefix == "" {
+		s.search(w, r, v, m[1])
+		return
+	}
 	switch _, status := s.resolve(r.Context(), v, m[1]); {
 	case status == statusSignIn:
-		s.reauth(w, r, false, returnFor(r))
+		s.reauth(w, r, false, s.returnFor(r))
 	case status == http.StatusUnauthorized:
 		s.sessionEnded(w, r, v)
 	case status != http.StatusOK:
 		s.index(w, status)
 	case m[2] == "":
-		w.Header().Set("Location", "/k/"+m[1]+"/changes")
+		w.Header().Set("Location", prefix+"/k/"+m[1]+"/changes")
 		w.WriteHeader(http.StatusFound)
 	default:
 		s.index(w, http.StatusOK)
 	}
+}
+
+// hostPath splits /h/<host>/rest into host and /rest, and /api/h/<host>/rest
+// into host and /api/rest; any other path has no host.
+func hostPath(p string) (string, string) {
+	api := strings.HasPrefix(p, "/api/h/")
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(p, "/api"), "/h/")
+	host, tail, found := strings.Cut(rest, "/")
+	if !ok || !found || host == "" {
+		return "", p
+	}
+	if api {
+		return host, "/api/" + tail
+	}
+	return host, "/" + tail
+}
+
+// search is workspace mode's /k/<key>…: a 302 to the same page on the first
+// host, in config order, whose inventory for the viewer holds key, else the
+// no-access page, the same reply whether no host has key or none lets the
+// viewer see it. A host that cannot be read is skipped.
+func (s *Server) search(w http.ResponseWriter, r *http.Request, v Viewer, key string) {
+	host, err := "", error(nil)
+	if benchKeyShape.MatchString(key) {
+		host, err = s.front.Find(r.Context(), v.Handle, key)
+	}
+	switch {
+	case errors.Is(err, ErrSignInAgain):
+		s.signInAgain(w, r, v)
+	case host == "":
+		s.index(w, http.StatusNotFound)
+	default:
+		to := "/h/" + host + r.URL.EscapedPath()
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusFound)
+	}
+}
+
+// benches is workspace mode's /api/benches: every host's inventory, merged.
+func (s *Server) benches(w http.ResponseWriter, r *http.Request, v Viewer) {
+	reply, err := s.front.Benches(r.Context(), v.Handle)
+	switch {
+	case errors.Is(err, ErrSignInAgain):
+		s.signInAgain(w, r, v)
+	case err != nil:
+		s.refusal(w, v, http.StatusBadGateway)
+	default:
+		writeReply(w, http.StatusOK, reply)
+	}
+}
+
+// signInAgain answers ErrSignInAgain: the session stays and its quiet
+// re-sign-in is due now.
+func (s *Server) signInAgain(w http.ResponseWriter, r *http.Request, v Viewer) {
+	s.signins.lapse(v.Handle, s.now())
+	s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), s.returnFor(r))
 }
 
 // index is the page app's one HTML file. A bench the viewer cannot see is
@@ -89,26 +158,30 @@ func (s *Server) index(w http.ResponseWriter, status int) {
 	w.Write(raw)
 }
 
-// api answers one GET with one observation of benchd's.
-func (s *Server) api(w http.ResponseWriter, r *http.Request, v Viewer) {
+// api answers one GET at p with one observation of benchd's.
+func (s *Server) api(w http.ResponseWriter, r *http.Request, v Viewer, p string) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method_not_allowed"})
 		return
 	}
 	q := r.URL.Query()
-	switch p := r.URL.Path; p {
+	switch p {
 	case "/api/me":
 		writeJSON(w, http.StatusOK, map[string]string{"principal": v.Principal})
 		return
 	case "/api/benches":
+		if s.front != nil && HostOf(r.Context()) == "" {
+			s.benches(w, r, v)
+			return
+		}
 		s.relayObservation(w, r, v, webproto.Observation{Operation: webproto.OpInventory, Cursor: q.Get("cursor"), Snapshot: q.Get("snapshot")})
 		return
 	case "/api/host":
 		s.relayObservation(w, r, v, webproto.Observation{Operation: webproto.OpHost})
 		return
 	}
-	m := apiShape.FindStringSubmatch(r.URL.Path)
+	m := apiShape.FindStringSubmatch(p)
 	if m == nil || m[3] != "" && m[2] != "logs" {
 		notFound(w, r)
 		return
@@ -120,7 +193,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, v Viewer) {
 		s.sessionEnded(w, r, v)
 		return
 	case statusSignIn:
-		s.reauth(w, r, true, returnFor(r))
+		s.reauth(w, r, true, s.returnFor(r))
 		return
 	default:
 		s.refusal(w, v, status)
@@ -192,7 +265,7 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 	}
 	_, reply, status, code := s.observe(r.Context(), v, o, raw)
 	if status == statusSignIn {
-		s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), returnFor(r))
+		s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), s.returnFor(r))
 		return
 	}
 	switch code {
@@ -220,7 +293,7 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 func (s *Server) sessionEnded(w http.ResponseWriter, r *http.Request, v Viewer) {
 	s.signins.forget(v.Handle)
 	setCookie(w, sessionCookie, "", -1, http.SameSiteLaxMode)
-	s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), returnFor(r))
+	s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), s.returnFor(r))
 }
 
 // refusal is the no-access reply (404), the same bytes for a bench that
@@ -244,6 +317,10 @@ func writeReply(w http.ResponseWriter, status int, reply []byte) {
 // or unavailable with a nil reply when benchd is unreachable or answered
 // off the contract (status statusSignIn for ErrSignInAgain).
 func (s *Server) observe(ctx context.Context, v Viewer, o webproto.Observation, raw []byte) (webproto.Observed, []byte, int, string) {
+	if s.front != nil && !s.front.Known(HostOf(ctx)) {
+		// No host, or one not in the config: no access, nothing sent.
+		return webproto.Observed{}, nil, http.StatusNotFound, webproto.CodeNotFound
+	}
 	status, reply, err := s.relay.Do(ctx, http.MethodPost, "/v2/web/observe", v.Handle, raw)
 	if errors.Is(err, ErrSignInAgain) {
 		s.signins.lapse(v.Handle, s.now())

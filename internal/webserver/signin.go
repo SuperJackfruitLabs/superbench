@@ -270,7 +270,7 @@ func setCookie(w http.ResponseWriter, name, value string, maxAge int, same http.
 func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api := strings.HasPrefix(r.URL.Path, "/api/")
-		back := returnFor(r)
+		back := s.returnFor(r)
 		now := s.now()
 		h := handle(r)
 		v, ok := s.signins.get(h, now)
@@ -302,14 +302,19 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request, api bool, back s
 
 var benchKey = regexp.MustCompile(`^/api/k/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/|$)`)
 
+var hostBenchKey = regexp.MustCompile(`^/api/h/([a-z0-9-]{1,40})/k/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/|$)`)
+
 // returnFor is where a sign-in started from r comes back to: the page
 // itself, or for an /api/ call the bench page it serves (else the list).
-func returnFor(r *http.Request) string {
+func (s *Server) returnFor(r *http.Request) string {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return safeReturn(r.URL.RequestURI())
 	}
 	if m := benchKey.FindStringSubmatch(r.URL.Path); m != nil {
 		return "/k/" + m[1]
+	}
+	if m := hostBenchKey.FindStringSubmatch(r.URL.Path); m != nil && s.front != nil {
+		return "/h/" + m[1] + "/k/" + m[2]
 	}
 	return "/"
 }

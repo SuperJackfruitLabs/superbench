@@ -179,3 +179,37 @@ exits 1; nothing is served.
 
 Host keys are pinned: a host presenting any other key is refused before the front sends it a
 request or a token, and the key is never trusted on first use.
+
+On start a workspace front prints `bench-web: workspace <name>: <n> hosts` and
+`bench-web: serving on <listen>`. It binds `listen` only, serves plain HTTP there and always takes
+the viewer's address from the proxy's `X-Forwarded-For`, as in proxy mode above.
+
+### Pages across hosts
+
+A viewer signs in once, with the workspace issuer; key links (`bench web-login`) stay per host, so
+a front has no `/key-login` (404) and its sign-in page gives no hint of one. Each host still
+verifies the viewer's ID token and applies its own grants: the front opens the viewer's session on
+a host the first time a page needs that host.
+
+| Path | What it serves |
+| --- | --- |
+| `/` | The bench list of every host, merged. |
+| `/h/<host>/k/<key>/…` | A bench page on that host, with a standalone host's tabs (`/changes`, `/timeline`, `/files/…`, `/logs/…`, `/terminal`). |
+| `/k/<key>/…` | Searches the hosts in config order and redirects (302) to the same page under `/h/<host>/` on the first host where the viewer sees that key. Otherwise it is the no-access page, the same whether no host has the key or none lets the viewer see it. |
+| `/api/benches` | Every host's bench list for the viewer, read in full (at most 20 pages of 100 per host): `{"benches": [{"host": "<host>", "bench": {…}}], "unreachable": ["<host>"], "observed_at": "…"}`. Rows are in config order, then in each host's own order; `bench` is the host's inventory item as it sent it. |
+| `/api/h/<host>/…` | The same reads as a standalone host's `/api/…` (`benches`, `host`, `k/<key>/…`), answered by that host. |
+
+A host name that is not in the config gets the no-access page (or a 404 `not_found` reply under
+`/api/`), and the front opens no connection for it. Host totals (`/api/h/<host>/host`) come from
+each host and appear only to viewers with that host's `host` grant. A bench read without a host,
+such as `/api/k/<key>/now` or `/api/host`, is `not_found`.
+
+### Unreachable hosts
+
+A host whose door cannot be reached, whose key does not match its pin, or that refuses the viewer's
+session or answers off the contract is listed in `unreachable`; the other hosts' benches show as
+usual and nothing else about that host is shown. The front reads all hosts at once, so a page load
+waits for one timeout at most (connect 5 s, request 10 s), and a host that just failed is not dialled
+again for 5 s, doubling to 60 s while it keeps failing. A host that comes back after the viewer's
+ID token was already sent to it needs a fresh token: the viewer's next page load does a quiet
+re-sign-in with the issuer, and the host opens again.

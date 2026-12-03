@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"net"
 	"net/netip"
 	"os/user"
 	"strings"
@@ -78,11 +79,28 @@ func TestWorkspaceMode(t *testing.T) {
 	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "bench-web: workspace config: public_url must be https://<hostname>") {
 		t.Fatalf("bad config: exit %d, %q", code, stderr.String())
 	}
-	// A valid config reaches the workspace seam, not standalone mode.
+	// A valid config is served in workspace mode, not standalone: it binds
+	// its loopback listen address (here one already taken, so the start
+	// fails at the bind and the test ends).
+	taken, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
 	stderr.Reset()
-	e.workspace = func() (webfront.Config, error) { return webfront.Config{Workspace: "acme"}, nil }
-	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "workspace acme") {
+	e.workspace = func() (webfront.Config, error) {
+		return webfront.Config{Workspace: "acme", PublicURL: "https://bench.example.com", Listen: netip.MustParseAddrPort(taken.Addr().String())}, nil
+	}
+	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "bench-web: workspace listen: ") {
 		t.Fatalf("good config: exit %d, %q", code, stderr.String())
+	}
+	// Workspace mode never binds off loopback.
+	stderr.Reset()
+	e.workspace = func() (webfront.Config, error) {
+		return webfront.Config{Workspace: "acme", Listen: netip.MustParseAddrPort("192.0.2.1:8080")}, nil
+	}
+	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "workspace listen must be a loopback ip:port") {
+		t.Fatalf("off loopback: exit %d, %q", code, stderr.String())
 	}
 	// A missing file is standalone, as today.
 	stderr.Reset()

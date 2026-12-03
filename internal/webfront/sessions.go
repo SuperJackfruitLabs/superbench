@@ -427,6 +427,12 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 	}
 	t, ok := v.claim(host.Name, s.now())
 	if !ok {
+		// A host the front can no longer open is unreachable while its
+		// door is (a config call carries no session or token); once it
+		// answers, the viewer signs in again.
+		if _, err := s.door.Do(ctx, host.Name, webproto.RelayRequest{Method: http.MethodPost, Path: pathConfig}); err != nil {
+			return "", err
+		}
 		return "", webserver.ErrSignInAgain
 	}
 	v.mu.Lock()

@@ -149,6 +149,8 @@ func (d *fakeDoor) Do(ctx context.Context, host string, r webproto.RelayRequest)
 		live[h] = principal
 		now := d.now()
 		return sessionReply(webproto.OperationSession, webproto.Session{Session: h, Principal: principal, ExpiresAt: now.Add(8 * time.Hour), GrantsUntil: now.Add(15 * time.Minute)}, ""), nil
+	case r.Path == "/v2/web/config":
+		return webproto.RelayReply{Status: 200, Body: []byte(`{}`)}, nil
 	case r.Path == "/v2/web/observe":
 		if _, ok := live[r.Session]; !ok {
 			return webproto.RelayReply{Status: 403, Body: []byte(`{"error":"forbidden"}`)}, nil

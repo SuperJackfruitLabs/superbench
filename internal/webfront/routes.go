@@ -1,0 +1,193 @@
+package webfront
+
+// Reads across hosts (decisions 1 and 2): the merged bench list and the
+// search behind /k/<key>. Each host's inventory is read for the viewer in
+// full (at most maxInventoryPages pages), all hosts at once, so a host that
+// cannot be reached costs one timeout per page load at most. A host that
+// cannot be read (a door error, a refused session, a refusal or a reply
+// off the contract) is listed unreachable and nothing else about it is
+// shown. Each host decides what the viewer sees there.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"sync"
+	"time"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webdoor"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
+)
+
+// maxInventoryPages bounds one host's inventory read, as bench-web bounds
+// a standalone host's (100 benches a page).
+const maxInventoryPages = 20
+
+var _ webserver.Front = (*Sessions)(nil)
+
+// Server is bench-web's config for c: the workspace's listener and public
+// URL, and the front's sessions over a pool of pinned connections to the
+// hosts' doors. The activation file is not read.
+func (c Config) Server() webserver.Config {
+	hosts := make([]webdoor.Host, len(c.Hosts))
+	for i, h := range c.Hosts {
+		hosts[i] = h.Host
+	}
+	return webserver.Config{Switches: activation.Switches{Web: true, WebAddress: c.Listen, WebPublicURL: c.PublicURL},
+		Relay: NewSessions(c, webdoor.New(c.Signer, hosts, nil), time.Now)}
+}
+
+// Known reports whether name is one of the workspace's hosts.
+func (s *Sessions) Known(name string) bool {
+	_, ok := s.byName[name]
+	return ok
+}
+
+// hostList is one host's inventory for a viewer: each bench as the host
+// sent it, with its key.
+type hostList struct {
+	ok         bool // false: unreachable
+	keys       []string
+	items      []json.RawMessage
+	observedAt time.Time
+}
+
+// inventories reads every host's inventory for the viewer at once, in
+// config order. A host needing a token the front cannot give makes it
+// webserver.ErrSignInAgain.
+func (s *Sessions) inventories(ctx context.Context, handle string) ([]hostList, error) {
+	out := make([]hostList, len(s.hosts))
+	errs := make([]error, len(s.hosts))
+	var wg sync.WaitGroup
+	for i, h := range s.hosts {
+		wg.Go(func() { out[i], errs[i] = s.inventory(ctx, handle, h.Name) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// inventory pages host's inventory for the viewer to its end.
+func (s *Sessions) inventory(ctx context.Context, handle, host string) (hostList, error) {
+	var l hostList
+	o := webproto.Observation{Operation: webproto.OpInventory}
+	for range maxInventoryPages {
+		raw, err := json.Marshal(o)
+		if err != nil {
+			return hostList{}, nil
+		}
+		r, err := s.observe(ctx, handle, host, raw)
+		if errors.Is(err, webserver.ErrSignInAgain) {
+			return hostList{}, err
+		}
+		if err != nil {
+			log.Printf("bench-web: host %s: %s", host, unreachable(err))
+			return hostList{}, nil
+		}
+		got, err := webproto.ParseReply(r.Body, r.Status, o)
+		var page struct {
+			Result struct {
+				Items []json.RawMessage `json:"items"`
+			} `json:"result"`
+		}
+		if err == nil {
+			err = json.Unmarshal(r.Body, &page)
+		}
+		list, ok := got.Result.(*webproto.InventoryResult)
+		if err != nil || !ok || len(list.Items) != len(page.Result.Items) {
+			log.Printf("bench-web: host %s: inventory refused or off the contract", host)
+			return hostList{}, nil
+		}
+		if l.observedAt.IsZero() {
+			l.observedAt = got.ObservedAt.Time
+		}
+		for i, item := range list.Items {
+			l.keys, l.items = append(l.keys, item.Key), append(l.items, page.Result.Items[i])
+		}
+		if list.Complete || list.NextCursor == "" {
+			break
+		}
+		o.Cursor, o.Snapshot = list.NextCursor, got.Snapshot
+	}
+	l.ok = true
+	return l, nil
+}
+
+// unreachable names a host's failure by its class only.
+func unreachable(err error) string {
+	switch {
+	case errors.Is(err, webdoor.ErrHostKey):
+		return "host key does not match its pin"
+	case errors.Is(err, ErrHostRefused):
+		return "refused the session"
+	}
+	return "unreachable"
+}
+
+// Find is the first host, in config order, whose inventory for the viewer
+// holds key; "" when none does or none could be read.
+func (s *Sessions) Find(ctx context.Context, handle, key string) (string, error) {
+	lists, err := s.inventories(ctx, handle)
+	if err != nil {
+		return "", err
+	}
+	for i, l := range lists {
+		for _, k := range l.keys {
+			if k == key {
+				return s.hosts[i].Name, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// Row is one bench of the merged list: the host it is on and the bench as
+// that host's inventory sent it.
+type Row struct {
+	Host  string          `json:"host"`
+	Bench json.RawMessage `json:"bench"`
+}
+
+// Merged is the reply to /api/benches in workspace mode: the benches of
+// every host the viewer could be read on, in config order and then each
+// host's own order, and the hosts that could not be read. ObservedAt is
+// the earliest host's observation time, absent when no host was read.
+type Merged struct {
+	Benches     []Row    `json:"benches"`
+	Unreachable []string `json:"unreachable"`
+	ObservedAt  string   `json:"observed_at,omitempty"`
+}
+
+// Benches is the merged bench list for the viewer (Merged, as JSON).
+func (s *Sessions) Benches(ctx context.Context, handle string) ([]byte, error) {
+	lists, err := s.inventories(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	m := Merged{Benches: []Row{}, Unreachable: []string{}}
+	var at time.Time
+	for i, l := range lists {
+		name := s.hosts[i].Name
+		if !l.ok {
+			m.Unreachable = append(m.Unreachable, name)
+			continue
+		}
+		for _, item := range l.items {
+			m.Benches = append(m.Benches, Row{Host: name, Bench: item})
+		}
+		if at.IsZero() || l.observedAt.Before(at) {
+			at = l.observedAt
+		}
+	}
+	if !at.IsZero() {
+		m.ObservedAt = webproto.Stamp(at)
+	}
+	return json.Marshal(m)
+}
