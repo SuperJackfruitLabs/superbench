@@ -2,6 +2,7 @@ package benchhistory
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -93,16 +94,20 @@ func TestUpgrade33MarksExistingBenches(t *testing.T) {
 }
 
 func TestUpgrade33RefusesExistingTable(t *testing.T) {
-	db := database(t, map[string]string{"a": `{"Key":"a"}`})
-	if _, err := db.Exec("CREATE TABLE bench_events(id INTEGER PRIMARY KEY)"); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = Upgrade33(tx, "2026-12-03T00:00:00Z"); err == nil {
-		t.Fatal("upgrade adopted an existing bench_events table")
+	for _, table := range []string{"bench_events", "bench_event_trims"} {
+		t.Run(table, func(t *testing.T) {
+			db := database(t, map[string]string{"a": `{"Key":"a"}`})
+			if _, err := db.Exec("CREATE TABLE " + table + "(id INTEGER PRIMARY KEY)"); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err = Upgrade33(tx, "2026-12-03T00:00:00Z"); !errors.Is(err, ErrExists) {
+				t.Fatalf("upgrade over an existing %s: %v", table, err)
+			}
+		})
 	}
 }
