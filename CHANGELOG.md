@@ -6,6 +6,15 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: a host can serve a workspace front. The remote policy's `keys` list takes `{"kind": "relay",
+  "name", "public_key"}` entries (ed25519 only, no principal or grants, at most 32), an issuer's
+  `web_client_ids` list (the host's own page first; the single `web_client_id` still works) lets
+  fronts sign people in, and the activation switch `web_relay` accepts relay connections on the
+  fleet listener only. A relay opens only the web subsystem (2 connections per key, 4 in all),
+  each web session belongs to the path that opened it, sign-in limits are kept per front, and a
+  reload closes a relay the list dropped. Relay connections are audited in
+  `remote_relay_connections` and web sessions record their opener. State schema 35. Upgrade the
+  host before adding a relay entry: an older `benchd` refuses the policy.
 - New: browser sign-in and read-only pages in `bench-web`. Signing in is the OpenID Connect code
   flow with PKCE and a nonce against a configured issuer; shortly before an issuer's grants lapse,
   `bench-web` signs the viewer in again quietly (`prompt=none`). A `bench web-login` key link opens

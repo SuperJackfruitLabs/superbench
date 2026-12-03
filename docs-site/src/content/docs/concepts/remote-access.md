@@ -645,6 +645,108 @@ under the key list or under operator grants are untouched.
   rule's `match` names it. Whoever can write the policy file, or controls the issuer's signing keys,
   decides who gets in.
 
+## Workspace fronts
+
+A workspace front is a web service that serves SuperBench web for many hosts at once. It does not
+reach a host through the host's socket: it holds one ed25519 key, the host lists that key as a
+**relay**, and the front opens long-lived SSH connections to the host's fleet listener. A relay
+carries web requests only; it is not a person, holds no grant and cannot ask for a certificate.
+It stays off until the host turns on `web_relay` and lists the relay in the remote policy.
+
+### The relay entry
+
+A relay is an entry of the `keys` array with `"kind": "relay"`:
+
+```json
+{
+  "version": "superbench.remote-policy.v1",
+  "coordinators": [],
+  "keys": [
+    {"kind": "relay", "name": "front-1", "public_key": "ssh-ed25519 AAAA... front"}
+  ]
+}
+```
+
+- `name` and `public_key` are required, and nothing else. A `principal` or `grants` field refuses
+  the whole file: a relay names no principal and holds no grant.
+- `name` follows the key-list rule: lowercase letters, digits and `-`, starting with a letter, up
+  to 32 characters, unique among relays. The key must be `ssh-ed25519`, and may appear once in the
+  whole list, as a relay or as an operator key.
+- At most 32 relays, counted apart from the 128 ordinary keys.
+- Relays are not in the `remote-policy show` readout. Read the file to see them.
+- A refused file keeps the policy that is running, as for any other entry. A `benchd` that predates
+  relays refuses a file holding a relay entry, so upgrade the host before adding one.
+
+### `web_client_ids`
+
+A front signs people in with the same issuers as the host's own web page, under its own OIDC
+client. An issuer's web sign-in fields are `web_client_ids` (1 to 8 client ids),
+`authorization_endpoint` and `token_endpoint`, all given or all absent:
+
+```json
+{"name": "idp", "issuer": "https://id.example.com", "audience": "https://h-0f3a9c.hosts.example",
+ "jwks_uri": "https://id.example.com/keys",
+ "web_client_ids": ["host-page", "front-1"],
+ "authorization_endpoint": "https://id.example.com/authorize",
+ "token_endpoint": "https://id.example.com/token",
+ "rules": []}
+```
+
+- List **the host's own page first**. The host reports the first id to its own `bench-web` as its
+  client id; the others are for fronts. Order matters, so keep it when you edit the list.
+- A web ID token is accepted when its `aud` equals or contains any listed id (extra audience
+  values are tolerated) and does not also hold the issuer's `audience`: a token for the SSH door is
+  not a token for the web, and the reverse.
+- The older single `web_client_id` is still accepted and means a one-element list. Giving both
+  fields refuses the file. Ids must be distinct and differ from `audience`.
+
+### Turning it on
+
+`web_relay` is an activation-file switch. It needs `remote_access`, `remote_watchers`,
+`remote_keys` and `remote_oidc`, and it needs neither `web` nor a web address: a host can serve a
+front without serving a page of its own. With `web` also on, the host serves both.
+
+```json
+"web_relay": true
+```
+
+With `web_relay` off, a relay key is treated exactly like any unlisted key. With `web` off and
+`web_relay` on, the socket's `/v2/web/*` routes answer 403 to every caller, and only relays reach
+the web.
+
+### How a front connects
+
+- **Fleet listener only.** A relay key is accepted on the fleet (tailnet) listener and never on
+  the public listener. A front outside the tailnet cannot connect.
+- The front connects as the user `credential` with its relay key and may open only the
+  `superbench-web` subsystem. Commands, shells, SFTP and forwarding are refused.
+- Caps: 2 connections per relay key and 4 relay connections on the host (they count inside the
+  door's own connection limit), and 16 concurrent channels per connection. A relay that holds idle
+  connections keeps those slots until it closes them, so a stuck front can use up only its own two,
+  and no more than four slots in all. A request must arrive whole within 10 seconds of its
+  channel opening.
+- The host sends a keepalive every 30 seconds and closes the connection after three unanswered.
+- **Revocation.** `remote-policy reload` applies a changed list. A connection whose relay entry
+  was removed or whose key changed is closed within a second, and its audit row ends `revoked`.
+  The front reconnects only if its key is still listed.
+
+### What a front cannot do
+
+A web session belongs to the path that opened it. A session handle opened through one front is
+refused (`forbidden`) through any other front or through the socket, and the reverse. Sign-in
+limits are kept per path: each front and the socket have their own per-source tables, and a front
+that relays more than 100 failed sign-ins in 10 minutes has its sign-ins answered 503 for the next
+10 minutes, without touching the others. A busy front with many mistyped sign-ins can reach that
+cap.
+
+### Audit
+
+Each relay connection writes one row to `remote_relay_connections`: the relay's name, its key's
+fingerprint, the source address, start and end, the channels it opened and the end reason
+(`closed`, `revoked`, `restart` or `limit`). No key, token, handle or request content is kept. The
+rows are pruned at the same 10,000-row bound as the other audit tables. Each web session row
+(`remote_web_sessions`) records its opener in `via`: `socket` or `relay:<name>`.
+
 ## Public listener
 
 A second listener, off by default, for callers that are not on the fleet network. Set

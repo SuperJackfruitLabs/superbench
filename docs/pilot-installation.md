@@ -634,9 +634,9 @@ start.
 
 **Rollback across schemas 35 and 34.** After `bench migrate` or the first start on schema 35, v0.0.9
 refuses the state with `unsupported state schema 35 (expected 33)`. Before the rollback, remove what
-v0.0.9 refuses as unknown: any `web*` key from `/etc/superbench/activation.json`, and from
-`/etc/superbench/remote-policy.json` any `web` block and any `web_client_id`,
-`authorization_endpoint` or `token_endpoint` field, and any `host` grant. If you turned web on,
+v0.0.9 refuses as unknown: any `web*` key (including `web_relay`) from `/etc/superbench/activation.json`, and from
+`/etc/superbench/remote-policy.json` any `web` block, any `web_client_id` or `web_client_ids`,
+`authorization_endpoint` or `token_endpoint` field, any `"kind": "relay"` key and any `host` grant. If you turned web on,
 stop and disable it first: `systemctl disable --now superbench-web.service`. Then, with the unit
 stopped, as the service account, take schema 35 down to 34 first:
 
@@ -1350,6 +1350,45 @@ viewers on public addresses sign in with an issuer.
 To turn web off, `systemctl disable --now superbench-web.service` and set `web` to `false` (and
 remove the other `web_*` settings) before restarting benchd; then run the installer with
 `--web-capability` again to remove the port drop-in.
+
+### Adding a host to a workspace front
+
+A workspace front reaches the host over the tailnet with its own key; see
+the "Workspace fronts" section of the remote access page in the docs site. The host needs no `bench-web` of
+its own for this.
+
+**Order.** Upgrade the host first, to a build that knows relays, and only then add the relay
+entry. An older `benchd` refuses a policy file holding a `"kind": "relay"` entry and keeps the
+policy that is running, and an older start on a file that holds one cannot use it. The same goes for
+`web_client_ids`: write it only after the upgrade.
+
+1. Upgrade the host as above, migrate to schema 35 and start it. Check `bench doctor`.
+2. Get the front's public key (one `ssh-ed25519` line) and the front's OIDC client id from whoever
+   runs the front.
+3. In `/etc/superbench/remote-policy.json` add the relay to `keys`:
+
+   ```json
+   {"kind": "relay", "name": "front-1", "public_key": "ssh-ed25519 AAAA... front"}
+   ```
+
+   and, for each issuer that signs people in at the front, list the client ids with the host's
+   own page first: `"web_client_ids": ["<host page id>", "<front id>"]` (an issuer with only a
+   `web_client_id` keeps working; replace it with the list). A host with no page of its own and no
+   web issuer fields needs no change here beyond the relay entry, but the front can sign people in
+   only through issuers that carry `web_client_ids`, `authorization_endpoint` and `token_endpoint`.
+4. In `/etc/superbench/activation.json` set `"web_relay": true`. It needs `remote_access`,
+   `remote_watchers`, `remote_keys` and `remote_oidc`; it needs no `web` setting. A relay is
+   accepted on the fleet listener only, so the front must be on the tailnet.
+5. With the unit stopped, edit both files, then `systemctl start superbench.service`. A host that
+   already runs with the switches on can apply a changed policy file with
+   `bench workspace remote-policy --socket /run/superbench/benchd.sock reload`; the switch itself
+   needs the restart.
+6. Add the host's address and host key fingerprint to the front, and confirm the front lists it.
+   The connection is recorded in the `remote_relay_connections` table (`remote-status` does not
+   list it).
+
+To remove a front, delete its relay entry and reload: its connections close within a second. To
+turn the path off, set `web_relay` to `false` and restart.
 
 ## 2. Configure the AgentPod Node
 
