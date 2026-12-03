@@ -5,7 +5,7 @@
   import { Button, Segmented } from '@superjackfruitlabs/vibekit-ui';
   import { untrack } from 'svelte';
   import { observe, Refused, type Diff, type DiffFile } from '../lib/api';
-  import { base64, text } from '../lib/format';
+  import { base64, pieces } from '../lib/format';
 
   type Compare = 'worktree_base' | 'checkpoint_base' | 'worktree_checkpoint';
   let { key, snapshot, checkpoint }: { key: string; snapshot: string; checkpoint?: string } = $props();
@@ -14,7 +14,9 @@
   let next = $state('');
   let failed = $state('');
   let open = $state<DiffFile | null>(null);
-  let lines = $state<string[]>([]);
+  let diff = $state('');
+  const lines = $derived(diff ? diff.split('\n') : []);
+  let opened = 0; // the open diff: a read for an earlier one stops
   let note = $state('');
 
   const base = $derived(compare === 'worktree_base' ? undefined : checkpoint);
@@ -37,27 +39,34 @@
     void compare;
     untrack(() => {
       open = null;
+      opened++;
       files = null;
       list();
     });
   });
 
-  async function show(f: DiffFile, cursor?: string) {
+  async function show(f: DiffFile) {
+    const token = ++opened;
     open = f;
-    if (!cursor) lines = [];
+    diff = '';
     note = '';
     if (f.hidden) return void (note = 'Hidden: this path matches the host\'s secret patterns, so its contents are not shown.');
     if (f.binary) return void (note = 'Binary file: its contents are not shown.');
     if (f.too_large) return void (note = 'This change is too large to show here.');
+    const stream = pieces();
+    let cursor: string | undefined;
     try {
-      const r = await observe<Diff>(`k/${k}/diff`, { operation: 'diff', key, snapshot, member: f.repository, path: f.path, compare, base_checkpoint: base, cursor },
-        { member: f.repository, path: f.path, compare, checkpoint: base, cursor, snapshot });
-      const t = text(base64(r.result.data_base64));
-      if (t === null) return void (note = 'Binary file: its contents are not shown.');
-      lines = [...lines, ...t.split('\n')];
-      if (r.result.next_cursor) await show(f, r.result.next_cursor);
-      else if (r.result.truncated) note = 'This diff is over the size limit; the rest is not shown.';
+      do {
+        const r = await observe<Diff>(`k/${k}/diff`, { operation: 'diff', key, snapshot, member: f.repository, path: f.path, compare, base_checkpoint: base, cursor },
+          { member: f.repository, path: f.path, compare, checkpoint: base, cursor, snapshot });
+        if (token !== opened) return;
+        cursor = r.result.next_cursor;
+        diff += stream.push(base64(r.result.data_base64), !cursor);
+        if (stream.binary) return void (note = diff ? 'Binary content from here on: the rest is not shown.' : 'Binary file: its contents are not shown.');
+        if (!cursor && r.result.truncated) note = 'This diff is over the size limit; the rest is not shown.';
+      } while (cursor);
     } catch (e) {
+      if (token !== opened) return;
       note = e instanceof Refused && e.code === 'content_unavailable' ? 'Contents not available.' : 'This diff is not available right now.';
     }
   }

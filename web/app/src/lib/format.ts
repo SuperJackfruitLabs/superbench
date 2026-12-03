@@ -36,6 +36,35 @@ export function base64(data: string | undefined): Uint8Array {
   }
 }
 
+/**
+ * Text from the consecutive pieces of one byte stream: a character split
+ * between two pieces decodes whole. The text ends at the first NUL byte:
+ * from there on the stream is binary and push returns no more.
+ */
+export function pieces() {
+  const decoder = new TextDecoder('utf-8');
+  let binary = false;
+  return {
+    push(raw: Uint8Array, last: boolean): string {
+      if (binary) return '';
+      const nul = raw.indexOf(0);
+      if (nul < 0) return decoder.decode(raw, { stream: !last });
+      binary = true;
+      return decoder.decode(raw.subarray(0, nul));
+    },
+    get binary() {
+      return binary;
+    },
+  };
+}
+
+export function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
 /** Bytes as text; a NUL byte means binary (null). */
 export function text(raw: Uint8Array): string | null {
   if (raw.includes(0)) return null;

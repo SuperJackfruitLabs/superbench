@@ -11,9 +11,19 @@
 
   let { key }: { key: string } = $props();
   let first = $state<Timeline | null>(null);
-  let older = $state<TimelineItem[]>([]);
+  let rows = $state<TimelineItem[]>([]);
+  // The oldest page read so far: its cursor and the snapshot it came with.
   let cursor = $state('');
   let snapshot = '';
+  let paged = false; // an Earlier page has been read
+
+  // One row's identity, so a poll's newest page and the pages read before it
+  // join without repeating a row.
+  const id = (i: TimelineItem) => (i.source === 'history' ? `h${i.id}` : `${i.source}:${i.run_id ?? ''}:${i.at}`);
+  function join(newer: TimelineItem[], known: TimelineItem[]) {
+    const seen = new Set(newer.map(id));
+    return [...newer, ...known.filter((i) => !seen.has(id(i)))];
+  }
   let failed = $state('');
   let show = $state<Record<string, boolean>>({ checkpoints: true, handoffs: true, setup: true, watching: false });
   const path = $derived(`k/${encodeURIComponent(key)}/timeline`);
@@ -22,8 +32,11 @@
     try {
       const r = await observe<Timeline>(path, { operation: 'timeline', key });
       first = r.result;
-      snapshot = r.snapshot;
-      if (!older.length) cursor = r.result.next_cursor ?? '';
+      rows = join(r.result.items, rows);
+      if (!paged) {
+        cursor = r.result.next_cursor ?? '';
+        snapshot = r.snapshot;
+      }
       failed = '';
     } catch (e) {
       failed = e instanceof Refused ? e.code : 'unavailable';
@@ -33,8 +46,10 @@
   async function earlier() {
     try {
       const r = await observe<Timeline>(path, { operation: 'timeline', key, cursor, snapshot }, { before: cursor, snapshot });
-      older = [...older, ...r.result.items];
+      rows = join(rows, r.result.items);
+      paged = true;
       cursor = r.result.next_cursor ?? '';
+      snapshot = r.snapshot;
     } catch (e) {
       failed = e instanceof Refused ? e.code : 'unavailable';
     }
@@ -42,7 +57,7 @@
 
   onMount(() => poll(load));
 
-  const all = $derived([...(first?.items ?? []), ...older]);
+  const all = $derived(rows);
   const counts = $derived(all.reduce<Record<string, number>>((c, i) => ((c[category(i)] = (c[category(i)] ?? 0) + 1), c), {}));
   const shown = $derived(all.filter((i) => show[category(i) as Category] !== false));
   const filters: [string, string][] = [['checkpoints', 'Checkpoints'], ['handoffs', 'Handoffs'], ['setup', 'Setup'], ['watching', 'People watching']];

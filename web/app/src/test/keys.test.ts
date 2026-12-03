@@ -25,6 +25,15 @@ test('TestKeyboardShortcuts', async () => {
   press('2', {}, document.createElement('input'));
   expect(seen).toEqual(['tab 1', 'tab 2', 'tab 3', 'tab 4', 'tab 5', 'benches', 'copy']);
 
+  // While a dialog (Appearance) is open, its keys are its own.
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.append(dialog);
+  const open = keyHandler({ tab: (n) => seen.push(`tab ${n}`), benches: () => seen.push('benches'), copy: () => seen.push('copy') });
+  for (const k of ['1', 'y', 'g', 'b']) open(new KeyboardEvent('keydown', { key: k, cancelable: true }));
+  dialog.remove();
+  expect(seen).toHaveLength(7);
+
   // In the page: 2 opens the timeline, g b the bench list, y copies the grant command.
   serve({
     me: () => [200, { principal: 'ada' }],

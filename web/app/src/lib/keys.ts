@@ -7,10 +7,14 @@ export interface KeyActions {
   copy(): void;
 }
 
-export function keyHandler(actions: KeyActions, now = () => Date.now()) {
+/** A dialog (Appearance) is open: its keys are its own. */
+export const dialogOpen = (root: ParentNode = document) =>
+  root.querySelector('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]') !== null;
+
+export function keyHandler(actions: KeyActions, now = () => Date.now(), blocked = () => dialogOpen()) {
   let g: number | null = null;
   return (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || blocked()) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? ''))) return;
     if (e.key === 'g') {

@@ -4,7 +4,7 @@
   import { Button } from '@superjackfruitlabs/vibekit-ui';
   import { untrack } from 'svelte';
   import { observe, Refused, type LogChunk, type Timeline, type TimelineItem } from '../lib/api';
-  import { ago, base64, size, text } from '../lib/format';
+  import { ago, base64, concat, size } from '../lib/format';
   import { benchHref } from '../lib/route';
 
   let { key, snapshot, run }: { key: string; snapshot: string; run: string } = $props();
@@ -18,6 +18,25 @@
   let total = $state(0);
   let info = $state<LogChunk | null>(null);
   let note = $state('');
+  let ended = $state(false); // earlier output is binary: no more is read
+  // The shown bytes, from offset `from` to the tail. They are decoded
+  // whole each time, so a character split between pieces reads right.
+  let shown = new Uint8Array();
+  const decoder = new TextDecoder('utf-8');
+
+  // keep adds bytes before what is shown, up to their last NUL: output
+  // before a NUL is binary and stays unshown.
+  function keep(raw: Uint8Array, at: number) {
+    const nul = raw.lastIndexOf(0);
+    if (nul >= 0) {
+      ended = true;
+      note = 'Earlier output holds binary data; it is not shown.';
+    }
+    const part = raw.subarray(nul + 1);
+    shown = concat(part, shown);
+    from = at + nul + 1;
+    body = decoder.decode(shown);
+  }
 
   $effect(() => {
     untrack(async () => {
@@ -41,16 +60,16 @@
     body = '';
     note = '';
     info = null;
+    ended = false;
+    shown = new Uint8Array();
     if (!id) return;
     try {
       let c = await chunk(0);
       total = c.observed_bytes;
       if (total > CHUNK) c = await chunk(total - CHUNK);
+      if (id !== run) return; // another log was opened meanwhile
       info = c;
-      from = c.offset;
-      const t = text(base64(c.data_base64));
-      if (t === null) note = 'This log holds binary output; it is not shown.';
-      else body = t;
+      keep(base64(c.data_base64), c.offset);
       if (c.capture === 'absent' || c.capture === 'collected') note = 'No saved output for this run.';
     } catch (e) {
       note = e instanceof Refused && e.code === 'content_unavailable' ? 'This log is not available.' : 'This log is not available right now.';
@@ -59,12 +78,11 @@
 
   async function earlier() {
     const offset = Math.max(0, from - CHUNK);
+    const id = run;
     try {
       const c = await chunk(offset);
-      const t = text(base64(c.data_base64).subarray(0, from - offset));
-      if (t === null) return;
-      body = t + body;
-      from = offset;
+      if (id !== run) return;
+      keep(base64(c.data_base64).subarray(0, from - offset), offset);
     } catch {
       note = 'Earlier output is not available right now.';
     }
@@ -105,9 +123,9 @@
         {#if info}<span class="sb-meta">{info.capture} · {size(total)}{info.capture_complete ? '' : ' so far'}</span>{/if}
       </div>
       {#if note}<p class="sb-note">{note}</p>{/if}
-      {#if from > 0 && total - from < MAX_SHOWN}
+      {#if from > 0 && !ended && total - from < MAX_SHOWN}
         <div class="sb-note"><Button variant="secondary" size="sm" onclick={earlier}>Earlier output</Button></div>
-      {:else if from > 0}
+      {:else if from > 0 && !ended}
         <p class="sb-note">Only the last 1 MB is shown.</p>
       {/if}
       <div class="sb-lines">{#each body.split('\n') as line, n (n)}<div>{line}</div>{/each}</div>

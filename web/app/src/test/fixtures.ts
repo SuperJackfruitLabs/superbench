@@ -8,7 +8,7 @@ export const BENCH = '0123456789abcdef0123456789abcdef';
 export const SNAP = 'a'.repeat(64);
 
 type Answer = [number, unknown];
-export type Routes = Record<string, (q: URLSearchParams) => Answer>;
+export type Routes = Record<string, (q: URLSearchParams) => Answer | Promise<Answer>>;
 
 export function ok(operation: string, result: unknown, snapshot = SNAP): Answer {
   return [200, { version: 'superbench.observation.v1', operation, ok: true, snapshot,
@@ -17,8 +17,8 @@ export function ok(operation: string, result: unknown, snapshot = SNAP): Answer 
 
 export const noAccess = (principal = 'ada'): Answer => [404, { error: 'not_found', principal }];
 
-export function content(text: string) {
-  const raw = Buffer.from(text, 'utf8');
+export function content(text: string | Uint8Array) {
+  const raw = typeof text === 'string' ? Buffer.from(text, 'utf8') : Buffer.from(text);
   return { data_base64: raw.toString('base64'), content_sha256: createHash('sha256').update(raw).digest('hex') };
 }
 
@@ -41,7 +41,7 @@ export function serve(routes: Routes) {
     const path = u.pathname.replace(/^\/api\//, '');
     calls.push(path + u.search);
     const route = routes[path];
-    const [status, body] = route ? route(u.searchParams) : [404, { error: 'not_found', principal: 'ada' }];
+    const [status, body] = route ? await route(u.searchParams) : [404, { error: 'not_found', principal: 'ada' }];
     return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetcher);

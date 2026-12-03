@@ -5,7 +5,7 @@
   import { Button } from '@superjackfruitlabs/vibekit-ui';
   import { untrack } from 'svelte';
   import { observe, Refused, type FileChunk, type TreeEntry } from '../lib/api';
-  import { base64, size, text } from '../lib/format';
+  import { base64, pieces, size } from '../lib/format';
   import { benchHref } from '../lib/route';
 
   let { key, snapshot, members, rest }: { key: string; snapshot: string; members: string[]; rest: string[] } = $props();
@@ -23,6 +23,8 @@
   let read = $state(0);
   let total = $state(0);
   let note = $state('');
+  let stopped = $state(false);
+  let stream = pieces();
 
   async function list(path: string) {
     if (dirs[path]) return dirs[path];
@@ -40,19 +42,32 @@
     return entries;
   }
 
+  // Reads one 64 KiB piece; the pieces decode as one stream. A NUL ends
+  // the text: a first piece with one is a binary file, a later one keeps
+  // what is shown and stops there.
   async function readFile(path: string, offset = 0) {
+    if (!offset) {
+      stream = pieces();
+      stopped = false;
+    }
     try {
       const r = await observe<FileChunk>(`k/${k}/file`, { operation: 'file', key, snapshot, member, path, offset, length: 65536 },
         { member, path, offset: offset || undefined, snapshot });
-      const t = text(base64(r.result.data_base64));
+      if (path !== file) return; // another file was opened meanwhile
+      const raw = base64(r.result.data_base64);
       total = r.result.total_bytes;
-      if (t === null) {
+      read = offset + raw.length;
+      const t = stream.push(raw, read >= total);
+      if (stream.binary && !offset && !t) {
         body = null;
         note = `Binary file, ${size(total)}: its contents are not shown.`;
         return;
       }
       body = (offset ? (body ?? '') : '') + t;
-      read = offset + base64(r.result.data_base64).length;
+      if (stream.binary) {
+        stopped = true;
+        note = 'Binary content from here on: the rest is not shown.';
+      }
     } catch (e) {
       body = null;
       note = e instanceof Refused && e.code === 'content_unavailable' ? 'Contents not available.' : 'This file is not available right now.';
@@ -156,7 +171,7 @@
       {#if note}<p class="sb-note">{note}</p>{/if}
       {#if body !== null}
         <div class="sb-lines">{#each body.split('\n') as line, i (i)}<div><span class="sb-n">{i + 1}</span>{line}</div>{/each}</div>
-        {#if read < total}
+        {#if read < total && !stopped}
           {#if read < MAX_SHOWN}
             <div class="sb-note"><Button variant="secondary" size="sm" onclick={() => readFile(file, read)}>Show more</Button></div>
           {:else}
