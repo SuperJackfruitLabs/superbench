@@ -101,3 +101,39 @@ test('TestStandaloneShowsNoPicker', async () => {
   expect(page.querySelector('tbody a')!.getAttribute('href')).toBe('/k/b1/changes');
   expect(calls).toContain('host');
 });
+
+test('TestTransientErrorsDoNotFlipMode', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let n = 0;
+  const calls = serve({
+    me: () => [200, { principal: 'ada' }],
+    benches: () => (++n === 1 ? [500, { error: 'boom' }] : n === 2 ? [200, '<html>proxy</html>' as unknown] : merged([['east', item('e1')]])),
+    'h/east/host': () => [404, { error: 'not_found', principal: 'ada' }],
+  });
+  history.replaceState(null, '', '/');
+  const page = render(App, {});
+  await vi.waitFor(() => expect(calls.filter((c) => c === 'benches')).toHaveLength(1));
+  vi.advanceTimersByTime(10_000);
+  await vi.waitFor(() => expect(calls.filter((c) => c === 'benches')).toHaveLength(2));
+  vi.advanceTimersByTime(10_000);
+  await vi.waitFor(() => expect(rows(page)).toHaveLength(1));
+  expect(page.querySelector('select')).not.toBeNull();
+  // The 404 totals answer is remembered: not asked again on the next poll.
+  vi.advanceTimersByTime(10_000);
+  await vi.waitFor(() => expect(calls.filter((c) => c === 'benches')).toHaveLength(4));
+  expect(calls.filter((c) => c === 'h/east/host')).toHaveLength(1);
+});
+
+test('TestStandaloneProbesOnce', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const calls = serve({
+    me: () => [200, { principal: 'ada' }],
+    benches: () => ok('inventory', { items: [item('b1')], complete: true }),
+    host: () => [404, { error: 'not_found', principal: 'ada' }],
+  });
+  history.replaceState(null, '', '/');
+  render(App, {});
+  await vi.waitFor(() => expect(calls.filter((c) => c === 'benches')).toHaveLength(2)); // probe + page 1
+  vi.advanceTimersByTime(10_000);
+  await vi.waitFor(() => expect(calls.filter((c) => c === 'benches')).toHaveLength(3)); // page 1 only
+});

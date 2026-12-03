@@ -8,4 +8,6 @@ export const session = $state({
   picked: '',
   /** Learned from the first list reply: a standalone front is never asked for the merged list again. */
   standalone: false,
+  /** Hosts that answered the totals call with no access: not asked again this session. */
+  noTotals: [] as string[],
 });

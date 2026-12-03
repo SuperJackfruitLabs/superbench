@@ -57,15 +57,17 @@
       return;
     }
     // Totals only from a host that returned them: no host grant, no tiles.
-    const reading = workspace ? names.filter((h) => !unreachable.includes(h)) : [''];
+    const reading = (workspace ? names.filter((h) => !unreachable.includes(h)) : ['']).filter((h) => !session.noTotals.includes(h));
     const got = await Promise.all(reading.map(async (h) => {
       try {
         return { host: h, totals: (await observe<HostTotals>('host', { operation: 'host' }, {}, false, h)).result };
-      } catch {
+      } catch (e) {
+        if (e instanceof Refused && e.code === 'no_access') session.noTotals.push(h);
         return null;
       }
     }));
-    totals = got.filter((t) => t !== null);
+    // A host not asked this time keeps the totals it last returned.
+    totals = [...totals.filter((t) => !reading.includes(t.host)), ...got.filter((t) => t !== null)];
   }
 
   onMount(() => poll(load));
@@ -76,7 +78,8 @@
 {/if}
 
 {#each shownTotals as { host: name, totals: host } (name)}
-  <section class="sb-tiles" aria-label="Host">
+  <section class="sb-tiles" aria-label={`Host ${host.host.label}`}>
+    {#if workspace}<h2 class="sb-meta">{host.host.label}</h2>{/if}
     <div><div class="sb-meta">Disk used</div><div class="sb-figure">{bytes(host.disk.used)}</div><div class="sb-meta">of {bytes(host.disk.total)}</div></div>
     <div><div class="sb-meta">Benches</div><div class="sb-figure">{host.benches}</div><div class="sb-meta">on {host.host.label}</div></div>
     <div><div class="sb-meta">Held now</div><div class="sb-figure">{host.benches_held}</div></div>

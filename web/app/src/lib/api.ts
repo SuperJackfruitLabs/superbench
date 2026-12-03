@@ -94,10 +94,14 @@ export async function merged(): Promise<Merged | null> {
   const res = await get('benches');
   if (res.status === 502) throw new Refused('unavailable');
   const body = await res.json().catch(() => null);
-  if (!body || typeof body !== 'object' || 'version' in body || !Array.isArray(body.benches) || !Array.isArray(body.unreachable)) {
+  const object = body !== null && typeof body === 'object';
+  // Standalone only when the reply positively is an observation envelope; anything else
+  // off the merged shape (a 500, a proxy's page) is unavailable and leaves the mode alone.
+  if (res.ok && object && 'version' in body) {
     session.standalone = true;
     return null;
   }
+  if (!res.ok || !object || !Array.isArray(body.benches) || !Array.isArray(body.unreachable)) throw new Refused('unavailable');
   return {
     benches: body.benches.filter(isRow),
     unreachable: body.unreachable.filter((x: unknown): x is string => typeof x === 'string'),
