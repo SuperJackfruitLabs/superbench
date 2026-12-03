@@ -113,7 +113,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/mirrorclonescli":             {"internal/bench", "internal/mirroradmin", "internal/mirrorstage"},
 				"internal/mirrorstage":                 {"internal/statepath", "internal/reap"},
 				"internal/repository":                  {"internal/operationcontrol", "internal/gitcontrol", "internal/mirrorstage"},
-				"internal/autoarchive":                 {"internal/workspacearchive", "internal/bench", "internal/archivepolicy", "internal/model", "internal/repository", "internal/setup"},
+				"internal/autoarchive":                 {"internal/benchhistory", "internal/benchstate", "internal/statestore", "internal/workspacearchive", "internal/bench", "internal/archivepolicy", "internal/model", "internal/repository", "internal/setup"},
 				"internal/checkpointset":               {"internal/model", "internal/gitcontrol"},
 				"internal/buildinfo":                   {}, // Release version stamp; no dependencies.
 				"internal/finiteio":                    {},
