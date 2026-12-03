@@ -26,6 +26,8 @@ func TestWebLoginURLScheme(t *testing.T) {
 		{"127.0.0.1:8443", true, "https://127.0.0.1:8443/key-login#"},
 		{"100.64.0.9:8443", true, "https://100.64.0.9:8443/key-login#"},
 		{"[fd00::9]:443", true, "https://[fd00::9]:443/key-login#"},
+		{"[::ffff:127.0.0.1]:8080", false, "http://127.0.0.1:8080/key-login#"},
+		{"[::ffff:100.64.0.9]:8443", true, "https://100.64.0.9:8443/key-login#"},
 	} {
 		h := New(Config{Address: netip.MustParseAddrPort(c.addr), TLS: c.tls})
 		u, err := h.WebLogin("bob", []remotegrant.Grant{keyGrant("read")})

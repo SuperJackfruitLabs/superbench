@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"errors"
+	"net/netip"
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
@@ -41,11 +42,12 @@ func (h *Handler) WebLogin(principal string, grants []remotegrant.Grant) (string
 	if h.public != "" {
 		return h.public + "/key-login#" + code, nil
 	}
+	addr := netip.AddrPortFrom(h.address.Addr().Unmap(), h.address.Port())
 	scheme := "https"
-	if !h.tls && h.address.Addr().IsLoopback() {
+	if !h.tls && addr.Addr().IsLoopback() {
 		scheme = "http"
 	}
-	return scheme + "://" + h.address.String() + "/key-login#" + code, nil
+	return scheme + "://" + addr.String() + "/key-login#" + code, nil
 }
 
 // allowLink counts one link for principal unless it had WebLoginLimit in the
