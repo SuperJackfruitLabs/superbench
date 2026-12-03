@@ -3,6 +3,7 @@ package remotestate
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -16,6 +17,10 @@ import (
 // permit: a coordinator outside its ceiling or lifetime, or touching a grant
 // it did not make.
 var ErrForbidden = errors.New("remote grant forbidden")
+
+// ErrHostScope refuses a non-operator's grant of the host scope. It wraps
+// ErrForbidden, so errors.Is(err, ErrForbidden) holds too.
+var ErrHostScope = fmt.Errorf("%w: the host scope is an operator's alone", ErrForbidden)
 
 // grantWrites orders each grant write with its cache update. Without it an
 // idempotent add returning a row could reach the cache after a concurrent
@@ -134,7 +139,7 @@ func (m Manager) AddGrant(c Caller, principal, scope, key string, expires time.T
 			return err
 		}
 		if parsed.Host && c.Coordinator != "" {
-			return ErrForbidden // the host scope is an operator's alone
+			return ErrHostScope
 		}
 		if c.Coordinator != "" {
 			if err := m.coordinatorMay(c, rows, parsed, expires); err != nil {

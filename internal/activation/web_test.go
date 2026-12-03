@@ -41,6 +41,18 @@ func TestWebActivationRules(t *testing.T) {
 		{"no sign-in", func(s *Switches) { s.RemoteKeys = false }, "web requires remote_keys or remote_oidc"},
 		{"no address", func(s *Switches) { s.WebAddress = netip.AddrPort{} }, "web requires web_address"},
 		{"address without web", func(s *Switches) { s.Web = false }, "web_address requires web"},
+		{"valid link-local v4", func(s *Switches) { tls(s); addr("169.254.1.5:8443")(s) }, ""},
+		{"valid link-local v6", func(s *Switches) { tls(s); addr("[fe80::5]:8443")(s) }, ""},
+		{"valid mapped private", func(s *Switches) { tls(s); addr("[::ffff:10.0.0.5]:8443")(s) }, ""},
+		{"valid mapped loopback", addr("[::ffff:127.0.0.1]:8443"), ""},
+		{"mapped public needs public listener", func(s *Switches) { tls(s); addr("[::ffff:203.0.113.5]:8443")(s) }, "a public web_address requires remote_access_public"},
+		{"same as fleet", addr("100.64.0.7:2222"), "web_address must differ from remote_fleet_address"},
+		{"same as fleet mapped", func(s *Switches) { tls(s); addr("[::ffff:100.64.0.7]:2222")(s) }, "web_address must differ from remote_fleet_address"},
+		{"same as public", func(s *Switches) {
+			tls(s)
+			addr("203.0.113.5:2222")(s)
+			s.RemotePublic, s.RemotePublicAddress = true, netip.MustParseAddrPort("203.0.113.5:2222")
+		}, "web_address must differ from remote_public_address"},
 		{"wildcard", addr("0.0.0.0:8443"), "web_address must not be a wildcard"},
 		{"wildcard v6", addr("[::]:8443"), "web_address must not be a wildcard"},
 		{"wildcard mapped", addr("[::ffff:0.0.0.0]:8443"), "web_address must not be a wildcard"},

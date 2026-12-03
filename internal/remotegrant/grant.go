@@ -29,11 +29,12 @@ var (
 	ErrNotFound = errors.New("remote grant not found")
 )
 
-// Scope names what a grant reaches: exactly one of a bench ID or a label
-// selector (benchlabels owns the syntax, the key list shares it).
+// Scope names what a grant reaches: exactly one of a bench ID, a label
+// selector or the whole host (benchlabels owns the syntax, the key list shares
+// it). The host scope is read only and operator-made (see Grant.Covers).
 type Scope = benchlabels.Scope
 
-// ParseScope reads "bench:<32 hex>" or "label:<k>=<v>"; it refuses with ErrGrant.
+// ParseScope reads "bench:<32 hex>", "label:<k>=<v>" or "host"; it refuses with ErrGrant.
 func ParseScope(s string) (Scope, error) {
 	scope, err := benchlabels.ParseScope(s)
 	if err != nil {

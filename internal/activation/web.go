@@ -31,6 +31,10 @@ func (s Switches) checkWeb() error {
 		return refuse("web_tls_cert and web_tls_key require web")
 	case addr.Addr().Unmap().IsUnspecified():
 		return refuse("web_address must not be a wildcard")
+	case sameListener(addr, s.RemoteFleetAddress):
+		return refuse("web_address must differ from remote_fleet_address")
+	case sameListener(addr, s.RemotePublicAddress):
+		return refuse("web_address must differ from remote_public_address")
 	case (s.WebTLSCert == "") != (s.WebTLSKey == ""):
 		return refuse("web_tls_cert and web_tls_key go together")
 	case addr.IsValid() && !addr.Addr().Unmap().IsLoopback() && (s.WebTLSCert == "" || s.WebTLSKey == ""):
@@ -39,4 +43,8 @@ func (s Switches) checkWeb() error {
 		return refuse("a public web_address requires remote_access_public")
 	}
 	return nil
+}
+
+func sameListener(a, b netip.AddrPort) bool {
+	return a.IsValid() && b.IsValid() && a.Addr().Unmap() == b.Addr().Unmap() && a.Port() == b.Port()
 }

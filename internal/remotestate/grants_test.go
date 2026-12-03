@@ -348,8 +348,13 @@ func TestCoordinatorCannotGrantHost(t *testing.T) {
 	f := newFixture(t)
 	watching(t, f, "board=a")
 	f.record(t)
-	if _, err := f.m.AddGrant(suite, "alice", "host", "", f.hours(1)); !errors.Is(err, ErrForbidden) {
+	if _, err := f.m.AddGrant(suite, "alice", "host", "", f.hours(1)); !errors.Is(err, ErrHostScope) || !errors.Is(err, ErrForbidden) {
 		t.Fatal("coordinator host grant", err)
+	}
+	for _, c := range []Caller{{Key: "k1", Principal: "alice"}, {Issuer: "acme", Principal: "acme:alice"}} {
+		if _, err := f.m.AddGrant(c, "alice", "host", "", f.hours(1)); !errors.Is(err, ErrForbidden) {
+			t.Fatal("key or issuer host grant", c, err)
+		}
 	}
 	if n := len(f.stored(t)); n != 0 {
 		t.Fatal("refused host grant wrote a row", n)
