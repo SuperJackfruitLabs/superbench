@@ -62,7 +62,7 @@ func TestRegistrationMigrationRollbackIsWholeDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`UPDATE benches SET record=json_remove(record,'$.RegistrationID'); DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE IF EXISTS bench_events; DROP TABLE IF EXISTS bench_event_trims; PRAGMA user_version=29`); err != nil {
+	if _, err = db.Exec(`UPDATE benches SET record=json_remove(record,'$.RegistrationID'); DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_web_sessions; DROP TABLE IF EXISTS bench_events; DROP TABLE IF EXISTS bench_event_trims; PRAGMA user_version=29`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO benches(key,record) VALUES ('zother',?)`, string(raw)); err != nil {
