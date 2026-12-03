@@ -25,7 +25,6 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
@@ -70,7 +69,7 @@ type Handler struct {
 	verifier *remoteoidc.Verifier
 	now      func() time.Time
 	sessions *websession.Store
-	sources  *remotelimit.Sources // failed sign-ins per source
+	limits   *limits // failed sign-ins per opener and source
 	address  netip.AddrPort
 	tls      bool
 	public   string
@@ -91,7 +90,7 @@ func New(c Config) *Handler {
 		now = time.Now
 	}
 	clock := func() time.Time { return now().UTC() }
-	return &Handler{relay: c.RelayUID, noSocket: c.NoSocketRelay, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), sources: remotelimit.New(clock),
+	return &Handler{relay: c.RelayUID, noSocket: c.NoSocketRelay, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), limits: newLimits(clock),
 		address: c.Address, tls: c.TLS, public: c.PublicURL, held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
 }
 
@@ -189,15 +188,17 @@ func (h *Handler) Route(w http.ResponseWriter, r *http.Request, uid uint32, peer
 		h.forbid(w, r)
 		return
 	}
-	h.route(w, r, "", admit)
+	h.route(w, r, viaSocket, admit)
 }
 
 // ServeRelay answers one request a workspace front sent over the relay
 // subsystem, as relay (the relay's name): the routes Route serves the socket
 // relay, without its uid check, so the same request gets the same reply.
 // The relay holds no grants: every call is decided for the web session it
-// names. The request's path, method and headers were checked by
-// webproto.ReadRelayRequest.
+// names, and only a session this relay opened. The request's path, method
+// and headers were checked by webproto.ReadRelayRequest. It runs without the
+// socket's connection admission: relay concurrency is bounded by remoterelay
+// (4 connections of at most 16 channels each).
 func (h *Handler) ServeRelay(ctx context.Context, relay string, req webproto.RelayRequest) webproto.RelayReply {
 	r, err := http.NewRequestWithContext(ctx, req.Method, req.Path, bytes.NewReader(req.Body))
 	if h == nil || err != nil {
@@ -210,6 +211,9 @@ func (h *Handler) ServeRelay(ctx context.Context, relay string, req webproto.Rel
 	}
 	w := &relayWriter{header: http.Header{}}
 	h.route(w, r, "relay:"+relay, nil)
+	if w.status == 0 {
+		return webproto.RelayReply{Status: 500, Body: offBody[503]}
+	}
 	return webproto.RelayReply{Status: w.status, Body: w.body.Bytes()}
 }
 
@@ -232,17 +236,19 @@ func (w *relayWriter) Write(p []byte) (int, error) {
 }
 
 // route serves /v2/web/* for a caller already let through: the socket relay
-// (via "") or a workspace front (via "relay:<name>", which sign-ins log).
+// (via "socket") or a workspace front (via "relay:<name>"). A session is
+// usable only through the via that opened it, and each via has its own
+// sign-in limits.
 func (h *Handler) route(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	switch r.URL.Path {
 	case "/v2/web/sessions":
 		if r.Method == "DELETE" {
-			h.signOut(w, r, admit)
+			h.signOut(w, r, via, admit)
 			return
 		}
 		h.signIn(w, r, via, admit)
 	case "/v2/web/observe":
-		h.observe(w, r, admit)
+		h.observe(w, r, via, admit)
 	case "/v2/web/config":
 		h.config(w, r, admit)
 	default:

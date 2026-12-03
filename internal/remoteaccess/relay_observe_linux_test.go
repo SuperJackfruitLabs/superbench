@@ -62,7 +62,10 @@ func (a *acme) webLogin(sub string) []byte {
 // signed in through the front with an acme token, observes the bench her
 // rule covers; dave, whose rule covers another board, gets the not_found a
 // bench that does not exist gets, byte for byte, through the front and on
-// the socket. carol's session row carries the source the front reported.
+// the socket (each path naming a session it opened). A session the front
+// opened is unknown on the socket (forbidden, as a dead one), and one the
+// socket opened is unknown to the front. Each session row carries the source
+// its path reported.
 func TestRelayServesObservations(t *testing.T) {
 	a, front := newAcme(t), newClient(t)
 	x := b64(a.priv.Public().(ed25519.PublicKey))
@@ -104,33 +107,45 @@ func TestRelayServesObservations(t *testing.T) {
 		return s.Session
 	}
 	carol := signIn(relay(webproto.RelayRequest{Method: "POST", Path: "/v2/web/sessions", Source: "203.0.113.9", Body: a.webLogin("carol")}))
-	dave := signIn(f.socketAsk(webproto.RelayRequest{Method: "POST", Path: "/v2/web/sessions", Source: "192.0.2.7", Body: a.webLogin("dave")}))
+	dave := signIn(relay(webproto.RelayRequest{Method: "POST", Path: "/v2/web/sessions", Source: "203.0.113.9", Body: a.webLogin("dave")}))
+	carolS := signIn(f.socketAsk(webproto.RelayRequest{Method: "POST", Path: "/v2/web/sessions", Source: "192.0.2.7", Body: a.webLogin("carol")}))
+	daveS := signIn(f.socketAsk(webproto.RelayRequest{Method: "POST", Path: "/v2/web/sessions", Source: "192.0.2.7", Body: a.webLogin("dave")}))
 
 	observe := func(handle, key, id string) webproto.RelayRequest {
 		body := `{"version":"` + webproto.ObservationVersion + `","operation":"now","key":"` + key + `","bench_id":"` + id + `"}`
 		return webproto.RelayRequest{Method: "POST", Path: "/v2/web/observe", Session: handle, Body: []byte(body)}
 	}
-	for name, reply := range map[string]webproto.RelayReply{"relay": relay(observe(carol, "card", benchID)), "socket": f.socketAsk(observe(carol, "card", benchID))} {
+	for name, reply := range map[string]webproto.RelayReply{"relay": relay(observe(carol, "card", benchID)), "socket": f.socketAsk(observe(carolS, "card", benchID))} {
 		if reply.Status != 200 || !strings.Contains(string(reply.Body), benchID) {
 			t.Fatal("granted via", name, reply.Status, string(reply.Body))
 		}
 	}
 	missing := strings.Repeat("0", 32)
 	var notFound []webproto.RelayReply
-	for _, req := range []webproto.RelayRequest{observe(dave, "card", benchID), observe(carol, "card", missing), observe(dave, "nope", benchID)} {
-		notFound = append(notFound, relay(req), f.socketAsk(req))
+	for _, c := range [][2]webproto.RelayRequest{
+		{observe(dave, "card", benchID), observe(daveS, "card", benchID)},
+		{observe(carol, "card", missing), observe(carolS, "card", missing)},
+		{observe(dave, "nope", benchID), observe(daveS, "nope", benchID)},
+	} {
+		notFound = append(notFound, relay(c[0]), f.socketAsk(c[1]))
 	}
 	for _, reply := range notFound {
 		if reply.Status != 404 || !bytes.Equal(reply.Body, notFound[0].Body) || !strings.Contains(string(reply.Body), `"not_found"`) {
 			t.Fatalf("not_found replies differ: %d %s / %s", reply.Status, reply.Body, notFound[0].Body)
 		}
 	}
-	s, _ := f.status(t, "")
-	sources := map[string]string{}
-	for _, w := range s.WebSessions {
-		sources[w.Principal] = w.Source
+	dead := relay(observe(strings.Repeat("h", 43), "card", benchID))
+	for name, reply := range map[string]webproto.RelayReply{"front's on the socket": f.socketAsk(observe(carol, "card", benchID)), "socket's through the front": relay(observe(carolS, "card", benchID))} {
+		if reply.Status != 403 || !bytes.Equal(reply.Body, dead.Body) {
+			t.Fatal(name, reply.Status, string(reply.Body))
+		}
 	}
-	if len(sources) != 2 || sources["acme:carol"] != "203.0.113.9" || sources["acme:dave"] != "192.0.2.7" {
+	s, _ := f.status(t, "")
+	sources := map[string]int{}
+	for _, w := range s.WebSessions {
+		sources[w.Source]++
+	}
+	if len(s.WebSessions) != 4 || sources["203.0.113.9"] != 2 || sources["192.0.2.7"] != 2 {
 		t.Fatalf("web sessions %+v", s.WebSessions)
 	}
 }

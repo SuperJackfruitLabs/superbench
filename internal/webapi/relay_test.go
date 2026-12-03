@@ -4,16 +4,24 @@ import (
 	"bytes"
 	"context"
 	"log"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 )
 
 // relayCall is call through ServeRelay, as the workspace front "front";
 // headers are pairs, as for call.
 func (f *fixture) relayCall(t *testing.T, method, path, body string, headers ...string) (int, []byte) {
+	t.Helper()
+	return f.relayAs(t, "front", method, path, body, headers...)
+}
+
+// relayAs is call through ServeRelay as the workspace front name.
+func (f *fixture) relayAs(t *testing.T, name, method, path, body string, headers ...string) (int, []byte) {
 	t.Helper()
 	req := webproto.RelayRequest{Method: method, Path: path, Body: []byte(body)}
 	for i := 0; i+1 < len(headers); i += 2 {
@@ -26,7 +34,7 @@ func (f *fixture) relayCall(t *testing.T, method, path, body string, headers ...
 			t.Fatal("not a relay header", headers[i])
 		}
 	}
-	reply := f.h.ServeRelay(context.Background(), "front", req)
+	reply := f.h.ServeRelay(context.Background(), name, req)
 	return reply.Status, reply.Body
 }
 
@@ -42,12 +50,39 @@ func (f *fixture) both(t *testing.T, name, method, path, body string, headers ..
 	return status, string(raw)
 }
 
+// pair is both for an observation, each path naming the session it opened.
+func (f *fixture) pair(t *testing.T, name, body, onSocket, onRelay string) (int, string) {
+	t.Helper()
+	status, raw := f.call(t, relay, "POST", "/v2/web/observe", body, webproto.HeaderSession, onSocket)
+	rstatus, rraw := f.relayCall(t, "POST", "/v2/web/observe", body, webproto.HeaderSession, onRelay)
+	if status != rstatus || !bytes.Equal(raw, rraw) {
+		t.Fatalf("%s: socket %d %s, relay %d %s", name, status, raw, rstatus, rraw)
+	}
+	return status, string(raw)
+}
+
+// relaySession signs in through the front, from source.
+func (f *fixture) relaySession(t *testing.T, name, body, source string) *webproto.Session {
+	t.Helper()
+	status, raw := f.relayAs(t, name, "POST", "/v2/web/sessions", body, webproto.HeaderSource, source)
+	got, err := webproto.ParseSessionReply(raw)
+	s, ok := got.(*webproto.Session)
+	if status != 200 || err != nil || !ok {
+		t.Fatal("relay sign-in", status, string(raw), err)
+	}
+	return s
+}
+
+func observeBody(fields string) string {
+	return `{"version":"` + webproto.ObservationVersion + `",` + fields + `}`
+}
+
 // Decision 4: a workspace front gets the reply the socket relay gets, byte
 // for byte, for the same request: refusals (invalid request, invalid token,
 // a dead session, no such session), a bench the viewer cannot see and one
-// that does not exist (one not_found), and a granted observation. A session
-// a front opened is the same session on the socket, its audit row carries the
-// source the front reported, and its log line names the relay.
+// that does not exist (one not_found), and a granted observation, each path
+// naming a session it opened. A front's session row carries the source the
+// front reported and the relay as its opener, and its log line names it.
 func TestServeRelayMatchesSocket(t *testing.T) {
 	f := newFixture(t)
 	f.frozen.Store(time.Now().UnixNano())
@@ -65,7 +100,7 @@ func TestServeRelayMatchesSocket(t *testing.T) {
 		{"wrong nonce", "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), "abcdefghij0123456789"), src, 401, webproto.CodeInvalidToken},
 		{"unknown code", "POST", "/v2/web/sessions", keyBody(strings.Repeat("A", 43)), src, 401, webproto.CodeInvalidToken},
 		{"sign-out unknown", "DELETE", "/v2/web/sessions", "", dead, 404, webproto.CodeNotFound},
-		{"observe dead session", "POST", "/v2/web/observe", `{"version":"` + webproto.ObservationVersion + `","operation":"now","key":"card","bench_id":"` + f.benchID + `"}`, dead, 403, webproto.CodeForbidden},
+		{"observe dead session", "POST", "/v2/web/observe", observeBody(`"operation":"now","key":"card","bench_id":"` + f.benchID + `"`), dead, 403, webproto.CodeForbidden},
 		{"observe bad body", "POST", "/v2/web/observe", "[]", dead, 400, webproto.CodeInvalidRequest},
 	}
 	for _, c := range refusals {
@@ -74,45 +109,49 @@ func TestServeRelayMatchesSocket(t *testing.T) {
 		}
 	}
 
-	// carol signs in through the front; bob, with no grant, on the socket.
+	// carol and bob (no grant) sign in on each path.
 	var logged bytes.Buffer
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&logged)
-	status, raw := f.relayCall(t, "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), nonce), webproto.HeaderSource, "203.0.113.9")
-	got, err := webproto.ParseSessionReply(raw)
-	carol, ok := got.(*webproto.Session)
-	if status != 200 || err != nil || !ok || carol.Principal != "acme:carol" {
-		t.Fatal("relay sign-in", status, string(raw), err)
-	}
-	if rows := f.audit(t); len(rows) != 1 || rows[0].Source != "203.0.113.9" || rows[0].Method != "oidc" || rows[0].Principal != "acme:carol" {
+	carolR := f.relaySession(t, "front", oidcBody(f.token("carol", nonce), nonce), "203.0.113.9")
+	if rows := f.audit(t); len(rows) != 1 || rows[0].Source != "203.0.113.9" || rows[0].Via != "relay:front" || rows[0].Method != "oidc" || rows[0].Principal != "acme:carol" {
 		t.Fatalf("audit %+v", rows)
 	}
-	if !strings.Contains(logged.String(), " via relay:front)") || strings.Contains(logged.String(), carol.Session) {
+	if !strings.Contains(logged.String(), " via relay:front)") || strings.Contains(logged.String(), carolR.Session) {
 		t.Fatalf("log %q", logged.String())
 	}
-	bob := f.keySession(t, "bob", nil)
-
-	observe := func(fields string) string {
-		return `{"version":"` + webproto.ObservationVersion + `",` + fields + `}`
+	carolS := f.session(t, oidcBody(f.token("carol", nonce), nonce))
+	if rows := f.audit(t); len(rows) != 2 || rows[1].Via != "socket" {
+		t.Fatalf("audit %+v", rows)
 	}
+	bobS := f.keySession(t, "bob", nil)
+	code, err := f.h.sessions.MintKeyCode("bob", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobR := f.relaySession(t, "front", keyBody(code), "203.0.113.9")
+
 	other := strings.Repeat("0", 32)
 	if other == f.benchID {
 		other = strings.Repeat("1", 32)
 	}
-	granted := observe(`"operation":"now","key":"card","bench_id":"` + f.benchID + `"`)
-	if status, raw := f.both(t, "granted", "POST", "/v2/web/observe", granted, webproto.HeaderSession, carol.Session); status != 200 || !strings.Contains(raw, f.benchID) {
+	granted := observeBody(`"operation":"now","key":"card","bench_id":"` + f.benchID + `"`)
+	if status, raw := f.pair(t, "granted", granted, carolS.Session, carolR.Session); status != 200 || !strings.Contains(raw, f.benchID) {
 		t.Fatal("granted", status, raw)
 	}
 	var notFound []string
-	missing := observe(`"operation":"now","key":"card","bench_id":"` + other + `"`)
+	missing := observeBody(`"operation":"now","key":"card","bench_id":"` + other + `"`)
 	// bob's grants do not cover card; the other two benches do not exist.
-	for _, c := range []struct{ handle, body string }{
-		{bob.Session, granted},
-		{bob.Session, missing},
-		{carol.Session, missing},
-		{carol.Session, observe(`"operation":"now","key":"nope","bench_id":"` + f.benchID + `"`)},
+	for _, c := range []struct {
+		body              string
+		onSocket, onRelay string
+	}{
+		{granted, bobS.Session, bobR.Session},
+		{missing, bobS.Session, bobR.Session},
+		{missing, carolS.Session, carolR.Session},
+		{observeBody(`"operation":"now","key":"nope","bench_id":"` + f.benchID + `"`), carolS.Session, carolR.Session},
 	} {
-		status, raw := f.both(t, "not found", "POST", "/v2/web/observe", c.body, webproto.HeaderSession, c.handle)
+		status, raw := f.pair(t, "not found", c.body, c.onSocket, c.onRelay)
 		if status != 404 {
 			t.Fatal("not found", status, raw)
 		}
@@ -127,12 +166,64 @@ func TestServeRelayMatchesSocket(t *testing.T) {
 		t.Fatal("a scope opened", created)
 	}
 
-	// Signed out through the front, the session is gone on the socket too.
-	if status, raw := f.relayCall(t, "DELETE", "/v2/web/sessions", "", webproto.HeaderSession, carol.Session); status != 200 {
+	// Signed out through the front, the session is gone there.
+	if status, raw := f.relayCall(t, "DELETE", "/v2/web/sessions", "", webproto.HeaderSession, carolR.Session); status != 200 {
 		t.Fatal("relay sign-out", status, string(raw))
 	}
-	if status, raw := f.both(t, "after sign-out", "POST", "/v2/web/observe", granted, webproto.HeaderSession, carol.Session); status != 403 {
-		t.Fatal("after sign-out", status, raw)
+	if status, raw := f.relayCall(t, "POST", "/v2/web/observe", granted, webproto.HeaderSession, carolR.Session); status != 403 {
+		t.Fatal("after sign-out", status, string(raw))
+	}
+}
+
+// Ruling R9: a session is usable only through the path that opened it.
+// Through any other (the socket, another front, the front through the
+// socket) its handle is unknown: observing gets the dead-session refusal and
+// signing out the unknown-session reply, byte for byte, and neither ends it.
+func TestSessionBoundToOpener(t *testing.T) {
+	f := newFixture(t)
+	f.frozen.Store(time.Now().UnixNano())
+	granted := observeBody(`"operation":"now","key":"card","bench_id":"` + f.benchID + `"`)
+	dead := strings.Repeat("h", 43)
+	_, deadObserve := f.relayCall(t, "POST", "/v2/web/observe", granted, webproto.HeaderSession, dead)
+	_, deadSignOut := f.relayCall(t, "DELETE", "/v2/web/sessions", "", webproto.HeaderSession, dead)
+	fromA := f.relaySession(t, "front-a", oidcBody(f.token("carol", nonce), nonce), "203.0.113.9")
+	fromSocket := f.session(t, oidcBody(f.token("carol", nonce), nonce))
+	type path struct {
+		name string
+		call func(method, path, body, handle string) (int, []byte)
+	}
+	viaRelay := func(name string) path {
+		return path{"relay:" + name, func(method, p, body, handle string) (int, []byte) {
+			return f.relayAs(t, name, method, p, body, webproto.HeaderSession, handle)
+		}}
+	}
+	socket := path{"socket", func(method, p, body, handle string) (int, []byte) {
+		return f.call(t, relay, method, p, body, webproto.HeaderSession, handle)
+	}}
+	for _, c := range []struct {
+		handle string
+		others []path
+		own    path
+	}{
+		{fromA.Session, []path{socket, viaRelay("front-b"), viaRelay("front-a-")}, viaRelay("front-a")},
+		{fromSocket.Session, []path{viaRelay("front-a"), viaRelay("socket")}, socket},
+	} {
+		for _, p := range c.others {
+			if status, raw := p.call("POST", "/v2/web/observe", granted, c.handle); status != 403 || !bytes.Equal(raw, deadObserve) {
+				t.Fatal("observed through", p.name, status, string(raw))
+			}
+			if status, raw := p.call("DELETE", "/v2/web/sessions", "", c.handle); status != 404 || !bytes.Equal(raw, deadSignOut) {
+				t.Fatal("signed out through", p.name, status, string(raw))
+			}
+		}
+		if status, raw := c.own.call("POST", "/v2/web/observe", granted, c.handle); status != 200 {
+			t.Fatal("through its opener", c.own.name, status, string(raw))
+		}
+	}
+	// Renewing through another path opens a new session instead.
+	status, raw := f.relayAs(t, "front-b", "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), nonce), webproto.HeaderSource, "203.0.113.9", webproto.HeaderSession, fromA.Session)
+	if got, err := webproto.ParseSessionReply(raw); status != 200 || err != nil || got.(*webproto.Session).Session == fromA.Session {
+		t.Fatal("renewed through another front", status, string(raw), err)
 	}
 }
 
@@ -150,24 +241,84 @@ func TestServeRelayWithoutSocketRelay(t *testing.T) {
 	}
 }
 
-// The source a front reports is the source the sign-in limit counts: ten
-// failures relayed from one source block it on the socket as well, and
-// another source the same front reports is not affected.
-func TestRelaySourceCountsForSignInLimit(t *testing.T) {
+// Ruling R10: each path has its own sign-in limits. Ten failures a front
+// relays from one source block that source for that front only; the socket
+// and another front still sign it in.
+func TestRelaySourceLimitsPerOpener(t *testing.T) {
 	f := newFixture(t)
-	const from, other = "198.51.100.4", "198.51.100.5"
+	const from = "198.51.100.4"
 	for i := range 10 {
 		if status, _ := f.relayCall(t, "POST", "/v2/web/sessions", keyBody(strings.Repeat("A", 43)), webproto.HeaderSource, from); status != 401 {
 			t.Fatal("failure", i, status)
 		}
 	}
-	if status := f.signInFrom(t, from, oidcBody(f.token("carol", nonce), nonce)); status != 503 {
-		t.Fatal("blocked source on the socket", status)
-	}
 	if status, raw := f.relayCall(t, "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), nonce), webproto.HeaderSource, from); status != 503 {
-		t.Fatal("blocked source on the relay", status, string(raw))
+		t.Fatal("blocked source on the front", status, string(raw))
 	}
-	if status, _ := f.relayCall(t, "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), nonce), webproto.HeaderSource, other); status != 200 {
-		t.Fatal("another source", status)
+	if status := f.signInFrom(t, from, oidcBody(f.token("carol", nonce), nonce)); status != 200 {
+		t.Fatal("the socket blocked by a front", status)
+	}
+	if status, _ := f.relayAs(t, "other", "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), nonce), webproto.HeaderSource, from); status != 200 {
+		t.Fatal("another front blocked", status)
+	}
+}
+
+// Ruling R10: more than MaxRelayFailures failed sign-ins from one front in a
+// window refuse that front's sign-ins (503) for remotelimit.BlockFor,
+// whatever sources it reports; the socket and other fronts are unaffected.
+func TestRelayFailureCap(t *testing.T) {
+	f := newFixture(t)
+	fail := func(i int) {
+		t.Helper()
+		source := "198.51.100." + strconv.Itoa(1+i/5) // five per source: no source block
+		if status, _ := f.relayCall(t, "POST", "/v2/web/sessions", keyBody(strings.Repeat("A", 43)), webproto.HeaderSource, source); status != 401 {
+			t.Fatal("failure", i, status)
+		}
+	}
+	for i := range MaxRelayFailures {
+		fail(i)
+	}
+	good := func(via string) int {
+		t.Helper()
+		if via == "socket" {
+			return f.signInFrom(t, "203.0.113.50", oidcBody(f.token("carol", nonce), nonce))
+		}
+		status, _ := f.relayAs(t, via, "POST", "/v2/web/sessions", oidcBody(f.token("carol", nonce), nonce), webproto.HeaderSource, "203.0.113.50")
+		return status
+	}
+	if status := good("front"); status != 200 {
+		t.Fatal("blocked at", MaxRelayFailures, status)
+	}
+	fail(MaxRelayFailures)
+	if status := good("front"); status != 503 {
+		t.Fatal("front not blocked after", MaxRelayFailures+1, status)
+	}
+	if good("socket") != 200 || good("other") != 200 {
+		t.Fatal("a front's cap blocked another path")
+	}
+	f.skew.Store(int64(remotelimit.BlockFor))
+	if status := good("front"); status != 200 {
+		t.Fatal("after the block", status)
+	}
+}
+
+// The per-opener tables are bounded; making room never drops the socket's.
+func TestOpenerTablesBounded(t *testing.T) {
+	f := newFixture(t)
+	const from = "198.51.100.9"
+	for range remotelimit.MaxFailures {
+		f.signInFrom(t, from, keyBody(strings.Repeat("A", 43)))
+	}
+	for i := range 2 * maxOpeners {
+		f.relayAs(t, "front-"+strconv.Itoa(i), "POST", "/v2/web/sessions", keyBody(strings.Repeat("A", 43)), webproto.HeaderSource, from)
+	}
+	f.h.limits.mu.Lock()
+	n := len(f.h.limits.by)
+	f.h.limits.mu.Unlock()
+	if n > maxOpeners {
+		t.Fatal("tables", n)
+	}
+	if status := f.signInFrom(t, from, oidcBody(f.token("carol", nonce), nonce)); status != 503 {
+		t.Fatal("the socket's table was dropped", status)
 	}
 }

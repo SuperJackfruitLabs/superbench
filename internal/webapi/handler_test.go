@@ -319,14 +319,14 @@ func (f *fixture) audit(t *testing.T) []remoteschema.WebSession {
 	t.Helper()
 	var out []remoteschema.WebSession
 	err := f.m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT id,principal,method,source,end_reason,bytes_out FROM remote_web_sessions ORDER BY rowid`)
+		rows, err := tx.Query(`SELECT id,principal,method,source,via,end_reason,bytes_out FROM remote_web_sessions ORDER BY rowid`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var s remoteschema.WebSession
-			if err := rows.Scan(&s.ID, &s.Principal, &s.Method, &s.Source, &s.EndReason, &s.BytesOut); err != nil {
+			if err := rows.Scan(&s.ID, &s.Principal, &s.Method, &s.Source, &s.Via, &s.EndReason, &s.BytesOut); err != nil {
 				return err
 			}
 			out = append(out, s)

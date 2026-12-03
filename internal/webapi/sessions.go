@@ -12,7 +12,6 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
-	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
@@ -36,8 +35,8 @@ type identity struct {
 
 // signIn opens a session, or renews the one the session header names when
 // the new sign-in maps to the same principal by the same method. via is the
-// workspace front that relayed it ("relay:<name>"), "" for the socket relay;
-// the session's log line names it.
+// path it came through ("socket" or "relay:<name>"): the session is bound to
+// it, its audit row records it, and its failures count in via's own limits.
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	const op = webproto.OperationSession
 	raw, ok := body(r)
@@ -54,7 +53,7 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, via string, adm
 	// A source with too many failed sign-ins is refused before anything is
 	// verified or redeemed; the contract's reply is unavailable.
 	from := netip.MustParseAddr(source)
-	if !h.sources.Allow(from) {
+	if !h.limits.allow(via, from) {
 		h.refuseSession(w, op, webproto.CodeUnavailable)
 		return
 	}
@@ -70,15 +69,15 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, via string, adm
 	} else {
 		id, code = h.keyLogin(m, req.KeyLogin.Code)
 	}
-	if code == webproto.CodeInvalidToken && h.sources.Fail(from) {
-		log.Printf("web: source %s blocked for %s after %d failed sign-ins", remotelimit.SourceKey(from), remotelimit.BlockFor, remotelimit.MaxFailures)
+	if code == webproto.CodeInvalidToken {
+		h.limits.fail(via, from)
 	}
 	if code != "" {
 		h.refuseSession(w, op, code)
 		return
 	}
 	if handle := r.Header.Get(webproto.HeaderSession); handle != "" {
-		if s, live := h.sessions.Get(handle); live {
+		if s, live := h.sessions.Get(handle, via); live {
 			if s.Principal != id.principal || s.Method != id.method {
 				h.refuseSession(w, op, webproto.CodeForbidden)
 				return
@@ -91,22 +90,19 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, via string, adm
 			return
 		}
 	}
-	s, err := h.sessions.Open(websession.Session{Principal: id.principal, Method: id.method, Source: source, Grants: id.grants, GrantsUntil: id.until})
+	s, err := h.sessions.Open(websession.Session{Principal: id.principal, Method: id.method, Source: source, Via: via, Grants: id.grants, GrantsUntil: id.until})
 	if err != nil {
 		h.refuseSession(w, op, webproto.CodeUnavailable)
 		return
 	}
-	row := remoteschema.WebSession{ID: publicID(s.ID), Principal: s.Principal, Method: s.Method, Source: s.Source, StartedAt: s.StartedAt}
+	row := remoteschema.WebSession{ID: publicID(s.ID), Principal: s.Principal, Method: s.Method, Source: s.Source, Via: via, StartedAt: s.StartedAt}
 	if err := m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error { return remoteschema.InsertWebSession(tx, row) }); err != nil {
 		log.Printf("web: session not audited, not opened: %v", err)
 		h.sessions.End(s.ID, "revoked")
 		h.refuseSession(w, op, webproto.CodeUnavailable)
 		return
 	}
-	if via != "" {
-		via = " via " + via
-	}
-	log.Printf("web: session %s opened for %s (%s from %s%s)", row.ID, s.Principal, s.Method, s.Source, via)
+	log.Printf("web: session %s opened for %s (%s from %s via %s)", row.ID, s.Principal, s.Method, s.Source, via)
 	h.replySession(w, op, reply(s, id))
 }
 
@@ -174,15 +170,15 @@ func named(issuer string) string {
 	return issuer
 }
 
-// signOut ends the session the header names.
-func (h *Handler) signOut(w http.ResponseWriter, r *http.Request, admit func(*http.Request) error) {
+// signOut ends the session the header names, if via opened it.
+func (h *Handler) signOut(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	const op = webproto.OperationSessionEnd
 	m, _, _, ok := h.serving()
 	if !ok || !admitted(r, admit) {
 		h.refuseSession(w, op, webproto.CodeUnavailable)
 		return
 	}
-	s, ok := h.sessions.End(r.Header.Get(webproto.HeaderSession), "signed_out")
+	s, ok := h.sessions.SignOut(r.Header.Get(webproto.HeaderSession), via)
 	if !ok {
 		h.refuseSession(w, op, webproto.CodeNotFound)
 		return
