@@ -118,26 +118,27 @@ can be shown honestly without a log.
   (`internal/benchstate/update.go`), which captures the records before the callback and validates
   the transition after it, in the caller's transaction. Events are derived there from the
   before/after difference and inserted in the same transaction: a change that fails or rolls back
-  records nothing, and no event exists without its change. The one other record writer,
-  `internal/benchstate/registration.go`, records the same way. The migration writer does not
-  record (it changes format, not state).
-- **Kinds derived from the difference:** `created`, `setup_completed`, `setup_failed`, `leased`
-  (holder, lease ID), `lease_renewed` (token generation advanced), `stop_requested`, `released`,
-  `checkpoint_recorded` (sha per repository), `checkpoint_confirmed` (the forge has it),
-  `recovered`, `reclaimed` (new generation), `archived`, `deleted`. The names follow the event list
-  in the architecture (created, leased, checkpointed, released, recovered, archived), so a later
+  records nothing, and no event exists without its change. The migration writer does not record (it
+  changes format, not state). `internal/benchstate/registration.go` is not a recording point.
+- **Kinds (fixed list):** `history_started`, `created`, `recovered`, `setup_completed`, `ready`,
+  `archived`, `reclaimed`, `reaped`, `phase_changed`, `leased` (holder, lease ID), `lease_renewed`
+  (token generation advanced), `stop_requested`, `released`, `checkpoint_recorded` (sha per
+  repository), `checkpoint_confirmed` (the forge has it), `archive_refused`. There is no
+  `setup_failed`: setup failures are in setup receipts and run history. There is no `deleted`: bench
+  rows are never deleted, and `reaped` is the end of a bench. The names follow the event list in the
+  architecture (created, leased, checkpointed, released, recovered, archived), so a later
   SuperWitness export maps one to one.
 - **Recorded explicitly** (no state change): `archive_refused`, with its reason. Identical
   consecutive refusals for one bench fold into one row carrying a count, first-seen and last-seen;
   a different reason or a success starts a new row. 1 318 refusals are one row.
 - **First event on upgrade:** one `history_started` per existing bench, so the page can say
   "history starts here" instead of implying nothing happened before.
-- **Keeping:** events live as long as the bench record, and are deleted with it after the archive
-  grace. A cap of 10 000 rows per bench drops the oldest beyond it (the cap is recorded as an
-  event).
-- **Reading:** a read-only socket operation (protocol v2) and `bench history <key>`, newest first,
-  paged, with `--json`. Readable by whoever may read the bench's status today. The web relay reads
-  it through section 1's checks.
+- **Keeping:** events live as long as the bench record, and bench records are never deleted. A cap
+  of 10 000 rows per bench drops the oldest beyond it and counts them (`dropped`).
+- **Reading:** `bench events [--limit N] [--before ID] <key>`, a local read of the state, newest
+  first, paged: `{"events":[...],"next":N,"dropped":N}`. The socket operation (protocol v2), readable
+  by whoever may read the bench's status today, comes with the web read-operations work; the web
+  relay reads it through section 1's checks.
 - **Derived values:** "held since" is the time of the current lease's `leased` event; "stuck for"
   is the first-seen of the open `archive_refused` row.
 - **Tests:** each kind is recorded exactly once for its transition; a rolled-back transaction
@@ -321,7 +322,7 @@ after SuperBench ships. Nothing in SuperBench depends on it.
 ## The work, in order
 
 1. **Bench history** (section 0): migration, recording in `benchstate.Update` and registration,
-   archive refusals, `bench history`. Released as v0.0.9, then staging, then the bench host.
+   archive refusals, `bench events`. Released as v0.0.9, then staging, then the bench host.
 2. **Treaty:** extend `superbench.observation.v1` with the shapes above and accept it; refresh the
    mirror in `web/contract`.
 3. **benchd read operations** (section 1 and 4), the `host` grant scope, web sessions, the relay
