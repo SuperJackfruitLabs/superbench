@@ -6,6 +6,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New (not yet in the release or the installer): `bench-web [--socket PATH]`, the web front end's
+  server. It reads `web_address` and the TLS files from the activation file, serves plain HTTP only
+  on loopback and TLS 1.2 or newer anywhere else, and relays to benchd's web routes with only the
+  viewer's session. With `web` off it exits 0 at once; it refuses to run as root or as the
+  `superbench` user.
 - New: `bench web-login --door HOST:PORT --identity FILE --known-hosts FILE [--open]` asks the SSH
   door, with a listed key, for a one-time SuperBench web sign-in link. The link works once, within
   60 seconds, and the session it opens carries only the key's read grants. Each principal gets at

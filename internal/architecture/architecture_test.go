@@ -163,6 +163,8 @@ func TestArchitecture(t *testing.T) {
 				"internal/websession":              {"internal/remotegrant"},                                             // Web sessions and one-time key login codes, in memory.
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
+				"cmd/bench-web":                    {"internal/activation", "internal/webserver"},
+				"internal/webserver":               {"internal/activation", "internal/webproto"},
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
 				"internal/webapi":                  {"internal/bench", "internal/benchstate", "internal/remoteca", "internal/remotegrant", "internal/remotelimit", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotestate", "internal/webproto", "internal/webread", "internal/websession"},
