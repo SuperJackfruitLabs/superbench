@@ -6,6 +6,10 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: `bench web-login --door HOST:PORT --identity FILE --known-hosts FILE [--open]` asks the SSH
+  door, with a listed key, for a one-time SuperBench web sign-in link. The link works once, within
+  60 seconds, and the session it opens carries only the key's read grants. Each principal gets at
+  most 10 links a minute.
 - New: read access for the web front end in benchd, off by default. It is a new activation switch
   and a `web` block in the remote policy; nothing listens until both are set.
 - State schema 34 (the web session audit, the `attach` session kind, and web watch scopes).
