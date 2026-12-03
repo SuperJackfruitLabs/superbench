@@ -6,11 +6,21 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
-- New (not yet in the release or the installer): `bench-web [--socket PATH]`, the web front end's
-  server. It reads `web_address` and the TLS files from the activation file, serves plain HTTP only
-  on loopback and TLS 1.2 or newer anywhere else, and relays to benchd's web routes with only the
-  viewer's session. With `web` off it exits 0 at once; it refuses to run as root or as the
-  `superbench` user.
+- New: `bench-web [--socket PATH]`, the web front end's server. It reads `web_address` and the TLS
+  files from the activation file, serves plain HTTP only on loopback and TLS 1.2 or newer anywhere
+  else, and relays to benchd's web routes with only the viewer's session. With `web` off it exits 0
+  at once; it refuses to run as root or as the `superbench` user.
+- Packaging: the release archive now holds six executables, adding `bench-web`. The managed
+  installer places `/usr/local/bin/bench-web`, the `superbench-web` system account (a member of
+  the `superbench` group) and `superbench-web.service`, which it never enables or starts, and
+  writes the account's uid into `/etc/superbench/benchd.env` as `BENCHD_WEB_RELAY_UID` (a new
+  setting the installer validates; benchd reads it). `--upgrade` from v0.0.9 installs all of these
+  new on the live root, leaving web off. A `benchd.env` that names another relay uid, or an
+  existing `superbench-web` account that is not a nologin system account, refuses before any
+  change. If the account cannot be created the installer warns and leaves the setting empty, and
+  benchd refuses `web` without it. The TLS key must be readable by `superbench-web` alone (root,
+  group `superbench-web`, 0640). Steps under "SuperBench web" in `docs/pilot-installation.md`;
+  the rollback there now also lists `bench-web`.
 - New: `bench web-login --door HOST:PORT --identity FILE --known-hosts FILE [--open]` asks the SSH
   door, with a listed key, for a one-time SuperBench web sign-in link. The link works once, within
   60 seconds, and the session it opens carries only the key's read grants. Each principal gets at

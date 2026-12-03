@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Build release archives and SHA256SUMS for the five SuperBench commands:
-# bench, benchd, bench-quota, bench-payload and bench-sftp, for Linux amd64.
+# Build release archives and SHA256SUMS for the six SuperBench commands:
+# bench, benchd, bench-quota, bench-payload, bench-sftp and bench-web, for Linux amd64.
 # arm64 waits until the payload helper builds on arm64, which needs a reviewed Dup2
 # replacement with its privileged fixture.
 #
@@ -12,7 +12,14 @@
 # timestamp of its own; both are normalised so two runs give the same bytes.
 #
 # Output goes to dist/ by default, or to $OUT_DIR when set.
+# scripts/release.sh --commands prints the command list and builds nothing.
 set -euo pipefail
+
+readonly COMMANDS="bench benchd bench-quota bench-payload bench-sftp bench-web"
+if [ "${1:-}" = "--commands" ]; then
+  echo "$COMMANDS"
+  exit 0
+fi
 
 TAG="${1:-}"
 if [ -z "$TAG" ]; then
@@ -34,7 +41,6 @@ case "$VERSION" in
 esac
 
 readonly EPOCH="202601010000"
-readonly COMMANDS="bench benchd bench-quota bench-payload bench-sftp"
 readonly PKG="forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/buildinfo"
 
 # GNU tar (Linux, CI) and bsdtar (macOS) spell "pretend the owner is root" differently.
