@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 )
 
@@ -206,7 +207,11 @@ func (f *fakeIssuer) authorize(t *testing.T, s *Server, location string, quiet b
 		t.Fatalf("redirect to %q, want the issuer's authorization endpoint", location)
 	}
 	q := u.Query()
-	want := map[string]string{"response_type": "code", "client_id": "bench-web-client", "redirect_uri": "http://" + s.address.String() + "/callback",
+	origin := "http://" + s.address.String()
+	if s.public != "" {
+		origin = s.public
+	}
+	want := map[string]string{"response_type": "code", "client_id": "bench-web-client", "redirect_uri": origin + "/callback",
 		"scope": "openid", "code_challenge_method": "S256", "tenant": "bench"}
 	for k, v := range want {
 		if q.Get(k) != v {
@@ -237,7 +242,10 @@ type rig struct {
 
 var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { t.Helper(); return newRigWith(t, webOn("127.0.0.1:0")) }
+
+// newRigWith is the rig with bench-web started from sw.
+func newRigWith(t *testing.T, sw activation.Switches) *rig {
 	t.Helper()
 	clk := &clock{t: t0}
 	b := &sessionsBenchd{now: clk.now, tokens: map[string]string{}, codes: map[string]bool{}, sessions: map[string]string{}}
@@ -245,7 +253,7 @@ func newRig(t *testing.T) *rig {
 	iss.srv = httptest.NewTLSServer(iss)
 	t.Cleanup(iss.srv.Close)
 	b.issuer = iss.srv.URL
-	s, err := New(Config{Socket: listenUnix(t, b), Switches: webOn("127.0.0.1:0"), Now: clk.now})
+	s, err := New(Config{Socket: listenUnix(t, b), Switches: sw, Now: clk.now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,10 +272,14 @@ func newRig(t *testing.T) *rig {
 type tab struct {
 	h      http.Handler
 	jar    map[string]*http.Cookie
-	remote string // the connection's address; empty is httptest's 192.0.2.1
+	remote string // the connection's address
 }
 
-func (r *rig) tab() *tab { return &tab{h: r.s.Handler(), jar: map[string]*http.Cookie{}} }
+// tab is a browser on a tailnet address (key links work only from private
+// ones).
+func (r *rig) tab() *tab {
+	return &tab{h: r.s.Handler(), jar: map[string]*http.Cookie{}, remote: "100.64.0.20:5000"}
+}
 
 // tabFrom is a browser connecting from remote (host:port).
 func (r *rig) tabFrom(remote string) *tab {
@@ -280,9 +292,7 @@ func (r *rig) tabFrom(remote string) *tab {
 // pairs, and keeps the cookies the reply sets.
 func (b *tab) do(method, target, body string, headers ...string) (*http.Response, string) {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
-	if b.remote != "" {
-		req.RemoteAddr = b.remote
-	}
+	req.RemoteAddr = b.remote
 	for _, c := range b.jar {
 		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	}
@@ -387,7 +397,7 @@ func TestCodeFlowWithPKCEAndNonce(t *testing.T) {
 	// benchd got the issuer's name, the ID token as minted and the nonce.
 	seen := r.signIns()
 	if len(seen) != 1 || seen[0].req.OIDC == nil || seen[0].req.OIDC.Issuer != "accounts" || seen[0].req.OIDC.Nonce != nonce ||
-		seen[0].source != "192.0.2.1" || seen[0].session != "" {
+		seen[0].source != "100.64.0.20" || seen[0].session != "" {
 		t.Fatalf("benchd saw %+v", seen)
 	}
 	tok := seen[0].req.OIDC.IDToken
@@ -669,7 +679,7 @@ func TestKeyLoginOnce(t *testing.T) {
 	if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"next":"/"}` || b.jar["sb_session"] == nil || !strings.Contains(setCookieLine(resp, "sb_session"), "SameSite=Lax") {
 		t.Fatalf("key login: %d %s", resp.StatusCode, body)
 	}
-	if seen := r.signIns(); len(seen) != 1 || seen[0].req.KeyLogin == nil || seen[0].req.KeyLogin.Code != code || seen[0].source != "192.0.2.1" {
+	if seen := r.signIns(); len(seen) != 1 || seen[0].req.KeyLogin == nil || seen[0].req.KeyLogin.Code != code || seen[0].source != "100.64.0.20" {
 		t.Fatalf("benchd saw %+v", seen)
 	}
 	// The same code again, from another browser (one that sends Origin

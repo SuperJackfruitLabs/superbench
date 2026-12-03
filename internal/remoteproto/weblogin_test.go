@@ -28,6 +28,9 @@ func TestValidWebLoginURL(t *testing.T) {
 		"https://[fd00::1]:443/key-login#" + testCode,
 		"http://127.0.0.1:8080/key-login#" + testCode,
 		"http://[::1]:8080/key-login#" + testCode,
+		// web_public_url: a DNS name, with or without a port.
+		"https://b1.hosts.example.dev/key-login#" + testCode,
+		"https://bench-1.example.org:8443/key-login#" + testCode,
 	} {
 		if !ValidWebLoginURL(u) {
 			t.Errorf("refused %s", u)
@@ -47,6 +50,16 @@ func TestValidWebLoginURL(t *testing.T) {
 		"file:///key-login#" + testCode,
 		"-https://h/key-login#" + testCode,
 		"https://h:1/key-login#" + testCode + "\n",
+		"http://b1.hosts.example.dev/key-login#" + testCode, // a name only over https
+		"https://B1.hosts.example.dev/key-login#" + testCode,
+		"https://localhost/key-login#" + testCode,
+		"https://b1.hosts.example.dev:0/key-login#" + testCode,
+		"https://b1.hosts.example.dev:08443/key-login#" + testCode,
+		"https://b1.hosts.example.dev./key-login#" + testCode,
+		"https://-b1.example.dev/key-login#" + testCode,
+		"https://b1_x.example.dev/key-login#" + testCode,
+		"https://203.0.113/key-login#" + testCode,
+		"https://b1.hosts.example.dev/key-login/#" + testCode,
 	} {
 		if ValidWebLoginURL(u) {
 			t.Errorf("accepted %q", u)

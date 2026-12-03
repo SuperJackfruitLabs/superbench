@@ -12,7 +12,8 @@ import unittest
 import subprocess
 
 from install import (ACTIVATION_FILE, ACTIVATION_SWITCHES, CGROUP_ROOT, EXECUTABLES, POLICY_FILE,
-                     REGISTRY_FILE, DATA_ROOT, ENV_FILE, QUOTA_HELPER, STORAGE_FILE, UNIT_FILE, WEB_UNIT_FILE,
+                     REGISTRY_FILE, DATA_ROOT, ENV_FILE, QUOTA_HELPER, STORAGE_FILE, UNIT_FILE, WEB_DROPIN,
+                     WEB_DROPIN_BODY, WEB_UNIT_FILE,
                      MissingAccount, account_ids,
                      check_data_mount,
                      activation_document, apply, checked_path, identity_documents, install,
@@ -412,9 +413,9 @@ class WebFrontEnd(unittest.TestCase):
             raise MissingAccount("account or group is missing: " + name)
         return self.accounts(name)
 
-    def prepare(self, lookup=None):
+    def prepare(self, lookup=None, activation=True):
         args = SimpleNamespace(bin_dir=self.bins, root=self.target, managed=True, prepare=True, identity=False,
-                               activation=True, cgroup_root=CGROUP_ROOT)
+                               activation=activation, cgroup_root=CGROUP_ROOT)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             apply(args, run=self.run_command, lookup=lookup or self.lookup, live=True)
@@ -433,7 +434,9 @@ class WebFrontEnd(unittest.TestCase):
         for line in ["After=superbench.service", "Requires=superbench.service", "User=superbench-web",
                      "SupplementaryGroups=superbench", "ExecStart=/usr/local/bin/bench-web",
                      "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "NoNewPrivileges=yes",
-                     "CapabilityBoundingSet=", "ReadOnlyPaths=/etc/superbench", "WantedBy=multi-user.target"]:
+                     "CapabilityBoundingSet=", "ReadOnlyPaths=/etc/superbench", "WantedBy=multi-user.target",
+                     # web_acme's certificate cache, private to superbench-web.
+                     "StateDirectory=superbench-web", "StateDirectoryMode=0700"]:
             self.assertIn(line, lines)
         # No capability at all by default: a port below 1024 is the operator's drop-in.
         self.assertFalse([l for l in lines if l.startswith(("AmbientCapabilities", "EnvironmentFile"))])
@@ -506,6 +509,58 @@ class WebFrontEnd(unittest.TestCase):
         warning = self.prepare(lookup=lambda name: self.accounts(name))
         self.assertIn("BENCHD_WEB_RELAY_UID=\n", self.env())
         self.assertIn("web cannot be turned on", warning)
+
+    def test_port_capability_drop_in_follows_the_activation_file(self):
+        activation = self.target / ACTIVATION_FILE
+        activation.parent.mkdir(parents=True)
+        dropin = self.target / WEB_DROPIN
+        self.assertIn(b"CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n", WEB_DROPIN_BODY)
+        self.assertIn(b"AmbientCapabilities=CAP_NET_BIND_SERVICE\n", WEB_DROPIN_BODY)
+        # Only that capability: no other setting in the drop-in.
+        settings = [l for l in WEB_DROPIN_BODY.decode().splitlines() if l and not l.startswith(("#", "["))]
+        self.assertEqual(settings, ["CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "AmbientCapabilities=CAP_NET_BIND_SERVICE"])
+        head = '{"version":"superbench.activation.v1","web":true'
+        for document, low in [
+                (head + ',"web_address":"203.0.113.5:443","web_acme":true}', True),
+                (head + ',"web_address":"127.0.0.1:8080"}', False),
+                (head + ',"web_address":"100.64.0.7:443"}', True),
+                (head + ',"web_address":"[fd00::7]:80"}', True),
+                (head + ',"web_address":"100.64.0.7:1024"}', False),
+                (head + ',"web_address":"100.64.0.7:8443","web_acme":false}', False),
+                ('{"version":"superbench.activation.v1","web":false}', False),
+                (None, False)]:
+            if document is None:
+                activation.unlink()
+            else:
+                activation.write_text(document)
+            self.prepare(activation=False)
+            if low:
+                self.assertEqual(dropin.read_bytes(), WEB_DROPIN_BODY, document)
+                self.assertEqual(dropin.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(dropin.parent.stat().st_mode & 0o777, 0o755)
+            else:
+                self.assertFalse(os.path.lexists(dropin), document)
+        self.assertIn(["systemctl", "daemon-reload"], self.commands)
+        # An activation file that is not a JSON object refuses before any effect.
+        activation.write_text("[1]")
+        (self.target / "usr/local/bin/bench-web").unlink()
+        with self.assertRaisesRegex(ValueError, "port capability"):
+            self.prepare(activation=False)
+        self.assertFalse((self.target / "usr/local/bin/bench-web").exists())
+
+    def test_web_capability_flag_is_for_the_live_managed_root_alone(self):
+        for flags in (["--web-capability"], ["--web-capability", "--managed", "--prepare"],
+                      ["--web-capability", "--managed", "--bin-dir", str(self.bins)]):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as stop:
+                main(["--root", str(self.target), *flags])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("--web-capability applies only with --root / --managed and no other action", stderr.getvalue())
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            main(["--root", str(self.target), "--managed"])
+        self.assertIn("--bin-dir is required", stderr.getvalue())
+        self.assertEqual(list(self.target.iterdir()), [])
 
     def test_web_unit_not_enabled_by_install(self):
         self.prepare()

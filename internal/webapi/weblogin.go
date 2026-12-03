@@ -14,6 +14,7 @@ const WebLoginLimit = 10
 
 // WebLogin is the SSH door's web-login: a one-time key login code for
 // principal, carrying only the read grants among grants, in the link
+// <web_public_url>/key-login#<code>, or without a public URL
 // http(s)://<web_address>/key-login#<code>. Plain http is only for a loopback
 // address without TLS files. A principal past WebLoginLimit links in the last
 // minute gets remoteproto.ErrWebLoginLimited.
@@ -36,6 +37,9 @@ func (h *Handler) WebLogin(principal string, grants []remotegrant.Grant) (string
 	code, err := h.sessions.MintKeyCode(principal, read)
 	if err != nil {
 		return "", err
+	}
+	if h.public != "" {
+		return h.public + "/key-login#" + code, nil
 	}
 	scheme := "https"
 	if !h.tls && h.address.Addr().IsLoopback() {

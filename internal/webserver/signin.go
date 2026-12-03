@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
 )
 
 const (
@@ -96,14 +98,17 @@ func newSignins() *signins {
 	return &signins{viewers: map[string]viewer{}, spent: map[string]time.Time{}, starts: map[netip.Prefix]window{}}
 }
 
-// sourceOf is r's source for the start cap: the connection's IPv4 address,
-// or its IPv6 /64. A request without one shares the zero prefix.
-func sourceOf(r *http.Request) netip.Prefix {
-	ap, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
+// source is the viewer's address: the connection's peer, or in proxy mode
+// the loopback proxy's right-most X-Forwarded-For entry (webreach.Source).
+func (s *Server) source(r *http.Request) (netip.Addr, bool) { return webreach.Source(r, s.proxy) }
+
+// sourceOf is r's source for the start cap: the viewer's IPv4 address, or
+// its IPv6 /64. A request without one shares the zero prefix.
+func (s *Server) sourceOf(r *http.Request) netip.Prefix {
+	a, ok := s.source(r)
+	if !ok {
 		return netip.Prefix{}
 	}
-	a := ap.Addr().Unmap().WithZone("")
 	bits := 32
 	if a.Is6() {
 		bits = 64
@@ -350,7 +355,7 @@ var notes = map[string]string{
 // start begins a sign-in with the named issuer: a fresh state, nonce and
 // PKCE verifier sealed in sb_login, and a redirect to the issuer.
 func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string, quiet bool) {
-	if !s.signins.allowStart(sourceOf(r), s.now()) {
+	if !s.signins.allowStart(s.sourceOf(r), s.now()) {
 		page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Message: "Too many sign-ins from your address. Try again in a few minutes."})
 		return
 	}
@@ -484,7 +489,8 @@ var refusedText = map[int]string{
 // its cookie cleared only with replace; without it nothing changes.
 func (s *Server) open(w http.ResponseWriter, r *http.Request, body []byte, method, issuer string, replace bool) (string, int) {
 	old := handle(r)
-	_, reply, err := s.relay.SignIn(r.Context(), r, old, body)
+	source, _ := s.source(r)
+	_, reply, err := s.relay.SignIn(r.Context(), source, old, body)
 	if err != nil {
 		log.Printf("bench-web: sign-in: %v", err)
 		return "", http.StatusBadGateway
@@ -546,9 +552,23 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	return site == "same-origin" || (site == "" && r.Header.Get("Origin") == s.origin())
 }
 
+// keyReach reports whether r's viewer may use a key link: only from a
+// loopback, private (RFC 1918, unique local), link-local or tailnet address.
+// From anywhere else, as for any viewer on a public hostname, sign-in is the
+// issuer's alone.
+func (s *Server) keyReach(r *http.Request) bool {
+	a, ok := s.source(r)
+	return ok && (a.IsLoopback() || activation.PrivateAddress(a))
+}
+
 // keyLogin is /key-login: GET is the page whose script posts the link's
 // fragment; POST {"code": …} (JSON, same origin) redeems it once at benchd.
+// From a public source both are the sign-in page with the issuers only.
 func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.keyReach(r) {
+		s.signinPage(w, r, http.StatusForbidden, "/", "Key sign-in links work only from a private network or tailnet address.")
+		return
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		// Only a link opened from outside the browser (a terminal, xdg-open,
 		// open: Sec-Fetch-Site none) posts at once. Reached from a page, or
@@ -703,9 +723,9 @@ func page(w http.ResponseWriter, status int, d pageData) {
 }
 
 // signinPage is the sign-in page: a link per issuer that keeps back, and the
-// key-login hint when listed keys are on.
+// key-login hint when listed keys are on and the viewer may use a key link.
 func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, status int, back, message string) {
-	d := pageData{Title: "Sign in", Message: message, Keys: s.keys, Choices: true}
+	d := pageData{Title: "Sign in", Message: message, Keys: s.keys && s.keyReach(r), Choices: true}
 	list, err := s.issuers(r.Context())
 	if err != nil && message == "" {
 		status, d.Message = http.StatusServiceUnavailable, "Sign-in is not available right now."

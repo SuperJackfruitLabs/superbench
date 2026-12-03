@@ -22,8 +22,8 @@ var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": tr
 
 // Relay calls benchd's /v2/web/* routes over its Unix socket. A request
 // carries only what the relay sets: the session handle, the JSON body and,
-// on sign-in, the source address taken from the browser's connection. No
-// browser header or cookie is ever copied.
+// on sign-in, the viewer's source address. No browser header or cookie is
+// ever copied.
 type Relay struct {
 	client *http.Client
 }
@@ -48,26 +48,16 @@ func (r Relay) Do(ctx context.Context, method, path, session string, body []byte
 	return r.do(ctx, method, path, session, "", body)
 }
 
-// SignIn is POST /v2/web/sessions for the browser request it answers. The
-// Superbench-Web-Source header is the browser connection's IP, never a
-// header the browser sent; a renewal passes the current session handle.
-func (r Relay) SignIn(ctx context.Context, browser *http.Request, session string, body []byte) (status int, reply []byte, err error) {
-	source, ok := Source(browser)
-	if !ok {
-		return 0, nil, errors.New("web relay: the browser connection has no IP address")
+// SignIn is POST /v2/web/sessions for a viewer at source, the address
+// webreach.Source resolved from the browser's connection (in proxy mode, the
+// loopback proxy's X-Forwarded-For), sent as Superbench-Web-Source; a
+// renewal passes the current session handle.
+func (r Relay) SignIn(ctx context.Context, source netip.Addr, session string, body []byte) (status int, reply []byte, err error) {
+	s := source.Unmap().WithZone("").String()
+	if !source.IsValid() || !webproto.ValidSource(s) {
+		return 0, nil, errors.New("web relay: the viewer has no IP address")
 	}
-	return r.do(ctx, http.MethodPost, "/v2/web/sessions", session, source, body)
-}
-
-// Source is the IP literal of the request's connection, from RemoteAddr
-// only: no zone, IPv4 written dotted.
-func Source(r *http.Request) (string, bool) {
-	ap, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
-		return "", false
-	}
-	s := ap.Addr().Unmap().WithZone("").String()
-	return s, webproto.ValidSource(s)
+	return r.do(ctx, http.MethodPost, "/v2/web/sessions", session, s, body)
 }
 
 func (r Relay) do(ctx context.Context, method, path, session, source string, body []byte) (int, []byte, error) {

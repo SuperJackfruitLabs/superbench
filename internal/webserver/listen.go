@@ -8,8 +8,10 @@ import (
 	"net/netip"
 	"os/user"
 	"strconv"
+	"strings"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
 )
 
 // bind is net.Listen; tests replace it to prove a refusal binds nothing.
@@ -21,9 +23,11 @@ var bind = net.Listen
 func installed() error { return nil }
 
 // listen applies the activation rules (loopback may be plain HTTP, any other
-// address needs web_tls_cert and web_tls_key, never a wildcard), loads the
-// TLS pair with TLS 1.2 as the minimum, and only then binds web_address.
-func listen(s activation.Switches) (net.Listener, *tls.Config, error) {
+// address needs web_tls_cert and web_tls_key or web_acme, never a wildcard),
+// loads the TLS pair with TLS 1.2 as the minimum, or with web_acme sets up
+// the certificate manager for web_public_url's host with its cache in
+// acmeCache, and only then binds web_address: one listener, no other port.
+func listen(s activation.Switches, acmeCache string) (net.Listener, *tls.Config, error) {
 	if err := s.Check(installed, installed); err != nil {
 		return nil, nil, err
 	}
@@ -31,6 +35,10 @@ func listen(s activation.Switches) (net.Listener, *tls.Config, error) {
 		return nil, nil, ErrOff
 	}
 	var cfg *tls.Config
+	if s.WebACME {
+		host, _, _ := strings.Cut(strings.TrimPrefix(s.WebPublicURL, "https://"), ":")
+		cfg, _ = webreach.ACME(host, s.WebACMEEmail, acmeCache)
+	}
 	if s.WebTLSCert != "" {
 		pair, err := tls.LoadX509KeyPair(s.WebTLSCert, s.WebTLSKey)
 		if err != nil {

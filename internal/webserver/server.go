@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webui"
 )
 
@@ -30,6 +31,9 @@ type Config struct {
 	Switches activation.Switches
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// ACMECache is the certificate cache with web_acme; "" is
+	// webreach.CacheDir.
+	ACMECache string
 }
 
 // Server is a bound listener and the handler it serves.
@@ -41,6 +45,8 @@ type Server struct {
 	static fs.FS // the page app: index.html and hashed assets; nil serves none
 
 	address netip.AddrPort // web_address as configured, for redirect_uri
+	public  string         // web_public_url: the origin when set
+	proxy   bool           // behind a loopback proxy: the viewer is its X-Forwarded-For
 	keys    bool           // listed keys are on: the sign-in page says how
 	seal    sealer         // sb_login's in-memory key
 	tokens  *http.Client   // issuers' token endpoints
@@ -51,7 +57,11 @@ type Server struct {
 // set and binds web_address. With web off it returns ErrOff; a refusal is
 // the activation error, and nothing is bound.
 func New(c Config) (*Server, error) {
-	ln, cfg, err := listen(c.Switches)
+	cache := c.ACMECache
+	if cache == "" {
+		cache = webreach.CacheDir
+	}
+	ln, cfg, err := listen(c.Switches, cache)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +74,10 @@ func New(c Config) (*Server, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now, static: webui.Dist(), address: c.Switches.WebAddress,
-		keys: c.Switches.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
+	sw := c.Switches
+	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now, static: webui.Dist(), address: sw.WebAddress,
+		public: sw.WebPublicURL, proxy: sw.WebPublicURL != "" && sw.WebAddress.Addr().Unmap().IsLoopback(),
+		keys: sw.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }
 
 // Addr is the bound address.
@@ -74,7 +86,7 @@ func (s *Server) Addr() net.Addr { return s.ln.Addr() }
 // Handler is every route, behind the security headers. Paths are matched
 // as sent: nothing is cleaned or redirected.
 func (s *Server) Handler() http.Handler {
-	return secure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return secure(strings.HasPrefix(s.origin(), "https://"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
 		case strings.HasPrefix(p, "/assets/"):

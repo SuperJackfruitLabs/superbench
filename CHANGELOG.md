@@ -6,6 +6,19 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: SuperBench web can be reached beyond a tailnet. `web_public_url` (`https://<hostname>`, a DNS
+  name) is now required off loopback; it is the sign-in return address, the same-origin origin and
+  the `bench web-login` link. `web_acme` (with optional `web_acme_email`) has `bench-web` get its own
+  Let's Encrypt certificate for that name on port 443 (TLS-ALPN-01; nothing on port 80), kept in
+  `/var/lib/superbench-web/acme` (the unit's new `StateDirectory`). Behind a reverse proxy or tunnel,
+  a loopback `web_address` with `web_public_url` takes the viewer's address from the right-most
+  `X-Forwarded-For` entry, from a loopback connection only. Responses on an https origin carry HSTS
+  (one year, this host only). Key sign-in links work only for viewers on loopback, private,
+  link-local or tailnet addresses; public viewers sign in with an issuer. The installer writes a
+  `CAP_NET_BIND_SERVICE`-only drop-in for the unit when `web_acme` or a port below 1024 needs it
+  (and removes it otherwise); `install.py --root / --managed --web-capability` refreshes it alone.
+  Fixed: an `Origin` on port 443 or from an IPv4-mapped `web_address` no longer fails the
+  same-origin check.
 - New: `bench-web [--socket PATH]`, the web front end's server. It reads `web_address` and the TLS
   files from the activation file, serves plain HTTP only on loopback and TLS 1.2 or newer anywhere
   else, and relays to benchd's web routes with only the viewer's session. With `web` off it exits 0

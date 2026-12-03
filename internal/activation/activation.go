@@ -81,6 +81,13 @@ type Switches struct {
 	WebAddress netip.AddrPort
 	// WebTLSCert and WebTLSKey are absolute paths, both set or both empty.
 	WebTLSCert, WebTLSKey string
+	// WebPublicURL is web_public_url, the origin browsers use: https://<host>
+	// or https://<host>:<port> (":443" dropped), or empty.
+	WebPublicURL string
+	// WebACME has bench-web obtain its certificate for WebPublicURL's host
+	// itself (TLS-ALPN-01 on port 443); WebACMEEmail is the ACME contact.
+	WebACME      bool
+	WebACMEEmail string
 }
 
 // Any reports whether at least one default-off path is enabled. The idle
@@ -104,11 +111,11 @@ func (s Switches) ReclaimIdle() time.Duration {
 }
 
 func (s Switches) String() string {
-	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s web=%t web_address=%s web_tls_cert=%s web_tls_key=%s",
+	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s web=%t web_address=%s web_tls_cert=%s web_tls_key=%s web_public_url=%s web_acme=%t web_acme_email=%s",
 		s.FreshPayload, s.FiniteIO, s.ReceiptLookup, s.Cancellation, s.RegistrationObservation, s.ReclaimIdle(),
 		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC,
 		s.RemotePublic, fleetAddressText(s.RemotePublicAddress), s.Web, fleetAddressText(s.WebAddress),
-		dash(s.WebTLSCert), dash(s.WebTLSKey))
+		dash(s.WebTLSCert), dash(s.WebTLSKey), dash(s.WebPublicURL), s.WebACME, dash(s.WebACMEEmail))
 }
 
 // validIdleHours is the accepted range of fresh_reclaim_idle_hours: 0 turns the
@@ -139,6 +146,8 @@ func (s *Switches) field(name string) *bool {
 		return &s.RemotePublic
 	case "web":
 		return &s.Web
+	case "web_acme":
+		return &s.WebACME
 	}
 	return nil
 }
@@ -162,8 +171,10 @@ func (s *Switches) field(name string) *bool {
 //     address.
 //   - web needs remote_access, remote_watchers, remote_keys or remote_oidc and
 //     web_address; web_address needs web and is never a wildcard; an address
-//     off loopback needs web_tls_cert and web_tls_key; a public one (neither
-//     loopback nor private) also needs remote_access_public.
+//     off loopback needs web_public_url and either web_tls_cert and
+//     web_tls_key or web_acme; a public one (neither loopback nor private)
+//     also needs remote_access_public. web_acme needs web_public_url, no TLS
+//     files and web_address off loopback on port 443.
 //   - finite_io and registration_observation act only on Fresh payload trees,
 //     so they need fresh_payload. So does fresh_reclaim_idle_hours, which only
 //     Fresh benches use, and it must be 0 or 1 to 8760 hours.
@@ -273,6 +284,17 @@ func Parse(raw []byte) (Switches, error) {
 				return Switches{}, refuse("web_address must be an ip:port string with a nonzero port and no zone")
 			}
 			s.WebAddress = addr
+			continue
+		}
+		if key == "web_public_url" || key == "web_acme_email" {
+			text, ok := value.(string)
+			if key == "web_public_url" {
+				if s.WebPublicURL, ok = publicURL(text, ok); !ok {
+					return Switches{}, refuse("web_public_url must be https://<hostname>")
+				}
+			} else if s.WebACMEEmail = text; !ok || !plainEmail(text) {
+				return Switches{}, refuse("web_acme_email must be a plain address of at most 254 bytes")
+			}
 			continue
 		}
 		if key == "web_tls_cert" || key == "web_tls_key" {

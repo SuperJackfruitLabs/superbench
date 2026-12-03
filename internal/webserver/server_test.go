@@ -29,6 +29,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
 )
 
 // webOn is a valid web setup on loopback (plain HTTP allowed there).
@@ -53,6 +54,7 @@ func TestRefusesPlainHTTPOffLoopback(t *testing.T) {
 	noBind(t)
 	public := webOn("203.0.113.5:8443")
 	public.WebTLSCert, public.WebTLSKey = "/etc/superbench/w.crt", "/etc/superbench/w.key"
+	public.WebPublicURL = "https://bench.example.org"
 	cases := []struct {
 		name string
 		s    activation.Switches
@@ -363,7 +365,8 @@ func TestRelayCarriesSessionHeaderOnly(t *testing.T) {
 		{"[::ffff:192.0.2.4]:443", "192.0.2.4"},
 		{"[fe80::1%eth0]:443", "fe80::1"},
 	} {
-		if _, _, err := relay.SignIn(context.Background(), browser(tc.remote), "", []byte(`{"key_login":"x"}`)); err != nil {
+		source, _ := webreach.Source(browser(tc.remote), false)
+		if _, _, err := relay.SignIn(context.Background(), source, "", []byte(`{"key_login":"x"}`)); err != nil {
 			t.Fatalf("%s: %v", tc.remote, err)
 		}
 		seen, _ = f.requests()
@@ -379,7 +382,7 @@ func TestRelayCarriesSessionHeaderOnly(t *testing.T) {
 	seen, _ = f.requests()
 	n := len(seen)
 	// A connection without a usable IP refuses before the socket.
-	if _, _, err := relay.SignIn(context.Background(), browser("not-an-address"), "", nil); err == nil {
+	if _, _, err := relay.SignIn(context.Background(), netip.Addr{}, "", nil); err == nil {
 		t.Fatal("sign-in without a source accepted")
 	}
 	// Refused before the socket: a path outside /v2/web/, a malformed handle.

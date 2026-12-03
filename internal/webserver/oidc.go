@@ -12,6 +12,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -96,17 +97,29 @@ func (s *Server) issuer(ctx context.Context, name string) (webproto.ConfigIssuer
 	return webproto.ConfigIssuer{}, fmt.Errorf("web config: no issuer %q", name)
 }
 
-// redirectURI is where issuers send the browser back: http only on a
-// loopback address without TLS files, as bench web-login builds its link.
+// redirectURI is where issuers send the browser back: the origin's
+// /callback, as bench web-login builds its link from the same origin.
 func (s *Server) redirectURI() string { return s.origin() + "/callback" }
 
-// origin is this server's origin as browsers see it at web_address.
+// origin is this server's origin as browsers see it: web_public_url when
+// set, else web_address (unmapped), without the scheme's default port, as
+// browsers write it in Origin.
 func (s *Server) origin() string {
-	scheme := "https"
-	if s.tls == nil && s.address.Addr().IsLoopback() {
-		scheme = "http"
+	if s.public != "" {
+		return s.public
 	}
-	return scheme + "://" + s.address.String()
+	a := s.address.Addr().Unmap()
+	scheme, port := "https", uint16(443)
+	if s.tls == nil && a.IsLoopback() {
+		scheme, port = "http", 80
+	}
+	if s.address.Port() == port {
+		if a.Is6() {
+			return scheme + "://[" + a.String() + "]"
+		}
+		return scheme + "://" + a.String()
+	}
+	return scheme + "://" + netip.AddrPortFrom(a, s.address.Port()).String()
 }
 
 // authorizeURL is the authorization request: code flow, PKCE S256, the

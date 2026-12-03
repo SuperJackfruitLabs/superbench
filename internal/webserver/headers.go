@@ -15,12 +15,20 @@ const (
 	immutable             = "public, max-age=31536000, immutable"
 )
 
+// hsts is the Strict-Transport-Security value on an https origin: a year,
+// this host only (no includeSubDomains, no preload).
+const hsts = "max-age=31536000"
+
 // secure sets the security headers and no-store before any handler runs, so
 // every response carries them, including a 404, an error and any early
-// return. Only a hashed asset actually served replaces Cache-Control.
-func secure(next http.Handler) http.Handler {
+// return; with https (the origin browsers use is https) also HSTS. Only a
+// hashed asset actually served replaces Cache-Control.
+func secure(https bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		if https {
+			h.Set("Strict-Transport-Security", hsts)
+		}
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")

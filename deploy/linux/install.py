@@ -11,6 +11,9 @@ Starting or enabling the service is a separate operator action after configurati
 A managed install also places bench-web, its superbench-web account and its unit;
 the unit is never enabled or started. On the live root, --prepare and --upgrade
 create that account and record its uid as BENCHD_WEB_RELAY_UID in benchd.env.
+They, and --web-capability alone, also write the unit's drop-in granting only
+CAP_NET_BIND_SERVICE when the activation file sets web_acme or a web_address port
+below 1024, and remove it otherwise.
 
 An installed file that differs is refused, except in --upgrade mode: then only the
 six executables (bench, benchd, bench-quota, bench-payload, bench-sftp, bench-web) may
@@ -685,6 +688,46 @@ def web_account(root, run, lookup):
     publish(path, "".join(lines).encode("ascii"), stat.S_IMODE(st.st_mode), replace=True)
 
 
+# The only capability bench-web is ever given, and only for a port below 1024.
+WEB_DROPIN = "etc/systemd/system/superbench-web.service.d/bind-port.conf"
+WEB_DROPIN_BODY = (b"# Written by the SuperBench installer: web_acme is on or web_address's port is below 1024.\n"
+                   b"[Service]\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n")
+PORT = re.compile(r"[0-9]{1,5}")
+
+
+def web_low_port(root):
+    """Whether the activation file has bench-web bind a port below 1024: web_acme (port 443) or
+    web_address's port. No file, or web settings absent, is no."""
+    path = checked_path(root, ACTIVATION_FILE)
+    if not os.path.lexists(path):
+        return False
+    try:
+        document = json.loads(path.read_bytes())
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if not isinstance(document, dict):
+        raise ValueError("the activation file is not a JSON object; cannot decide bench-web's port capability: "
+                         + str(path))
+    if document.get("web_acme") is True:
+        return True
+    address = document.get("web_address")
+    port = address.rpartition(":")[2] if isinstance(address, str) else ""
+    return bool(PORT.fullmatch(port)) and 0 < int(port) < 1024
+
+
+def web_capability(root, low):
+    """Write the drop-in granting CAP_NET_BIND_SERVICE alone when low; remove it otherwise."""
+    path = checked_path(root, WEB_DROPIN)
+    if not low:
+        if os.path.lexists(path):
+            os.unlink(path)
+        return
+    if path.is_file() and not path.is_symlink() and path.read_bytes() == WEB_DROPIN_BODY:
+        return
+    make_parents(path.parent)
+    publish(path, WEB_DROPIN_BODY, 0o644, replace=True)
+
+
 def unit_stopped(run=subprocess.run):
     """True only when systemd reports the unit inactive or failed with no main process."""
     shown = run(["systemctl", "show", "--property=ActiveState", "--property=MainPID", "superbench.service"],
@@ -695,7 +738,7 @@ def unit_stopped(run=subprocess.run):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--managed", action="store_true", help="keep data root owned; install fixed helper sudo rule")
     parser.add_argument("--prepare", action="store_true", help="live root only: prepare accounts/directories; never start service")
@@ -718,7 +761,25 @@ def main(argv=None):
                         help="with --upgrade: a new directory that receives the replaced executables")
     parser.add_argument("--sums", type=Path, metavar="SHA256SUMS",
                         help="with --upgrade: the new build's reviewed digests, checked against --bin-dir")
+    parser.add_argument("--web-capability", action="store_true",
+                        help="live managed root only, on its own: write or remove superbench-web's "
+                             "CAP_NET_BIND_SERVICE drop-in from the activation file, then reload systemd")
     args = parser.parse_args(argv)
+    if args.web_capability:
+        actions = ("bin_dir", "prepare", "identity", "activation", "storage", "upgrade", "previous", "backup", "sums")
+        others = [flag for flag in actions if getattr(args, flag) not in (None, False)]
+        if others or args.root != Path("/") or not args.managed:
+            parser.error("--web-capability applies only with --root / --managed and no other action")
+        if platform.system() != "Linux" or os.geteuid() != 0:
+            parser.error("live installation requires Linux root")
+        low = web_low_port(args.root)
+        web_capability(args.root, low)
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        print("superbench-web.service %s CAP_NET_BIND_SERVICE; restart it to apply."
+              % ("now has" if low else "has no"))
+        return
+    if args.bin_dir is None:
+        parser.error("--bin-dir is required")
     if any(args.upgrade != (value is not None) for value in (args.previous, args.backup, args.sums)):
         parser.error("--upgrade needs --previous, --backup and --sums, and they need --upgrade")
     if not args.root.is_absolute() or str(args.root) != os.path.normpath(str(args.root)) or args.root != args.root.resolve():
@@ -799,6 +860,7 @@ def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount
     web = args.managed and (args.prepare or upgrade is not None and live)
     if web:
         preflight_web(args.root, lookup)
+        low = web_low_port(args.root)
     # Validate the exact sudo policy before installing any live/staged files.
     if args.managed and platform.system() == "Linux":
         source = Path(__file__).resolve().parent / "superbench.sudoers"
@@ -812,6 +874,7 @@ def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount
     if web:
         # After the daemon's account: superbench-web joins its group.
         web_account(args.root, run, lookup)
+        web_capability(args.root, low)
     if args.prepare:
         run(["systemd-tmpfiles", "--create", "/usr/lib/tmpfiles.d/superbench.conf"], check=True)
     if args.prepare or web:

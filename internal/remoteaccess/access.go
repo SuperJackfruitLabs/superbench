@@ -112,7 +112,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
 	}
 	if s.Web {
-		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != ""})
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
 	}
 	return a, nil
 }

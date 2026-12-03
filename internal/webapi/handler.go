@@ -48,9 +48,11 @@ type Config struct {
 	// Now is the clock of sessions, grants and audit rows; nil is time.Now.
 	Now func() time.Time
 	// Address is web_address, and TLS whether web_tls_cert is set: the
-	// listener a key sign-in link names (WebLogin).
-	Address netip.AddrPort
-	TLS     bool
+	// listener a key sign-in link names (WebLogin) when PublicURL, the
+	// activation file's web_public_url, is empty.
+	Address   netip.AddrPort
+	TLS       bool
+	PublicURL string
 }
 
 // Handler is the web routes. Use it by pointer; until Start, and after its
@@ -64,6 +66,7 @@ type Handler struct {
 	sources  *remotelimit.Sources // failed sign-ins per source
 	address  netip.AddrPort
 	tls      bool
+	public   string
 
 	mu     sync.Mutex
 	state  *remotestate.Manager
@@ -82,7 +85,7 @@ func New(c Config) *Handler {
 	}
 	clock := func() time.Time { return now().UTC() }
 	return &Handler{relay: c.RelayUID, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), sources: remotelimit.New(clock),
-		address: c.Address, tls: c.TLS, held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
+		address: c.Address, tls: c.TLS, public: c.PublicURL, held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
 }
 
 // Start serves the routes with m, the state manager remote access serves

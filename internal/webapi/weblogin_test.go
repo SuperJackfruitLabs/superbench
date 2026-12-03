@@ -36,6 +36,17 @@ func TestWebLoginURLScheme(t *testing.T) {
 	if _, err := New(Config{}).WebLogin("bob", []remotegrant.Grant{keyGrant("read")}); err == nil {
 		t.Error("minted without a web address")
 	}
+	// With web_public_url the link names it, whatever the listener's address.
+	for _, c := range []struct{ addr, public string }{
+		{"203.0.113.5:443", "https://b1.hosts.example.dev"},
+		{"127.0.0.1:8080", "https://bench.example.org:8443"},
+	} {
+		h := New(Config{Address: netip.MustParseAddrPort(c.addr), PublicURL: c.public})
+		u, err := h.WebLogin("bob", []remotegrant.Grant{keyGrant("read")})
+		if err != nil || !strings.HasPrefix(u, c.public+"/key-login#") || len(strings.TrimPrefix(u, c.public+"/key-login#")) != 43 || !remoteproto.ValidWebLoginURL(u) {
+			t.Errorf("%s: %q %v", c.public, u, err)
+		}
+	}
 }
 
 func TestWebLoginCodeCarriesReadGrantsOnly(t *testing.T) {

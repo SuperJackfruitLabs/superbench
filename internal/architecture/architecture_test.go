@@ -164,7 +164,8 @@ func TestArchitecture(t *testing.T) {
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"cmd/bench-web":                    {"internal/activation", "internal/webserver"},
-				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webui"},
+				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webui"},
+				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.
 				"internal/webui":                   {},                       // The built page app, embedded; no code.
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
@@ -190,6 +191,10 @@ func TestArchitecture(t *testing.T) {
 				allowed = true
 			}
 			if p == "golang.org/x/crypto/ssh" && (rel == "internal/remoteca" || rel == "internal/remotessh") {
+				allowed = true
+			}
+			// bench-web's own certificate (TLS-ALPN-01): only internal/webreach.
+			if (p == "golang.org/x/crypto/acme" || p == "golang.org/x/crypto/acme/autocert") && rel == "internal/webreach" {
 				allowed = true
 			}
 			// pkg/sftp stays out of the privileged helper: it runs only in

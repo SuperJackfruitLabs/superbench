@@ -1237,7 +1237,8 @@ install (fresh with `--prepare`, or `--upgrade` on the live root) places:
 | Path | What it is |
 | --- | --- |
 | `/usr/local/bin/bench-web` | The server. |
-| `/etc/systemd/system/superbench-web.service` | Its unit: `User=superbench-web`, `SupplementaryGroups=superbench`, after and requiring `superbench.service`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, no capabilities, `ReadOnlyPaths=/etc/superbench`. |
+| `/etc/systemd/system/superbench-web.service` | Its unit: `User=superbench-web`, `SupplementaryGroups=superbench`, after and requiring `superbench.service`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, no capabilities, `ReadOnlyPaths=/etc/superbench`, `StateDirectory=superbench-web` (mode 0700, for `web_acme`'s certificates). |
+| `/etc/systemd/system/superbench-web.service.d/bind-port.conf` | Only when the activation file sets `web_acme` or a `web_address` port below 1024: grants `CAP_NET_BIND_SERVICE` and nothing else (`CapabilityBoundingSet=` and `AmbientCapabilities=`). Removed by the installer otherwise. |
 | `/usr/lib/sysusers.d/superbench-web.conf` | The `superbench-web` system account (nologin, its own group), a member of `superbench` so it can reach the socket. |
 
 The installer creates the account after the `superbench` account and writes its uid, and only
@@ -1254,10 +1255,33 @@ account and rerun the same command.
 **Off costs nothing.** The unit is installed, never enabled or started by the installer. Even
 started, with `web` off `bench-web` logs `web is off` and exits 0.
 
+**Choosing how browsers reach it.** Every address off loopback needs `web_public_url`, the
+`https://` DNS name browsers use (never an IP address): the sign-in return address
+(`<web_public_url>/callback`, which you register with each issuer), the same-origin checks and the
+`bench web-login` link all use it. Pick one of:
+
+- **Private network or tailnet, your own certificate.** `web_address` is the private or tailnet
+  address, with `web_tls_cert` and `web_tls_key` for the name in `web_public_url`.
+- **Public hostname, its own certificate (fleet default).** Point an `A`/`AAAA` record at the host
+  (fleet hosts use names under `hosts.superbench.dev`), allow inbound 443, and set `web_acme` with
+  `web_address` on port 443. `bench-web` gets a Let's Encrypt certificate for that one name through
+  the TLS-ALPN-01 challenge on port 443 (no port 80 listener) and keeps it in
+  `/var/lib/superbench-web/acme`. No TLS files. A public `web_address` also needs
+  `remote_access_public`.
+- **Behind your reverse proxy or tunnel.** `web_address` on loopback (plain HTTP), `web_public_url`
+  the proxy's name. `bench-web` then takes the viewer's address from the right-most
+  `X-Forwarded-For` entry, only from a loopback connection; configure the proxy to append it. The
+  strongest setup puts a sign-in gate at the edge (the proxy's or tunnel's access check) in front.
+
+Every response then carries `Strict-Transport-Security: max-age=31536000`. Key links
+(`bench web-login`) work only for viewers on loopback, private, link-local or tailnet addresses;
+viewers on public addresses sign in with an issuer.
+
 **Turning web on.**
 
-1. Bring a certificate and key for the web address (the installer creates none). The key must be
-   readable by `superbench-web` and no one else:
+1. Unless you use `web_acme` or a loopback `web_address`, bring a certificate and key for the
+   `web_public_url` name (the installer creates none). The key must be readable by
+   `superbench-web` and no one else:
 
    ```sh
    install -d -o root -g root -m 0755 /etc/superbench/web
@@ -1268,36 +1292,50 @@ started, with `web` off `bench-web` logs `web is off` and exits 0.
    Keep them under `/etc/superbench/` (read-only in the unit) or at another path outside
    `/home`, `/root`, `/run/user`, `/tmp` and `/var/tmp`: the unit hides the first three and gives
    `bench-web` its own `/tmp` and `/var/tmp`. Copy a key out of a root-only certificate store
-   rather than linking to it. A loopback `web_address` may serve plain HTTP with no files.
+   rather than linking to it.
 2. With both units stopped, add the keys to `/etc/superbench/activation.json`. `web` needs
    `remote_access`, `remote_watchers`, and `remote_keys` or `remote_oidc`; a public address also
-   needs `remote_access_public`:
+   needs `remote_access_public`. On a tailnet with your own files:
 
    ```json
    "web": true,
    "web_address": "100.64.0.7:8443",
+   "web_public_url": "https://bench-1.example.org:8443",
    "web_tls_cert": "/etc/superbench/web/tls.crt",
    "web_tls_key": "/etc/superbench/web/tls.key"
    ```
 
+   On a public hostname with its own certificate:
+
+   ```json
+   "web": true,
+   "web_address": "203.0.113.5:443",
+   "web_public_url": "https://b1.hosts.superbench.dev",
+   "web_acme": true,
+   "web_acme_email": "ops@example.org"
+   ```
+
+   Behind a proxy: `"web_address": "127.0.0.1:8080"` and `"web_public_url":
+   "https://bench-1.example.org"`.
+
    Then set the `web` block of `/etc/superbench/remote-policy.json` and, for OIDC sign-in, each
    issuer's `web_client_id`, `authorization_endpoint` and `token_endpoint`.
-3. Check `BENCHD_WEB_RELAY_UID` in `benchd.env` is `id -u superbench-web`, and that uid is in
+3. With `web_acme` or a `web_address` port below 1024, have the installer write the port drop-in
+   (it grants `CAP_NET_BIND_SERVICE` alone, and removes the drop-in when neither applies):
+
+   ```sh
+   python3 deploy/linux/install.py --root / --managed --web-capability
+   ```
+
+   `--prepare` and `--upgrade` on the live root do the same from the activation file they find.
+4. Check `BENCHD_WEB_RELAY_UID` in `benchd.env` is `id -u superbench-web`, and that uid is in
    neither `BENCHD_OPERATOR_UIDS` nor `BENCHD_READER_UIDS` (benchd refuses that).
-4. `systemctl start superbench.service`, then `systemctl enable --now superbench-web.service`.
+5. `systemctl start superbench.service`, then `systemctl enable --now superbench-web.service`.
    `journalctl -u superbench-web` shows `bench-web: serving on …`.
 
-A `web_address` port below 1024 also needs a drop-in, since the unit has no capabilities:
-
-```sh
-mkdir -p /etc/systemd/system/superbench-web.service.d
-printf '[Service]\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' \
-  > /etc/systemd/system/superbench-web.service.d/port.conf
-systemctl daemon-reload
-```
-
 To turn web off, `systemctl disable --now superbench-web.service` and set `web` to `false` (and
-remove the three web settings) before restarting benchd.
+remove the other `web_*` settings) before restarting benchd; then run the installer with
+`--web-capability` again to remove the port drop-in.
 
 ## 2. Configure the AgentPod Node
 
