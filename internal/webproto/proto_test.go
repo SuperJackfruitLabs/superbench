@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -131,7 +132,7 @@ func TestTreatyVectors(t *testing.T) {
 		t.Run("accepts/"+c.Name, func(t *testing.T) {
 			if why := skipped[c.Name]; why != "" {
 				if c.Kind == "request" {
-					if _, err := ParseObservation(c.Body); err != ErrUnsupported || !errors.Is(err, ErrInvalid) {
+					if _, err := ParseObservation(c.Body); !errors.Is(err, ErrUnsupported) || !errors.Is(err, ErrInvalid) {
 						t.Fatal("checkpoints request not refused as unsupported", err)
 					}
 				}
@@ -403,6 +404,97 @@ func TestTimelineHistoryIDsDescend(t *testing.T) {
 		var v *Violation
 		if _, err := ParseReply(raw, 200, req); !errors.As(err, &v) || !slices.Contains(v.Reasons, "timeline_order") {
 			t.Fatal("ids", ids, "accepted", err)
+		}
+	}
+}
+
+func TestEncodeObservationRefusesWhatTheContractRefuses(t *testing.T) {
+	at := time.Date(2026, 11, 16, 1, 0, 0, 0, time.UTC)
+	treeReq := Observation{Operation: OpTree, Snapshot: snap, Key: "k", BenchID: bench, Member: "a"}
+	tree := func(entries ...TreeEntry) Observed {
+		return Success(OpTree, snap, at, at.Add(time.Minute), &TreeResult{Key: "k", BenchID: bench, Member: "a", Entries: entries, Complete: true})
+	}
+	size := uint64(3)
+	diffReq := Observation{Operation: OpDiff, Snapshot: snap, Key: "k", BenchID: bench, Compare: CompareWorktreeBase}
+	files := []DiffFile{{Repository: "b", Path: ".env", Status: "modified", Hidden: true, Additions: &size}}
+	timelineReq := Observation{Operation: OpTimeline, Key: "k", BenchID: bench}
+	many := make([]InventoryItem, 101)
+	for i := range many {
+		many[i] = InventoryItem{Key: fmt.Sprintf("k%03d", i), BenchID: bench, Kind: "scalar", Phase: "ready", Availability: "unleased", MemberNames: []string{}, History: "retained",
+			Host: HostRef{"h", "H"}, Storage: Storage{ByteObservation{}, ByteObservation{}, ByteObservation{}}}
+	}
+	invReq := Observation{Operation: OpInventory}
+	for name, c := range map[string]struct {
+		req Observation
+		v   any
+	}{
+		"hidden entry with a size":   {treeReq, tree(TreeEntry{Name: ".env", Kind: "file", Hidden: true, Size: &size})},
+		"hidden entry readable":      {treeReq, tree(TreeEntry{Name: ".env", Kind: "file", Hidden: true, Readable: true})},
+		"ignored file":               {treeReq, tree(TreeEntry{Name: "x", Kind: "file", Ignored: true})},
+		"symlink readable":           {treeReq, tree(TreeEntry{Name: "x", Kind: "symlink", Readable: true})},
+		"hidden diff file counts":    {diffReq, Success(OpDiff, snap, at, at.Add(time.Minute), &DiffResult{Key: "k", BenchID: bench, Compare: CompareWorktreeBase, Files: &files, Complete: true})},
+		"unknown timeline source":    {timelineReq, Success(OpTimeline, snap, at, at.Add(time.Minute), &TimelineResult{Key: "k", BenchID: bench, Coverage: "retained", Items: []TimelineItem{{Source: "watch", At: at}}, Complete: true})},
+		"ok with nil result":         {treeReq, Success(OpTree, snap, at, at.Add(time.Minute), nil)},
+		"bad key pattern":            {treeReq, Success(OpTree, snap, at, at.Add(time.Minute), &TreeResult{Key: "-k", BenchID: bench, Member: "a", Entries: []TreeEntry{}, Complete: true})},
+		"over 100 items":             {invReq, Success(OpInventory, snap, at, at.Add(time.Minute), &InventoryResult{Items: many, Complete: true})},
+		"refusal with unlisted code": {treeReq, Refused{ObservationVersion, OpTree, false, APIError{"nope", RefusedMessage}}},
+		"refusal with wrong status":  {treeReq, Refuse(OpTree, CodeNotFound)},
+	} {
+		if raw, err := EncodeObservation(c.req, 200, c.v); err == nil {
+			t.Fatalf("%s: encoded %s", name, raw)
+		}
+	}
+	if _, err := EncodeObservation(treeReq, 200, tree(TreeEntry{Name: ".env", Kind: "file", Hidden: true}, TreeEntry{Name: "n", Kind: "directory", Ignored: true})); err != nil {
+		t.Fatal("a valid tree refused", err)
+	}
+	if _, err := EncodeObservation(treeReq, 404, Refuse(OpTree, CodeNotFound)); err != nil {
+		t.Fatal("a valid refusal refused", err)
+	}
+}
+
+func TestEncodeSessionReplyChecksTheContract(t *testing.T) {
+	s := Session{Session: strings.Repeat("s", 43), Principal: "ada", ExpiresAt: time.Now(), GrantsUntil: time.Now()}
+	if _, err := EncodeSessionReply(Envelope{SessionVersion, OperationSession, true, s, nil}); err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range map[string]Envelope{
+		"bad principal": {SessionVersion, OperationSession, true, Session{Session: s.Session, Principal: "-ada", ExpiresAt: s.ExpiresAt, GrantsUntil: s.GrantsUntil}, nil},
+		"short handle":  {SessionVersion, OperationSession, true, Session{Session: "s", Principal: "ada", ExpiresAt: s.ExpiresAt, GrantsUntil: s.GrantsUntil}, nil},
+		"no result":     {SessionVersion, OperationSession, true, nil, nil},
+		"unknown code":  {SessionVersion, OperationSession, false, nil, &APIError{"nope", "no"}},
+		"nine issuers":  {SessionVersion, OperationConfig, true, Config{Issuers: make([]ConfigIssuer, 9)}, nil},
+	} {
+		if _, err := EncodeSessionReply(e); err == nil {
+			t.Fatal(name, "encoded")
+		}
+	}
+}
+
+func TestOIDCLoginNeverMarshals(t *testing.T) {
+	login := &OIDCLogin{Issuer: "accounts", IDToken: "secret.token.value", Nonce: strings.Repeat("n", 16)}
+	if raw, err := json.Marshal(sessionWire{SessionVersion, login, nil}); err == nil || strings.Contains(string(raw), "secret") {
+		t.Fatal("an ID token was marshalled", string(raw))
+	}
+	if _, err := ParseSessionRequest([]byte(`{"version":"superbench.web-session.v1","oidc":{"issuer":"accounts","id_token":"secret.token.value","nonce":"nnnnnnnnnnnnnnnn"}}`)); err != nil {
+		t.Fatal("decoding still works", err)
+	}
+}
+
+// The structural belt: these never marshal, whatever validation follows.
+func TestMarshalRefusesHiddenSizesAndUnknownSources(t *testing.T) {
+	n := uint64(1)
+	for name, v := range map[string]any{
+		"hidden entry with a size":  TreeEntry{Name: ".env", Kind: "file", Hidden: true, Size: &n},
+		"hidden entry readable":     TreeEntry{Name: ".env", Kind: "file", Hidden: true, Readable: true},
+		"ignored entry with a size": TreeEntry{Name: "n", Kind: "directory", Ignored: true, Size: &n},
+		"ignored file":              TreeEntry{Name: "n", Kind: "file", Ignored: true},
+		"hidden file additions":     DiffFile{Repository: "b", Path: ".env", Status: "modified", Hidden: true, Additions: &n},
+		"hidden file deletions":     DiffFile{Repository: "b", Path: ".env", Status: "modified", Hidden: true, Deletions: &n},
+		"empty timeline source":     TimelineItem{},
+		"unknown timeline source":   TimelineItem{Source: "watch"},
+	} {
+		if raw, err := json.Marshal(v); err == nil {
+			t.Fatalf("%s: marshalled %s", name, raw)
 		}
 	}
 }

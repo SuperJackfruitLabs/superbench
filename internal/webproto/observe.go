@@ -2,6 +2,7 @@ package webproto
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,9 +42,9 @@ const (
 	CodeContentUnavailable = "content_unavailable"
 )
 
-// ErrUnsupported wraps ErrInvalid for a contract operation the web does not
-// serve (checkpoints).
-var ErrUnsupported = &Violation{Reasons: []string{"unsupported_operation"}}
+// ErrUnsupported is wrapped, beside ErrInvalid, by the refusal of a contract
+// operation the web does not serve (checkpoints).
+var ErrUnsupported = errors.New("observation operation not served on the web")
 
 // Observation is one parsed read request. Strings are "" and numbers 0 when
 // absent; Path "" is the root for tree and the changes list for diff.
@@ -94,7 +95,7 @@ func ParseObservation(raw []byte) (Observation, error) {
 	m, _ := tree.(map[string]any)
 	op, _ := m["operation"].(string)
 	if op == opCheckpoints && m["version"] == ObservationVersion {
-		return Observation{}, ErrUnsupported
+		return Observation{}, &Violation{Reasons: []string{"unsupported_operation"}, cause: ErrUnsupported}
 	}
 	fields, known := requestFields[op]
 	if m == nil || m["version"] != ObservationVersion || !known {
@@ -554,8 +555,10 @@ func (i TimelineItem) MarshalJSON() ([]byte, error) {
 		return json.Marshal(historyWire{i.Source, i.ID, Time{i.At}, i.Kind, i.Generation, i.LeaseGeneration, i.Holder, i.Detail, i.Count, wireTime(i.LastAt)})
 	case "run":
 		return json.Marshal(runWire{i.Source, Time{i.At}, i.RunID, wireTime(i.FinishedAt), i.Outcome, i.ExitCode})
+	case "setup":
+		return json.Marshal(setupWire{i.Source, Time{i.At}, i.RunID, i.Outcome, i.ExitCode})
 	}
-	return json.Marshal(setupWire{i.Source, Time{i.At}, i.RunID, i.Outcome, i.ExitCode})
+	return nil, errors.New("webproto: timeline item without a known source")
 }
 
 func (i *TimelineItem) UnmarshalJSON(raw []byte) error {
@@ -607,6 +610,17 @@ type TreeEntry struct {
 	Ignored  bool    `json:"ignored,omitempty"`
 }
 
+type treeEntry TreeEntry
+
+// MarshalJSON refuses a hidden entry with a size or readable, and an ignored
+// one that is sized or not a directory, so a producer bug surfaces.
+func (e TreeEntry) MarshalJSON() ([]byte, error) {
+	if e.Hidden && (e.Size != nil || e.Readable) || e.Ignored && (e.Size != nil || e.Kind != "directory") {
+		return nil, errors.New("webproto: hidden or ignored tree entry carries a size or bytes")
+	}
+	return json.Marshal(treeEntry(e))
+}
+
 type FileResult struct {
 	Key           string `json:"key" v:"p=key"`
 	BenchID       string `json:"bench_id" v:"p=hex32"`
@@ -646,6 +660,16 @@ type DiffFile struct {
 	TooLarge   Flag    `json:"too_large,omitempty"`
 	Additions  *uint64 `json:"additions,omitempty"`
 	Deletions  *uint64 `json:"deletions,omitempty"`
+}
+
+type diffFile DiffFile
+
+// MarshalJSON refuses a hidden file with counts, so a producer bug surfaces.
+func (f DiffFile) MarshalJSON() ([]byte, error) {
+	if f.Hidden && (f.Additions != nil || f.Deletions != nil) {
+		return nil, errors.New("webproto: hidden diff file carries counts")
+	}
+	return json.Marshal(diffFile(f))
 }
 
 // Flag is a field that is either true or absent.

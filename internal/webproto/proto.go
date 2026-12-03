@@ -68,17 +68,25 @@ var (
 type Violation struct {
 	Reasons []string
 	reply   bool
+	cause   error // a more specific sentinel, such as ErrUnsupported
 }
 
-func (v *Violation) Error() string {
-	return fmt.Sprintf("%v: %s", v.Unwrap(), strings.Join(v.Reasons, ", "))
-}
-
-func (v *Violation) Unwrap() error {
+func (v *Violation) side() error {
 	if v.reply {
 		return ErrResponse
 	}
 	return ErrInvalid
+}
+
+func (v *Violation) Error() string {
+	return fmt.Sprintf("%v: %s", v.side(), strings.Join(v.Reasons, ", "))
+}
+
+func (v *Violation) Unwrap() []error {
+	if v.cause != nil {
+		return []error{v.side(), v.cause}
+	}
+	return []error{v.side()}
 }
 
 func violation(reply bool, reasons ...string) *Violation {
@@ -108,7 +116,10 @@ type Envelope struct {
 
 // Encode marshals a reply and refuses one over MaxReply, or one the contract's
 // decoder would refuse (a null, a negative or unsafe integer, deep nesting),
-// so a nil slice never reaches a viewer as null.
+// so a nil slice never reaches a viewer as null. It does not check the
+// contract's shapes: benchd encodes observation replies with
+// EncodeObservation and session and config replies with EncodeSessionReply,
+// which do.
 func Encode(v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -443,6 +454,12 @@ type OIDCLogin struct {
 
 func (o OIDCLogin) String() string { return "oidc sign-in with " + o.Issuer }
 
+// errTokenMarshal: an ID token is read, never written.
+var errTokenMarshal = errors.New("webproto: an OIDC sign-in is never marshalled")
+
+// MarshalJSON refuses, so an ID token can never be marshalled by accident.
+func (OIDCLogin) MarshalJSON() ([]byte, error) { return nil, errTokenMarshal }
+
 // KeyLogin is a one-time code from the listed-key web login.
 type KeyLogin struct {
 	Code string `json:"code" v:"p=handle"`
@@ -534,6 +551,21 @@ type sessionEnvelope struct {
 }
 
 type emptyResult struct{}
+
+// EncodeSessionReply encodes a web session or config reply and refuses it
+// unless ParseSessionReply accepts the bytes (a refusal with a listed code
+// counts as accepted).
+func EncodeSessionReply(e Envelope) ([]byte, error) {
+	raw, err := Encode(e)
+	if err != nil {
+		return nil, err
+	}
+	var refusal *APIError
+	if _, err := ParseSessionReply(raw); err != nil && !errors.As(err, &refusal) {
+		return nil, err
+	}
+	return raw, nil
+}
 
 // ParseSessionReply reads a web_session, web_session_end or web_config reply.
 // It returns *Session, *Config or an empty struct for an ended session, or a

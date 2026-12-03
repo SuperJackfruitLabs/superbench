@@ -66,7 +66,13 @@ func FuzzParseSessionRequest(f *testing.F) {
 		if (r.OIDC == nil) == (r.KeyLogin == nil) {
 			t.Fatal("not exactly one way to sign in", r)
 		}
-		again, err := json.Marshal(sessionWire{SessionVersion, r.OIDC, r.KeyLogin})
+		m := map[string]any{"version": SessionVersion}
+		if r.OIDC != nil {
+			m["oidc"] = map[string]string{"issuer": r.OIDC.Issuer, "id_token": r.OIDC.IDToken, "nonce": r.OIDC.Nonce}
+		} else {
+			m["key_login"] = r.KeyLogin
+		}
+		again, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
 		}

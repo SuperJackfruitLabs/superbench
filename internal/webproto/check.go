@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -87,6 +88,22 @@ func ParseReply(raw []byte, status int, req Observation) (Observed, error) {
 		return Observed{}, violation(true, e.list...)
 	}
 	return Observed{ObservationVersion, w.Operation, true, w.Snapshot, Time{at}, Time{until}, result}, nil
+}
+
+// EncodeObservation encodes an observation reply (Observed or Refused) and
+// refuses it unless ParseReply accepts the bytes for req and status: the
+// contract's shapes, bounds and semantic rules. benchd encodes every
+// observation reply with it. A refusal with a listed code counts as accepted.
+func EncodeObservation(req Observation, status int, v any) ([]byte, error) {
+	raw, err := Encode(v)
+	if err != nil {
+		return nil, err
+	}
+	var refusal *APIError
+	if _, err := ParseReply(raw, status, req); err != nil && !errors.As(err, &refusal) {
+		return nil, err
+	}
+	return raw, nil
 }
 
 type errs struct{ list []string }
