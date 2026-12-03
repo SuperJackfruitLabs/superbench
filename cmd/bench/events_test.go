@@ -117,3 +117,18 @@ func TestEventsCommandRefusesSchema32(t *testing.T) {
 		t.Fatalf("schema 32 error: %v", err)
 	}
 }
+
+func TestEventsCommandNoDatabaseIsEmptyPage(t *testing.T) {
+	root := t.TempDir()
+	state, data := filepath.Join(root, "state"), filepath.Join(root, "data")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := invokeBench(t, "events", "--state", state, "--data", data, "card")
+	if err != nil || strings.TrimSpace(string(out)) != `{"events":[],"next":0,"dropped":0}` {
+		t.Fatalf("no database: %s %v", out, err)
+	}
+	if _, err := os.Lstat(filepath.Join(state, "bench.db")); !os.IsNotExist(err) {
+		t.Fatal("read created a database", err)
+	}
+}

@@ -321,7 +321,7 @@ after SuperBench ships. Nothing in SuperBench depends on it.
 
 ## The work, in order
 
-1. **Bench history** (section 0): migration, recording in `benchstate.Update` and registration,
+1. **Bench history** (section 0): migration, recording in `benchstate.Update`,
    archive refusals, `bench events`. Released as v0.0.9, then staging, then the bench host.
 2. **Treaty:** extend `superbench.observation.v1` with the shapes above and accept it; refresh the
    mirror in `web/contract`.
