@@ -596,16 +596,17 @@ func TestRestartEndsLeftovers(t *testing.T) {
 }
 
 // remote status lists the open web sessions beside the SSH ones: principal,
-// method, source and start, never a handle.
+// method, source, opener and start, never a handle.
 func TestRemoteStatusListsWebSessions(t *testing.T) {
 	f := newFixture(t)
 	s := f.session(t, oidcBody(f.token("carol", nonce), nonce))
 	k := f.keySession(t, "bob", nil)
+	fr := f.relaySession(t, "front", oidcBody(f.token("carol", nonce), nonce), "203.0.113.9")
 	authority, err := remoteca.Open(filepath.Join(t.TempDir(), "remote"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := remoteapi.Handler{Authority: authority, State: func() (remotestate.Manager, error) { return f.m, nil }, Readers: map[uint32]bool{stranger: true}, Watchers: true, WebSessions: f.h.Sessions}
+	h := remoteapi.Handler{Authority: authority, State: func() (remotestate.Manager, error) { return f.m, nil }, Readers: map[uint32]bool{stranger: true}, Watchers: true, Web: true, WebSessions: f.h.Sessions}
 	raw, _ := json.Marshal(remoteproto.StatusRequest{Version: remoteproto.Version, Operation: remoteproto.OperationStatus})
 	r := httptest.NewRequest("POST", "/v2/remote/status", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
@@ -613,19 +614,23 @@ func TestRemoteStatusListsWebSessions(t *testing.T) {
 	h.Serve(w, r, stranger, nil)
 	result, err := remoteproto.ParseResponse(w.Body.Bytes(), w.Code, remoteproto.OperationStatus)
 	var st remoteproto.Status
-	if err != nil || remoteproto.Decode(result, &st) != nil || len(st.WebSessions) != 2 || !slices.Contains(st.Features, "web") {
+	if err != nil || remoteproto.Decode(result, &st) != nil || len(st.WebSessions) != 3 || !slices.Contains(st.Features, "web") {
 		t.Fatal(w.Code, w.Body.String(), err)
 	}
-	if a := st.WebSessions[0]; a.Principal != "acme:carol" || a.Method != "oidc" || a.Source != "192.0.2.7" || a.StartedAt == "" || st.WebSessions[1].Method != "key" {
+	vias := map[string]remoteproto.WebSession{}
+	for _, row := range st.WebSessions {
+		vias[row.Method+" "+row.Via] = row
+	}
+	if a := vias["oidc socket"]; a.Principal != "acme:carol" || a.Source != "192.0.2.7" || a.StartedAt == "" || vias["key socket"].Principal != "bob" || vias["oidc relay:front"].Source != "203.0.113.9" {
 		t.Fatalf("%+v", st.WebSessions)
 	}
-	if strings.Contains(w.Body.String(), s.Session) || strings.Contains(w.Body.String(), k.Session) {
+	if strings.Contains(w.Body.String(), s.Session) || strings.Contains(w.Body.String(), k.Session) || strings.Contains(w.Body.String(), fr.Session) {
 		t.Fatal("a handle in status")
 	}
 	if _, ok := f.h.sessions.End(k.Session, "signed_out"); !ok {
 		t.Fatal("end")
 	}
-	if l := f.h.Sessions(); len(l) != 1 {
+	if l := f.h.Sessions(); len(l) != 2 {
 		t.Fatal("ended session listed", l)
 	}
 }

@@ -80,10 +80,10 @@ func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []by
 	return v.check(ctx, p, token, expect{})
 }
 
-// VerifyWeb is Verify for the web sign-in (Ruling 4): aud must hold the
-// issuer's web_client_id (never its audience), and the token's nonce must
-// equal nonce, a value of MinNonce to MaxNonce bytes. Both kinds of token
-// share one replay set.
+// VerifyWeb is Verify for the web sign-in (Ruling 4): aud must hold any
+// listed web client id of the issuer (never its audience), and the token's
+// nonce must equal nonce, a value of MinNonce to MaxNonce bytes. Both kinds
+// of token share one replay set.
 func (v *Verifier) VerifyWeb(ctx context.Context, p remotepolicy.Policy, token []byte, nonce string) (Identity, error) {
 	return v.check(ctx, p, token, expect{web: true, nonce: nonce})
 }

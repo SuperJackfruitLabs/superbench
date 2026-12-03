@@ -187,7 +187,8 @@ func TestAdmitRefusesWhenTheScopeIsGone(t *testing.T) {
 }
 
 // web_relay alone builds the web handler, but the socket route answers no uid
-// (not even the relay uid New was given) and the door's web sign-in stays off.
+// (not even the relay uid New was given) and the door's web sign-in stays off;
+// remote status still lists the sessions fronts open, without feature "web".
 func TestWebRelayOnlyHasNoSocketRelay(t *testing.T) {
 	usePolicy(t, filepath.Join(t.TempDir(), "absent-remote-policy.json"))
 	f := buildFixture(t, activation.Switches{RemoteWatchers: true, WebRelay: true})
@@ -199,7 +200,7 @@ func TestWebRelayOnlyHasNoSocketRelay(t *testing.T) {
 			t.Fatal("uid", uid, code)
 		}
 	}
-	if h := f.access.handler(); h.WebSessions != nil || h.WebLogin != nil {
-		t.Fatal("web sign-in wired with web off")
+	if h := f.access.handler(); h.WebSessions == nil || h.WebLogin != nil || h.Web {
+		t.Fatal("web sign-in wired with web off, or sessions unlisted")
 	}
 }

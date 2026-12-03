@@ -163,16 +163,18 @@ type Status struct {
 	Features []string `json:"features"`
 	// Workspace is set only when the request named a key.
 	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
-	// WebSessions lists the open web sessions while web is on (feature "web").
+	// WebSessions lists the open web sessions while web or web_relay is on.
 	WebSessions []WebSession `json:"web_sessions,omitempty"`
 }
 
 // WebSession is one open web session: who, how they signed in (oidc or key),
-// the source the relay reported and when. Never its handle or a token.
+// the source the relay reported, the path that opened it ("socket" or
+// "relay:<name>") and when. Never its handle or a token.
 type WebSession struct {
 	Principal string `json:"principal"`
 	Method    string `json:"method"`
 	Source    string `json:"source"`
+	Via       string `json:"via"`
 	StartedAt string `json:"started_at"`
 }
 

@@ -393,8 +393,11 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 func (a *Access) handler() remoteapi.Handler {
 	h := remoteapi.Handler{Address: a.address.String(), PublicAddress: a.public, Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
 	h.Reload = readPolicy
+	if a.web != nil {
+		h.WebSessions = a.web.Sessions
+	}
 	if a.webOn {
-		h.WebSessions, h.WebLogin = a.web.Sessions, a.web.WebLogin
+		h.Web, h.WebLogin = true, a.web.WebLogin
 	}
 	if a.jwks != nil {
 		h.Reloaded = a.jwks.Retain
