@@ -1,4 +1,4 @@
-package benchstate
+package benchstateit
 
 import (
 	"path/filepath"

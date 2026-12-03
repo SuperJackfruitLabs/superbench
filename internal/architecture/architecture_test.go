@@ -105,14 +105,15 @@ func TestArchitecture(t *testing.T) {
 				"internal/quotahelper":                 {"internal/quotapolicy", "internal/quotaoperation", "internal/operationcontrol"},
 				"internal/operationcancel":             {"internal/statepath", "internal/statestore", "internal/gitcontrol", "internal/quotahelper", "internal/benchstate", "internal/history", "internal/model", "internal/operationcontrol", "internal/reap", "internal/retention"},
 				"internal/operationcontrol":            {"internal/quotaoperation", "internal/history", "internal/model"},
-				"internal/benchstate":                  {"internal/handoffguard", "internal/handoffjournal", "internal/operationcontrol", "internal/reftransfer", "internal/initrepair", "internal/workspacepolicy", "internal/model", "internal/archivepolicy", "internal/history", "internal/quotapolicy", "internal/setup", "internal/remoteschema"},
+				"internal/benchstate":                  {"internal/benchhistory", "internal/handoffguard", "internal/handoffjournal", "internal/operationcontrol", "internal/reftransfer", "internal/initrepair", "internal/workspacepolicy", "internal/model", "internal/archivepolicy", "internal/history", "internal/quotapolicy", "internal/setup", "internal/remoteschema"},
 				"internal/gitcontrol":                  {"internal/operationcontrol", "internal/execution", "internal/gitpolicy"},
 				"internal/archivepolicy":               {"internal/gitcontrol", "internal/model", "internal/reap", "internal/repository", "internal/setup"},
 				"internal/setup":                       {"internal/gitcontrol", "internal/cachepolicy", "internal/quotapolicy"},
 				"internal/mirroradmin":                 {"internal/bench", "internal/gitcontrol", "internal/mirrorstage"},
+				"internal/mirrorclonescli":             {"internal/bench", "internal/mirroradmin", "internal/mirrorstage"},
 				"internal/mirrorstage":                 {"internal/statepath", "internal/reap"},
 				"internal/repository":                  {"internal/operationcontrol", "internal/gitcontrol", "internal/mirrorstage"},
-				"internal/autoarchive":                 {"internal/workspacearchive", "internal/bench", "internal/archivepolicy", "internal/model", "internal/repository", "internal/setup"},
+				"internal/autoarchive":                 {"internal/benchhistory", "internal/benchstate", "internal/statestore", "internal/workspacearchive", "internal/bench", "internal/archivepolicy", "internal/model", "internal/repository", "internal/setup"},
 				"internal/checkpointset":               {"internal/model", "internal/gitcontrol"},
 				"internal/buildinfo":                   {}, // Release version stamp; no dependencies.
 				"internal/finiteio":                    {},
@@ -138,7 +139,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/receiptlookup":               {"internal/operationbody", "internal/operationreceipts", "internal/protocolv2"}, // Read-only historical evidence.
 				"internal/service":                     {"internal/activation", "internal/failurelog", "internal/freshreadiness", "internal/scalarapi", "internal/operationbody", "internal/receiptlookup", "internal/registrationobserve", "internal/serviceidentity", "internal/operationreceipts", "internal/operationcontrol", "internal/protocolv2", "internal/workspaceops", "internal/workspaceapi", "internal/autoarchive", "internal/bench", "internal/protocol", "internal/maintenance", "internal/peercred"},
 				"internal/workspacetransfer":           {"internal/freshtree", "internal/history", "internal/reap", "internal/retention", "internal/hoststorage", "internal/bench", "internal/benchstate", "internal/execution", "internal/gitcontrol", "internal/model", "internal/quotapolicy", "internal/reftransfer", "internal/repository", "internal/workspace", "internal/workspacepolicy", "internal/workspacerepair", "internal/worktreetransfer"},
-				"cmd/bench":                            {"internal/benchlabels", "internal/remotecli", "internal/workspacerenew", "internal/buildinfo", "internal/localprep", "internal/crosshostflow", "internal/crosshost", "internal/handoffjournal", "internal/mirroradmin", "internal/mirrorstage", "internal/workspacetransfer", "internal/workspacerepair", "internal/workspaceprep", "internal/protocolv2", "internal/workspaceops", "internal/workspaceapi", "internal/workspacearchive", "internal/autoarchive", "internal/bench", "internal/client", "internal/protocol", "internal/reap", "internal/retention", "internal/history", "internal/maintenance"},
+				"cmd/bench":                            {"internal/benchhistory", "internal/benchstate", "internal/statestore", "internal/benchlabels", "internal/remotecli", "internal/workspacerenew", "internal/buildinfo", "internal/localprep", "internal/crosshostflow", "internal/crosshost", "internal/handoffjournal", "internal/mirroradmin", "internal/mirrorclonescli", "internal/mirrorstage", "internal/workspacetransfer", "internal/workspacerepair", "internal/workspaceprep", "internal/protocolv2", "internal/workspaceops", "internal/workspaceapi", "internal/workspacearchive", "internal/autoarchive", "internal/bench", "internal/client", "internal/protocol", "internal/reap", "internal/retention", "internal/history", "internal/maintenance"},
 				"cmd/benchd":                           {"internal/activation", "internal/buildinfo", "internal/bench", "internal/remoteaccess", "internal/service"},
 				"internal/activation":                  {}, // Root-owned switch file reader; no other authority.
 				"internal/freshreadiness":              {"internal/hoststorage", "internal/quotahelper", "internal/serviceidentity"},
@@ -152,6 +153,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/storagebootstrap":        {"internal/hoststorage", "internal/quotaoperationjournal", "internal/storagecustody"},
 				"internal/peercred":                {}, // Kernel peer credential lookup; no other authority.
 				"internal/remoteschema":            {"internal/model"},
+				"internal/benchhistory":            {"internal/model"},
 				"internal/remoteca":                {"internal/benchlabels"}, // benchd's SSH CA and host key; with remotessh, the only x/crypto/ssh users.
 				"internal/remotestate":             {"internal/bench", "internal/benchstate", "internal/execution", "internal/model", "internal/operationcontrol", "internal/payloadpolicy", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteschema", "internal/workspaceprep"},
 				"internal/remotelimit":             {},                                                                   // Per-source failed-authentication limits; pure, no authority.

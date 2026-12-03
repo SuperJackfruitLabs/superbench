@@ -557,6 +557,45 @@ stay: v0.0.3 never reads it. Everything recorded since the backup is lost, and t
 every grant and every watch audit row, because the older schema has no table for them. Restore it
 only when nothing has run on the new build; otherwise roll forward.
 
+**From v0.0.8: migrate the state to schema 33 before the first start.** This is required on every
+activated host. This revision adds state schema 33, the bench event log (v0.0.8 is at 32), and an
+activated benchd never migrates: after the binaries are replaced it refuses to start with
+`activated paths need state migrated by a start without them: unsupported state schema 32 (expected
+33)`. Do the steps in this order:
+
+1. Stop the unit: `systemctl stop superbench.service`.
+2. Back up the state: `cp -a /var/lib/superbench/state
+   /var/lib/superbench-upgrade/<previous-revision>-state`.
+3. Install the new executables with `install.py --upgrade`, as above.
+4. Migrate as the service account:
+
+```sh
+sudo -u superbench /usr/local/bin/bench migrate \
+  --state /var/lib/superbench/state --data /srv/superbench-data
+# {"migration":"complete"}
+```
+
+5. Start the unit: `systemctl start superbench.service`.
+6. Check that history began: `bench events <key>` for any existing bench shows a `history_started`
+   event.
+
+The step is additive (it adds the event tables and one `history_started` event per existing bench)
+and opens no socket. A host that was never activated also migrates on its own at its next start.
+
+**Rollback across schema 33.** After `bench migrate` or the first start on schema 33, v0.0.8 refuses
+the state with `unsupported state schema 33 (expected 32)`. The downgrade is lossless for every bench
+change: with the unit stopped, remove the event tables and set the version back, as the service
+account:
+
+```sh
+sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
+  'DROP TABLE bench_events; DROP TABLE bench_event_trims; PRAGMA user_version=32;'
+```
+
+Then reinstall the v0.0.8 executables as under **Rollback** above and start the unit. Only the event
+history is lost; running `bench migrate` on v0.0.9 later starts it again with a new
+`history_started` event per bench.
+
 ### Indexed storage
 
 `--storage` sets up the storage the Fresh payload layout needs. The payload

@@ -42,12 +42,13 @@ func (m *Manager) Tick(ctx context.Context, limit int) (Report, error) {
 	if err != nil {
 		return r, err
 	}
+	var recording []error
 	for _, b := range benches {
 		if b.Key <= m.After {
 			continue
 		}
 		if err = ctx.Err(); err != nil {
-			return r, err
+			return r, errors.Join(append(recording, err)...)
 		}
 		r.Next = b.Key
 		result := Result{Key: b.Key, Status: "skipped"}
@@ -71,14 +72,24 @@ func (m *Manager) Tick(ctx context.Context, limit int) (Report, error) {
 				result.Status, result.Error = "blocked", err.Error()
 			}
 		}
+		// A cancelled sweep (shutdown, timeout) is not a refusal.
+		if result.Status == "blocked" && ctx.Err() == nil {
+			var generation uint32
+			if b.Workspace != nil {
+				generation = b.Workspace.Generation
+			}
+			if err = m.recordRefusal(b.Key, generation, result.Error); err != nil {
+				recording = append(recording, err)
+			}
+		}
 		r.Results = append(r.Results, result)
 		if len(r.Results) == limit {
 			m.After = r.Next
-			return r, nil
+			return r, errors.Join(recording...)
 		}
 	}
 	m.After, r.Next = "", ""
-	return r, nil
+	return r, errors.Join(recording...)
 }
 
 func (m *Manager) workspace(ctx context.Context, b bench.Bench) Result {

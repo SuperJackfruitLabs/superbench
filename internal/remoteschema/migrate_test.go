@@ -65,10 +65,12 @@ func lease(t *testing.T, db *sql.DB, key string) model.Lease {
 func assertCurrent(t *testing.T, db *sql.DB) {
 	t.Helper()
 	var version, tables int
-	if remoteschema.SchemaVersion != benchstate.SchemaVersion {
-		t.Fatal("remote schema and state schema disagree")
+	// The remote access tables reach 32; the bench event log then takes the
+	// state to 33.
+	if remoteschema.SchemaVersion != 32 || benchstate.SchemaVersion != 33 {
+		t.Fatal("remote schema", remoteschema.SchemaVersion, "state schema", benchstate.SchemaVersion)
 	}
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 32 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 33 {
 		t.Fatal("version", version, err)
 	}
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('remote_certificates','remote_sessions','remote_grants','remote_watch_scopes')").Scan(&tables); err != nil || tables != 4 {
@@ -87,9 +89,10 @@ func thirty(t *testing.T, rows ...*model.Bench) (*sql.DB, string) {
 	t.Helper()
 	state := t.TempDir()
 	db := open(t, state)
-	// A schema 30 database is the current one without the remote access tables.
+	// A schema 30 database is the current one without the remote access and
+	// bench event tables.
 	migrate(t, db, state)
-	if _, err := db.Exec("DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes"); err != nil {
+	if _, err := db.Exec("DROP TABLE bench_events; DROP TABLE bench_event_trims; DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes"); err != nil {
 		t.Fatal(err)
 	}
 	for i, b := range rows {
@@ -199,7 +202,7 @@ func TestUpgradeRefusesRemoteTablesBelowThirtyOne(t *testing.T) {
 func TestUpgradeFromThirtyOneAddsGrantsAndWatchScopes(t *testing.T) {
 	db, state := thirty(t, scalar("leased", &model.Lease{Token: "t", Holder: "writer"}))
 	migrate(t, db, state)
-	if _, err := db.Exec(`DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_certificates; DROP TABLE remote_sessions;
+	if _, err := db.Exec(`DROP TABLE bench_events; DROP TABLE bench_event_trims; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_certificates; DROP TABLE remote_sessions;
 CREATE TABLE remote_certificates(serial INTEGER NOT NULL UNIQUE,key TEXT NOT NULL,bench_id TEXT NOT NULL,lease_id TEXT NOT NULL,generation INTEGER NOT NULL,execution_id TEXT NOT NULL,holder TEXT NOT NULL,fingerprint TEXT NOT NULL,issued_at TEXT NOT NULL,valid_before TEXT NOT NULL);
 CREATE TABLE remote_sessions(id INTEGER PRIMARY KEY,serial INTEGER NOT NULL,key TEXT NOT NULL,bench_id TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,command_name TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',bytes_in INTEGER NOT NULL DEFAULT 0,bytes_out INTEGER NOT NULL DEFAULT 0,end_reason TEXT NOT NULL DEFAULT '');
 INSERT INTO remote_certificates VALUES (1,'leased','b','l',1,'e','h','f','','');

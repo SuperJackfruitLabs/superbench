@@ -10,6 +10,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/buildinfo"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/maintenance"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/mirrorclonescli"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocol"
 	"os"
 	"os/signal"
@@ -41,13 +42,15 @@ func run(args []string) error {
 		return handoffCLI(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "mirror-clones" {
-		return mirrorClonesCLI(args[1:], os.Stdout, os.Stderr)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return mirrorclonescli.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "workspace" {
 		return workspaceCLI(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: bench <archive-run|retention-preview|retention-enable|retention-disable|retention-status|retention-run|retention-ack-pending|inspect-log|adopt-log|history|reconcile-log|plan-collect|collect|resume-collect|cancel-collect|collections|lease-repair|create-cold|recover-cold|archive|plan-reap|reap|create|recover|lease|checkpoint|release|status|run|stop|migrate|configure-host|host-status|setup> [flags] [key]; flags precede key")
+		return fmt.Errorf("usage: bench <archive-run|retention-preview|retention-enable|retention-disable|retention-status|retention-run|retention-ack-pending|inspect-log|adopt-log|history|events|reconcile-log|plan-collect|collect|resume-collect|cancel-collect|collections|lease-repair|create-cold|recover-cold|archive|plan-reap|reap|create|recover|lease|checkpoint|release|status|run|stop|migrate|configure-host|host-status|setup> [flags] [key]; flags precede key")
 	}
 	config, err := os.UserConfigDir()
 	if err != nil {
@@ -61,7 +64,8 @@ func run(args []string) error {
 	enableAutomatic := f.Bool("enable-automatic", false, "approve future automatic collections under the reviewed policy")
 	mirrorTimeout := f.Duration("mirror-timeout", 2*time.Minute, "deadline for mirror clone/validation/fetch; socket uses daemon setting")
 	maxCollectBytes := f.Uint64("max-collect-bytes", 64<<20, "maximum log bytes per automatic collection cycle")
-	limit := f.Int("limit", 100, "history/collection result limit")
+	limit := f.Int("limit", 100, "history/collection/events result limit")
+	before := f.Int64("before", 0, "events: only those with an id below this (0 = newest)")
 	afterKey := f.String("after-key", "", "archive sweep cursor from the previous report's Next field")
 	archiveGrace := f.Duration("archive-grace", 168*time.Hour, "local archive retention before reviewed reap; zero explicitly waives the grace")
 	logAge := f.Duration("older-than", 168*time.Hour, "minimum time since release and log seal")
@@ -181,6 +185,8 @@ func run(args []string) error {
 		out, err = approvedAdoption(s, *planFile, *approval, *ackWriters)
 	case "history":
 		out, err = s.History(key, *limit)
+	case "events":
+		out, err = benchEvents(s.State, key, *before, *limit)
 	case "reconcile-log":
 		out, err = s.ReconcileLog(key)
 	case "plan-collect":

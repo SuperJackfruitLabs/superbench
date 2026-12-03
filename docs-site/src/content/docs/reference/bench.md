@@ -44,6 +44,7 @@ the daemon uses.
 | `reap` | Delete exactly the approved plan (`--plan`, `--approve`) after the grace period. |
 | `archive-run` | One sweep of automatic archive candidates (`--limit`, `--after-key`). |
 | `history` | Run history for one bench, or all. |
+| `events` | The event log of one bench, newest first; see below. |
 | `inspect-log`, `adopt-log`, `reconcile-log` | Inspect, adopt or reconcile a retained run log. |
 | `plan-collect`, `collect`, `resume-collect`, `cancel-collect`, `collections` | Reviewed log collection. |
 | `retention-preview`, `retention-enable`, `retention-disable`, `retention-status`, `retention-run`, `retention-ack-pending` | The automatic log retention policy, off until enabled. |
@@ -89,13 +90,38 @@ the config directory for state and the cache directory for data (on Linux `~/.co
 | `--archive-grace` | `168h0m0s` | Local archive retention before reviewed reap; zero explicitly waives it. |
 | `--plan` | (none) | Private reviewed administrative plan JSON. |
 | `--approve` | (none) | Exact `Digest` of the reviewed plan. |
-| `--limit` | `100` | History and collection result limit. |
+| `--limit` | `100` | History, collection and events result limit (events: 1 to 1000). |
+| `--before` | `0` | `events` only: list events with an ID below this; `0` is the newest. |
 | `--after-key` | (none) | Archive sweep cursor from the previous report's `Next` field. |
 | `--older-than` | `168h0m0s` | Minimum time since release and log seal. |
 | `--metadata-older-than` | `720h0m0s` | Minimum time since prior log collection. |
 | `--max-collect-bytes` | `67108864` | Maximum log bytes per automatic collection cycle. |
 | `--enable-automatic` | `false` | Approve future automatic collections under the reviewed policy. |
 | `--acknowledge-stopped-writers` | `false` | Operator confirms legacy log writers were stopped. |
+
+## bench events
+
+`bench events [--limit N] [--before ID] <key>` reads the event log of one bench from local state. It
+prints `{"events":[...],"next":N,"dropped":N}`, newest first. To read the next page, pass `next` as
+`--before`. An unknown key prints an empty page. State older than schema 33 is refused with an error
+that names `bench migrate`.
+
+Each event has an `id`, `key`, bench `generation`, time `at`, `kind`, the lease ID, lease generation
+and holder when there is one, a small `detail` object, a `count` and `last_at`. No lease token or
+file content is ever recorded. The kinds:
+
+`history_started`, `created`, `recovered`, `setup_completed`, `ready`, `phase_changed`, `leased`,
+`lease_renewed`, `stop_requested`, `released`, `checkpoint_recorded`, `checkpoint_confirmed`,
+`archived`, `reclaimed`, `reaped`, `archive_refused`.
+
+- History starts at the upgrade that adds the event log (state schema 33). Each bench that already existed gets one
+  `history_started` event at the upgrade, so nothing earlier is implied.
+- Identical consecutive archive refusals for one bench fold into one row, with `count` and `last_at`.
+  A different reason, or a success, starts a new row; refusals fold only when the reason text is
+  identical.
+- A bench keeps at most 10 000 events. The oldest are dropped first, including `history_started` and
+  `created`, and `dropped` counts them.
+- Setup failures are in setup receipts and run history, not here.
 
 ## bench workspace
 

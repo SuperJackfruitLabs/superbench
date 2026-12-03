@@ -50,7 +50,7 @@ func LoadKinds(r Reader, state string) (Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	if version < SchemaVersion {
+	if version < recordSchema {
 		if version >= 25 {
 			// Current immutable run provenance may be preserved.
 		} else if version == 24 {

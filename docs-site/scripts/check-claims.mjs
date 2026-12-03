@@ -63,7 +63,7 @@ function goDefault(kind, expr) {
   expr = expr.trim();
   if (kind === 'Bool') return expr;
   if (kind === 'String') return /^"[^"]*"$/.test(expr) ? expr.slice(1, -1) : null;
-  if (kind === 'Int' || kind === 'Uint64') {
+  if (kind === 'Int' || kind === 'Int64' || kind === 'Uint64') {
     const shift = expr.match(/^(\d+)\s*<<\s*(\d+)$/);
     if (shift) return String(BigInt(shift[1]) << BigInt(shift[2]));
     return /^\d+$/.test(expr) ? expr : null;
@@ -79,7 +79,7 @@ function goDefault(kind, expr) {
 }
 /** Flags defined as `<set>.<Kind>("name", default, "help")` in a Go source file. */
 function flagsOf(source, set) {
-  const re = new RegExp(`\\b${set}\\.(Bool|String|Int|Uint64|Duration)\\("([a-z-]+)",\\s*(.*)$`, 'gm');
+  const re = new RegExp(`\\b${set}\\.(Bool|String|Int|Int64|Uint64|Duration)\\("([a-z-]+)",\\s*(.*)$`, 'gm');
   return [...source.matchAll(re)].map((m) => {
     // The default is everything before the last argument, the quoted help text.
     const def = m[3].replace(/,\s*"(?:[^"\\]|\\.)*"\)\s*$/, '');
@@ -107,7 +107,7 @@ if (!usage) fail('cmd/bench/main.go no longer prints its usage line; update chec
 const dispatched = [...benchMain.matchAll(/args\[0\] == "([a-z-]+)"/g)].map((m) => m[1]);
 const commands = new Set([...(usage ?? '').split('|'), ...dispatched]);
 for (const c of commands) if (!has(benchPage, c)) fail(`reference/bench.md does not name the command ${c}`);
-for (const [file, label] of [['cmd/bench/cross_host.go', 'handoff'], ['cmd/bench/mirror_clones.go', 'mirror-clones']]) {
+for (const [file, label] of [['cmd/bench/cross_host.go', 'handoff'], ['internal/mirrorclonescli/cli.go', 'mirror-clones']]) {
   const sub = read(file).match(new RegExp(`usage: bench ${label} <([^>]+)>`))?.[1];
   if (!sub) { fail(`${file} no longer prints its usage line; update check-claims`); continue; }
   for (const c of sub.split('|')) if (!has(benchPage, c)) fail(`reference/bench.md does not name ${label} ${c}`);
