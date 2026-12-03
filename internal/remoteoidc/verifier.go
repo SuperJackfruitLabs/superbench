@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -124,7 +125,7 @@ func (v *Verifier) check(ctx context.Context, p remotepolicy.Policy, token []byt
 
 // verify is Verify once the token's iss has chosen issuer.
 func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t compact, alg, kid string, hasKid bool, want expect) (Identity, error) {
-	if want.web && issuer.WebClientID == "" {
+	if want.web && len(issuer.WebClientIDs) == 0 {
 		return Identity{}, refuse(ClassAudience)
 	}
 	if v.Keys == nil {
@@ -203,12 +204,12 @@ func (v *Verifier) now() time.Time {
 // checkClaims checks aud, exp, iat, nbf and sub after the signature, and
 // returns exp.
 func checkClaims(c map[string]any, issuer remotepolicy.Issuer, now int64, want expect) (int64, error) {
-	aud, other := issuer.Audience, issuer.WebClientID
-	if want.web {
-		aud, other = other, aud
-	}
-	// A token naming both audiences could stand in for either kind: refused.
-	if !audienceHolds(c["aud"], aud) || other != "" && audienceHolds(c["aud"], other) {
+	// A token naming both kinds of audience could stand in for either: refused.
+	// The door takes the issuer's audience and no web client id; the web takes
+	// any listed web client id and not the audience.
+	holds := func(id string) bool { return audienceHolds(c["aud"], id) }
+	webHeld := slices.ContainsFunc(issuer.WebClientIDs, holds)
+	if want.web && (!webHeld || holds(issuer.Audience)) || !want.web && (!holds(issuer.Audience) || webHeld) {
 		return 0, refuse(ClassAudience)
 	}
 	if want.web && !nonceHolds(c["nonce"], want.nonce) {

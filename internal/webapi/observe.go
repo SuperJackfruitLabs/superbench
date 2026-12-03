@@ -83,8 +83,8 @@ func (h *Handler) config(w http.ResponseWriter, r *http.Request, admit func(*htt
 	out := webproto.Config{Issuers: []webproto.ConfigIssuer{}}
 	if m.OIDC && m.Policy != nil && h.verifier != nil {
 		for _, i := range m.Policy.Load().Issuers {
-			if i.WebClientID != "" && len(out.Issuers) < 8 {
-				out.Issuers = append(out.Issuers, webproto.ConfigIssuer{Name: i.Name, Issuer: i.Issuer, AuthorizationEndpoint: i.AuthorizationEndpoint, TokenEndpoint: i.TokenEndpoint, ClientID: i.WebClientID})
+			if len(i.WebClientIDs) > 0 && len(out.Issuers) < 8 {
+				out.Issuers = append(out.Issuers, webproto.ConfigIssuer{Name: i.Name, Issuer: i.Issuer, AuthorizationEndpoint: i.AuthorizationEndpoint, TokenEndpoint: i.TokenEndpoint, ClientID: i.WebClientIDs[0]})
 			}
 		}
 	}

@@ -50,6 +50,7 @@ type Coordinator struct {
 type Policy struct {
 	Coordinators []Coordinator
 	Keys         []Key
+	Relays       []Relay
 	Issuers      []Issuer
 	Web          WebPolicy
 }
@@ -153,12 +154,18 @@ func Parse(raw []byte) (Policy, error) {
 				if len(p.Keys) == MaxKeys {
 					return refuse("at most 128 keys")
 				}
-				k, err := d.listed()
+				k, isRelay, err := d.listed()
 				if err != nil {
 					return err
 				}
+				if isRelay {
+					return p.addRelay(k)
+				}
 				if _, dup := p.ByKeyName(k.Name); dup {
 					return refuse("duplicate key name " + k.Name)
+				}
+				if _, dup := p.RelayByFingerprint(k.Fingerprint); dup {
+					return refuse("duplicate key fingerprint " + k.Fingerprint)
 				}
 				if _, dup := p.ByFingerprint(k.Fingerprint); dup {
 					return refuse("duplicate key fingerprint " + k.Fingerprint)

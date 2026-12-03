@@ -56,10 +56,17 @@ func (p Policy) ByKeyName(name string) (Key, bool) {
 // listed reads one entry of "keys": exactly name, principal and public_key, and
 // an optional grants array. An entry with a write grant needs a principal that
 // is also a valid lease holder, since the lease is what lets it write.
-func (d decoder) listed() (Key, error) {
+func (d decoder) listed() (Key, bool, error) {
 	var entry Key
+	relay := false
 	seen, err := d.object(func(field string) error {
 		switch field {
+		case "kind":
+			if kind, err := d.text(field); err != nil || kind != kindRelay {
+				return refuse(`key kind must be "relay" when given`)
+			}
+			relay = true
+			return nil
 		case "name":
 			name, err := d.text(field)
 			if err != nil || !namePattern.MatchString(name) {
@@ -108,17 +115,20 @@ func (d decoder) listed() (Key, error) {
 		return refuse("unknown key entry key " + field)
 	})
 	if err != nil {
-		return Key{}, err
+		return Key{}, false, err
+	}
+	if relay {
+		return entry, true, relayShape(entry, seen)
 	}
 	if !seen["name"] || !seen["principal"] || !seen["public_key"] {
-		return Key{}, refuse("a key needs name, principal and public_key")
+		return Key{}, false, refuse("a key needs name, principal and public_key")
 	}
 	for _, g := range entry.Grants {
 		if g.Mode == modeWrite && !holderPattern.MatchString(entry.Principal) {
-			return Key{}, refuse("key " + entry.Name + " has a write grant, so its principal must be a valid lease holder")
+			return Key{}, false, refuse("key " + entry.Name + " has a write grant, so its principal must be a valid lease holder")
 		}
 	}
-	return entry, nil
+	return entry, false, nil
 }
 
 func (d decoder) grant() (KeyGrant, error) {
