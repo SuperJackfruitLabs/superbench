@@ -214,9 +214,11 @@ turn, so no viewer can fill the hosts' doors for the rest.
 
 A host whose door cannot be reached, whose key does not match its pin, or that refuses the viewer's
 session or answers off the contract is listed in `unreachable`; the other hosts' benches show as
-usual and nothing else about that host is shown. The front reads all hosts at once, so a page load
-waits for one timeout at most (connect 5 s, request 10 s), and a host that just failed is not dialled
-again for 5 s, doubling to 60 s while it keeps failing. A host that comes back after the viewer's
+usual and nothing else about that host is shown. The list and `/k/<key>` read all hosts at once, so
+however many hosts are unreachable they wait for one timeout (connect 5 s, request 10 s), besides
+any wait for their turn. Sign-in is different: it tries the hosts in config order until one accepts
+the viewer's token, so each unreachable host before that one costs up to one timeout. A host that
+just failed is not dialled again for 5 s, doubling to 60 s while it keeps failing. A host that comes back after the viewer's
 ID token was already sent to it needs a fresh token. When a quiet re-sign-in with the issuer can
 start (at most one every 12 minutes), the next page load does one and the host opens again; until
 then that host is listed in `unreachable`, `/k/<key>` skips it and the other hosts show as usual.
