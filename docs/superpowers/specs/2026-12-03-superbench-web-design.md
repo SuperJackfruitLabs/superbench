@@ -355,6 +355,13 @@ in `internal/output/capture.go`).
 - **Secrets and installs:** secret patterns are a host setting in the remote policy file;
   installs need no setting because git-ignored directories collapse (section 4). My call.
 - **Card links** address a bench by key, live generation first (section 8). My call.
+- **Accounts client (operator, 2026-12-03):** each host's `bench-web` is registered with Accounts
+  as a first-party client, so there is no consent page and the quiet 15-minute re-sign-in works.
+  Hosts run by others use their own issuer.
+- **SuperPipeline link source:** SuperPipeline keeps no bench host record, so a bench stage gets an
+  optional web address for its host; the link appears once the card has a bench key. My call.
+- **Paging:** the observation contract's limits (1 MiB, 100 entries per response, snapshot and
+  cursor) stay; long change lists arrive in pages. My call.
 
 ## Calls made in this design (check these)
 
