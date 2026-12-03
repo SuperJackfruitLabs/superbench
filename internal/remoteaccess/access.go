@@ -279,6 +279,7 @@ func (a *Access) Serve(ctx context.Context) error {
 		pub := cfg
 		// The fleet Serve sweeps the shared Registry, public connections included.
 		pub.Public, pub.Sources, pub.NoSweep = true, remotelimit.New(a.limitNow), true
+		pub.Relay = nil // Relay keys reach the relay path on the fleet listener only.
 		if err := remotessh.Serve(ctx, public, pub); err != nil {
 			a.mu.Lock()
 			a.public = ""

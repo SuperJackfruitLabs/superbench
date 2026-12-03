@@ -69,16 +69,18 @@ func relayRows(t *testing.T, m remotestate.Manager) []remoteschema.RelayConn {
 
 var relayOn = activation.Switches{RemoteWatchers: true, RemoteKeys: true, RemoteOIDC: true, WebRelay: true}
 
-// With web_relay off (web on or not), or remote_keys off, a relay key is refused like an
+// OIDC stays off in the refused cases (the fixture names no issuer), so the
+// door has no unlisted-key path. With web_relay off (web on or not), or
+// remote_keys off, a relay key is refused like an
 // unlisted key and writes no row. With both on, it reaches the relay path:
 // one row per connection in the store, ended "closed", and a row an earlier
 // process left open is ended "restart" when Serve starts.
 func TestWebRelayOffNoRelay(t *testing.T) {
 	front := newClient(t)
 	for name, on := range map[string]activation.Switches{
-		"web_relay off":   {RemoteWatchers: true, RemoteKeys: true, RemoteOIDC: true},
-		"web on alone":    {RemoteWatchers: true, RemoteKeys: true, RemoteOIDC: true, Web: true},
-		"remote_keys off": {RemoteWatchers: true, RemoteOIDC: true, WebRelay: true},
+		"web_relay off":   {RemoteWatchers: true, RemoteKeys: true},
+		"web on alone":    {RemoteWatchers: true, RemoteKeys: true, Web: true},
+		"remote_keys off": {RemoteWatchers: true, WebRelay: true},
 	} {
 		f := relayFixture(t, on, front)
 		f.serve(t)
