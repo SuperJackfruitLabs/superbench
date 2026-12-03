@@ -287,21 +287,30 @@ func TestRelayConnAudited(t *testing.T) {
 	}
 }
 
-// A request the framing refuses (undecodable, another path, a method the
-// path does not serve, a bad header value, another header) is answered 400
-// and never reaches the handler.
-func TestMalformedRequestNeverReachesHandler(t *testing.T) {
+// Review Focus 3: a request the framing refuses (undecodable, another path,
+// a method the path does not serve, a bad header value, a header outside the
+// allow-list, a body over webproto.MaxBody) is answered 400 and never reaches
+// the handler; a well-formed request on the same connection does.
+func TestSubsystemRefusesBeforeHandler(t *testing.T) {
 	k := newKey(t)
 	r := newRig(t, k.relay("front"))
 	r.serve(t)
 	c := r.dial(t, k, 1)
-	for _, header := range []string{
-		`{}`,
-		`{"method":"POST","path":"/v2/remote/status","headers":{}}`,
-		`{"method":"GET","path":"/v2/web/config","headers":{}}`,
-		`{"method":"POST","path":"/v2/web/observe","headers":{"Superbench-Web-Session":"not-a-handle"}}`,
-		`{"method":"POST","path":"/v2/web/sessions","headers":{"Superbench-Web-Source":"localhost"}}`,
-		`{"method":"POST","path":"/v2/web/config","headers":{"Cookie":"x"}}`,
+	frame := func(msg *bytes.Buffer, b []byte) {
+		_ = binary.Write(msg, binary.BigEndian, uint32(len(b)))
+		msg.Write(b)
+	}
+	config := `{"method":"POST","path":"/v2/web/config","headers":{}}`
+	for _, m := range []struct{ header, body string }{
+		{`{}`, ""},
+		{`{"method":"POST","path":"/v2/remote/status","headers":{}}`, ""},
+		{`{"method":"POST","path":"/v2/web/","headers":{}}`, ""},
+		{`{"method":"GET","path":"/v2/web/config","headers":{}}`, ""},
+		{`{"method":"POST","path":"/v2/web/observe","headers":{"Superbench-Web-Session":"not-a-handle"}}`, ""},
+		{`{"method":"POST","path":"/v2/web/sessions","headers":{"Superbench-Web-Source":"localhost"}}`, ""},
+		{`{"method":"POST","path":"/v2/web/config","headers":{"Cookie":"x"}}`, ""},
+		{`{"method":"POST","path":"/v2/web/config","headers":{"Superbench-Web-Relay":"front"}}`, ""},
+		{config, strings.Repeat("x", webproto.MaxBody+1)},
 	} {
 		ch, reqs, err := c.OpenChannel("session", nil)
 		if err != nil {
@@ -312,16 +321,20 @@ func TestMalformedRequestNeverReachesHandler(t *testing.T) {
 			t.Fatal("subsystem refused")
 		}
 		var msg bytes.Buffer
-		_ = binary.Write(&msg, binary.BigEndian, uint32(len(header)))
-		msg.WriteString(header)
-		_ = binary.Write(&msg, binary.BigEndian, uint32(0))
-		_, _ = ch.Write(msg.Bytes())
-		_ = ch.CloseWrite()
+		frame(&msg, []byte(m.header))
+		frame(&msg, []byte(m.body))
+		go func() {
+			_, _ = ch.Write(msg.Bytes())
+			_ = ch.CloseWrite()
+		}()
 		reply, err := webproto.ReadRelayReply(ch)
 		if err != nil || reply.Status != 400 || len(r.handler.seen()) != 0 {
-			t.Fatal(header, reply, err, r.handler.seen())
+			t.Fatal(m.header, len(m.body), reply, err, r.handler.seen())
 		}
 		_ = ch.Close()
+	}
+	if reply, err := ask(c, strings.Repeat("x", webproto.MaxBody)); err != nil || reply.Status != 200 || len(r.handler.seen()) != 1 {
+		t.Fatal("a well-formed request", reply.Status, err, r.handler.seen())
 	}
 }
 

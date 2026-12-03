@@ -35,8 +35,10 @@ type identity struct {
 }
 
 // signIn opens a session, or renews the one the session header names when
-// the new sign-in maps to the same principal by the same method.
-func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, admit func(*http.Request) error) {
+// the new sign-in maps to the same principal by the same method. via is the
+// workspace front that relayed it ("relay:<name>"), "" for the socket relay;
+// the session's log line names it.
+func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	const op = webproto.OperationSession
 	raw, ok := body(r)
 	if !ok {
@@ -101,7 +103,10 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, admit func(*htt
 		h.refuseSession(w, op, webproto.CodeUnavailable)
 		return
 	}
-	log.Printf("web: session %s opened for %s (%s from %s)", row.ID, s.Principal, s.Method, s.Source)
+	if via != "" {
+		via = " via " + via
+	}
+	log.Printf("web: session %s opened for %s (%s from %s%s)", row.ID, s.Principal, s.Method, s.Source, via)
 	h.replySession(w, op, reply(s, id))
 }
 

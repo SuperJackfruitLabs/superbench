@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,11 +21,11 @@ import (
 )
 
 // relayFixture serves on's switches with a policy whose only key entry is
-// the relay "front" for c.
-func relayFixture(t *testing.T, on activation.Switches, c client) *fixture {
+// the relay "front" for c, and issuers.
+func relayFixture(t *testing.T, on activation.Switches, c client, issuers ...string) *fixture {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "remote-policy.json")
-	raw := `{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[{"kind":"relay","name":"front","public_key":"` + c.authorized + `"}]}`
+	raw := `{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[` + strings.Join(issuers, ",") + `],"keys":[{"kind":"relay","name":"front","public_key":"` + c.authorized + `"}]}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -128,6 +128,7 @@ type fixture struct {
 	benchID string
 	priv    ed25519.PrivateKey
 	skew    atomic.Int64
+	frozen  atomic.Int64 // when set, every clock but the verifier's stops at this Unix nanosecond
 	jti     int
 }
 
@@ -196,7 +197,12 @@ func (f *fixture) policy(t *testing.T, rules string) remotepolicy.Policy {
 	return p
 }
 
-func (f *fixture) now() time.Time { return time.Now().Add(time.Duration(f.skew.Load())) }
+func (f *fixture) now() time.Time {
+	if at := f.frozen.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return time.Now().Add(time.Duration(f.skew.Load()))
+}
 
 // token is a fresh acme web token for sub with the relay's nonce.
 func (f *fixture) token(sub, withNonce string) string {

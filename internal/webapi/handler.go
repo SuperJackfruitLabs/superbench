@@ -1,14 +1,17 @@
 // Package webapi serves benchd's /v2/web/* socket routes for the web front
 // end's relay: web sign-in and sign-out, the issuers a viewer may use, and
-// read observations of benches. Only the configured relay uid may call them,
-// and the relay holds no grants of its own: every call is decided for the
-// principal bound to the web session it names, against that principal's
+// read observations of benches. Only the configured relay uid may call them
+// on the socket, and a workspace front only over the relay subsystem
+// (ServeRelay). Neither holds grants of its own: every call is decided for
+// the principal bound to the web session it names, against that principal's
 // grants at the time of the call. remoteaccess builds a Handler only while
-// activation turns web on, starts it once its state manager serves, and routes
-// /v2/web/ to it; a nil Handler is web off.
+// activation turns web or web_relay on, starts it once its state manager
+// serves, routes /v2/web/ to it and hands it the relay subsystem's requests;
+// a nil Handler is web off.
 package webapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -186,13 +189,58 @@ func (h *Handler) Route(w http.ResponseWriter, r *http.Request, uid uint32, peer
 		h.forbid(w, r)
 		return
 	}
+	h.route(w, r, "", admit)
+}
+
+// ServeRelay answers one request a workspace front sent over the relay
+// subsystem, as relay (the relay's name): the routes Route serves the socket
+// relay, without its uid check, so the same request gets the same reply.
+// The relay holds no grants: every call is decided for the web session it
+// names. The request's path, method and headers were checked by
+// webproto.ReadRelayRequest.
+func (h *Handler) ServeRelay(ctx context.Context, relay string, req webproto.RelayRequest) webproto.RelayReply {
+	r, err := http.NewRequestWithContext(ctx, req.Method, req.Path, bytes.NewReader(req.Body))
+	if h == nil || err != nil {
+		return webproto.RelayReply{Status: 503, Body: offBody[503]}
+	}
+	for name, value := range map[string]string{webproto.HeaderSession: req.Session, webproto.HeaderSource: req.Source} {
+		if value != "" {
+			r.Header.Set(name, value)
+		}
+	}
+	w := &relayWriter{header: http.Header{}}
+	h.route(w, r, "relay:"+relay, nil)
+	return webproto.RelayReply{Status: w.status, Body: w.body.Bytes()}
+}
+
+// relayWriter keeps the reply a route writes for ServeRelay.
+type relayWriter struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (w *relayWriter) Header() http.Header { return w.header }
+func (w *relayWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+func (w *relayWriter) Write(p []byte) (int, error) {
+	w.WriteHeader(200)
+	return w.body.Write(p)
+}
+
+// route serves /v2/web/* for a caller already let through: the socket relay
+// (via "") or a workspace front (via "relay:<name>", which sign-ins log).
+func (h *Handler) route(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	switch r.URL.Path {
 	case "/v2/web/sessions":
 		if r.Method == "DELETE" {
 			h.signOut(w, r, admit)
 			return
 		}
-		h.signIn(w, r, admit)
+		h.signIn(w, r, via, admit)
 	case "/v2/web/observe":
 		h.observe(w, r, admit)
 	case "/v2/web/config":
