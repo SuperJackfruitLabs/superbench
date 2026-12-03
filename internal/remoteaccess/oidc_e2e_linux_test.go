@@ -255,3 +255,19 @@ func TestReloadKeepsReplaySet(t *testing.T) {
 		t.Fatal("New accepted a key set that does not parse")
 	}
 }
+
+// Web on, relay uid 0: Serve starts the web routes, Route hands them /v2/web/,
+// the relay signs carol in and remote status lists her web session.
+func TestWebServedThroughAccess(t *testing.T) {
+	a, on := newAcme(t), oidcOn
+	on.Web = true
+	f, _, _ := policyFixture(t, on, strings.Replace(a.issuer("carol"), `"audience"`, `"web_client_id":"web","authorization_endpoint":"https://id.example/a","token_endpoint":"https://id.example/t","audience"`, 1), "card")
+	now, nonce := time.Now().Unix(), "0123456789abcdefghij"
+	claims, _ := json.Marshal(map[string]any{"iss": "https://id.example", "aud": "web", "sub": "carol", "iat": now, "exp": now + 300, "jti": "web", "nonce": nonce})
+	input := b64([]byte(`{"alg":"EdDSA","kid":"k1"}`)) + "." + b64(claims)
+	login := json.RawMessage(`{"version":"superbench.web-session.v1","oidc":{"issuer":"acme","id_token":"` + input + "." + b64(ed25519.Sign(a.priv, []byte(input))) + `","nonce":"` + nonce + `"}}`)
+	code, body := f.route(t, 0, "/v2/web/sessions", login)
+	if s, _ := f.status(t, ""); code != 200 || len(s.WebSessions) != 1 || s.WebSessions[0].Principal != "acme:carol" || !slices.Contains(s.Features, "web") {
+		t.Fatal(code, string(body), s.WebSessions, s.Features)
+	}
+}

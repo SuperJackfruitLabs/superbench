@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
@@ -47,6 +49,13 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, admit func(*htt
 		h.refuseSession(w, op, webproto.CodeInvalidRequest)
 		return
 	}
+	// A source with too many failed sign-ins is refused before anything is
+	// verified or redeemed; the contract's reply is unavailable.
+	from := netip.MustParseAddr(source)
+	if !h.sources.Allow(from) {
+		h.refuseSession(w, op, webproto.CodeUnavailable)
+		return
+	}
 	m, _, _, ok := h.serving()
 	if !ok || !admitted(r, admit) || m.Grants == nil {
 		h.refuseSession(w, op, webproto.CodeUnavailable)
@@ -58,6 +67,9 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, admit func(*htt
 		id, code = h.oidc(r.Context(), m, *req.OIDC)
 	} else {
 		id, code = h.keyLogin(m, req.KeyLogin.Code)
+	}
+	if code == webproto.CodeInvalidToken && h.sources.Fail(from) {
+		log.Printf("web: source %s blocked for %s after %d failed sign-ins", remotelimit.SourceKey(from), remotelimit.BlockFor, remotelimit.MaxFailures)
 	}
 	if code != "" {
 		h.refuseSession(w, op, code)
@@ -123,17 +135,19 @@ func (h *Handler) oidc(ctx context.Context, m remotestate.Manager, o webproto.OI
 		log.Printf("web: sign-in refused: %s names another issuer", named(got.Issuer))
 		return identity{}, webproto.CodeInvalidToken
 	}
-	now := h.now()
-	until := now.Add(remoteca.WatcherValidity).Truncate(time.Second)
-	id := identity{principal: got.Principal, method: methodOIDC, until: until}
+	until := h.now().Add(remoteca.WatcherValidity).Truncate(time.Second)
+	var earned []remotegrant.Grant
 	for _, g := range got.Grants {
 		if g.Mode == remotegrant.ModeRead {
-			grant := remotegrant.IssuerGrant(g.CreatedBy, got.Principal, g.Mode, g.Scope, until)
-			id.grants = append(id.grants, grant)
-			m.Grants.PutIssuer(grant, now)
+			earned = append(earned, remotegrant.IssuerGrant(g.CreatedBy, got.Principal, g.Mode, g.Scope, until))
 		}
 	}
-	return id, ""
+	// Cached under the grant lock, only for rules the policy still has.
+	cached, err := m.CacheWebGrants(earned)
+	if err != nil {
+		return identity{}, webproto.CodeUnavailable
+	}
+	return identity{principal: got.Principal, method: methodOIDC, grants: cached, until: until}, ""
 }
 
 // keyLogin redeems a one-time code from the listed-key web login.
@@ -280,7 +294,9 @@ func (h *Handler) track(m remotestate.Manager, s websession.Session, grants []re
 	for id := range h.held[s.ID] {
 		lost = lost || !now[id]
 	}
-	h.held[s.ID] = now
+	if h.sessions.Live(s.ID) { // never recreated after ended
+		h.held[s.ID] = now
+	}
 	h.mu.Unlock()
 	if lost {
 		h.closeScopes(m, s.ID)

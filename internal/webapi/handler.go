@@ -21,6 +21,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
@@ -55,6 +56,7 @@ type Handler struct {
 	verifier *remoteoidc.Verifier
 	now      func() time.Time
 	sessions *websession.Store
+	sources  *remotelimit.Sources // failed sign-ins per source
 
 	mu     sync.Mutex
 	state  *remotestate.Manager
@@ -71,7 +73,7 @@ func New(c Config) *Handler {
 		now = time.Now
 	}
 	clock := func() time.Time { return now().UTC() }
-	return &Handler{relay: c.RelayUID, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock),
+	return &Handler{relay: c.RelayUID, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), sources: remotelimit.New(clock),
 		held: map[string]map[string]bool{}, bytes: map[string]int64{}}
 }
 
@@ -155,7 +157,7 @@ var offBody = map[int][]byte{
 
 // Route serves /v2/web/*. A nil h is web off: 404 for a peer the service
 // knows (peer), 403 for any other. With web on, any uid but the relay's is
-// refused 403 before the body is read.
+// refused 403 first, on every path, before the body is read.
 func (h *Handler) Route(w http.ResponseWriter, r *http.Request, uid uint32, peer bool, admit func(*http.Request) error) {
 	if h == nil {
 		status := 404
@@ -165,35 +167,40 @@ func (h *Handler) Route(w http.ResponseWriter, r *http.Request, uid uint32, peer
 		write(w, status, offBody[status])
 		return
 	}
+	if uid != h.relay {
+		h.forbid(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/v2/web/sessions":
-		op := webproto.OperationSession
-		if r.Method == "DELETE" {
-			op = webproto.OperationSessionEnd
-		}
-		if uid != h.relay {
-			h.refuseSession(w, op, webproto.CodeForbidden)
-			return
-		}
 		if r.Method == "DELETE" {
 			h.signOut(w, r, admit)
 			return
 		}
 		h.signIn(w, r, admit)
 	case "/v2/web/observe":
-		if uid != h.relay {
-			h.refuseObservation(w, "", webproto.Observation{}, webproto.CodeForbidden)
-			return
-		}
 		h.observe(w, r, admit)
 	case "/v2/web/config":
-		if uid != h.relay {
-			h.refuseSession(w, webproto.OperationConfig, webproto.CodeForbidden)
-			return
-		}
 		h.config(w, r, admit)
 	default:
 		write(w, 404, offBody[404])
+	}
+}
+
+// forbid refuses a peer that is not the relay, on any path, in the path's
+// own reply shape; nothing of the request is read.
+func (h *Handler) forbid(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/v2/web/sessions" && r.Method == "DELETE":
+		h.refuseSession(w, webproto.OperationSessionEnd, webproto.CodeForbidden)
+	case r.URL.Path == "/v2/web/sessions":
+		h.refuseSession(w, webproto.OperationSession, webproto.CodeForbidden)
+	case r.URL.Path == "/v2/web/config":
+		h.refuseSession(w, webproto.OperationConfig, webproto.CodeForbidden)
+	case r.URL.Path == "/v2/web/observe":
+		h.refuseObservation(w, "", webproto.Observation{}, webproto.CodeForbidden)
+	default:
+		write(w, 403, offBody[403])
 	}
 }
 

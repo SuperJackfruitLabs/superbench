@@ -273,6 +273,7 @@ func (f *fixture) route(t *testing.T, uid uint32, path string, body any) (int, [
 	}
 	r := httptest.NewRequest("POST", "http://local"+path, bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Superbench-Web-Source", "192.0.2.7") // read by web sign-in only
 	w := httptest.NewRecorder()
 	f.access.Route(w, r, uid, nil)
 	return w.Code, w.Body.Bytes()

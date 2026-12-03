@@ -42,8 +42,7 @@ func (h *Handler) observe(w http.ResponseWriter, r *http.Request, admit func(*ht
 	result, err := reader.Observe(r.Context(), v, req)
 	// A sign-out, sweep or restart that ended the session while this call
 	// read may have found no scope yet: close and fence whatever it opened.
-	_, still := h.sessions.Get(handle)
-	if !still {
+	if !h.sessions.Live(handle) {
 		h.closeScopes(m, handle)
 	}
 	var sent []byte
@@ -55,11 +54,11 @@ func (h *Handler) observe(w http.ResponseWriter, r *http.Request, admit func(*ht
 	} else {
 		write(w, 200, sent)
 	}
-	if still {
-		h.mu.Lock()
+	h.mu.Lock()
+	if h.sessions.Live(s.ID) { // never recreated after ended
 		h.bytes[s.ID] += int64(len(sent))
-		h.mu.Unlock()
 	}
+	h.mu.Unlock()
 }
 
 // hostWide is an operator's host grant: what lets a viewer see host totals.

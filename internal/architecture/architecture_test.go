@@ -165,7 +165,7 @@ func TestArchitecture(t *testing.T) {
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
-				"internal/webapi":                  {"internal/bench", "internal/benchstate", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotestate", "internal/webproto", "internal/webread", "internal/websession"},
+				"internal/webapi":                  {"internal/bench", "internal/benchstate", "internal/remoteca", "internal/remotegrant", "internal/remotelimit", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotestate", "internal/webproto", "internal/webread", "internal/websession"},
 				"internal/webread":                 {"internal/bench", "internal/benchhistory", "internal/benchstate", "internal/history", "internal/model", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remotessh", "internal/remotestate", "internal/statestore", "internal/webproto"},
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
 				"internal/remotecli":               {"internal/client", "internal/remoteproto"},

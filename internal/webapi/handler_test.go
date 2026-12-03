@@ -31,6 +31,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
@@ -167,14 +168,7 @@ func newFixture(t *testing.T) *fixture {
 	if f.m, err = remotestate.ForStore(store, f.scopes); err != nil {
 		t.Fatal(err)
 	}
-	acme := `{"name":"acme","issuer":"https://id.example","audience":"https://h.example","web_client_id":"` + webClient + `",` +
-		`"authorization_endpoint":"https://id.example/authorize","token_endpoint":"https://id.example/token",` +
-		`"jwks":{"keys":[{"kty":"OKP","crv":"Ed25519","x":"` + b64(f.priv.Public().(ed25519.PublicKey)) + `","kid":"k1"}]},` +
-		`"rules":[{"match":{"sub":"carol"},"grants":[{"mode":"read","scope":"bench:` + f.benchID + `"}]}]}`
-	p, err := remotepolicy.Parse([]byte(`{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[` + acme + `]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := f.policy(t, `{"match":{"sub":"carol"},"grants":[{"mode":"read","scope":"bench:`+f.benchID+`"}]}`)
 	f.m.Now = f.now
 	f.m.Grants, f.m.Policy = remotegrant.NewCache(nil), remotepolicy.NewLive(p)
 	f.m.Watchers, f.m.Keys, f.m.OIDC = true, true, true
@@ -187,6 +181,19 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(stop)
 	return f
+}
+
+// policy trusts acme, with a web client, under rules.
+func (f *fixture) policy(t *testing.T, rules string) remotepolicy.Policy {
+	t.Helper()
+	acme := `{"name":"acme","issuer":"https://id.example","audience":"https://h.example","web_client_id":"` + webClient + `",` +
+		`"authorization_endpoint":"https://id.example/authorize","token_endpoint":"https://id.example/token",` +
+		`"jwks":{"keys":[{"kty":"OKP","crv":"Ed25519","x":"` + b64(f.priv.Public().(ed25519.PublicKey)) + `","kid":"k1"}]},"rules":[` + rules + `]}`
+	p, err := remotepolicy.Parse([]byte(`{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[` + acme + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func (f *fixture) now() time.Time { return time.Now().Add(time.Duration(f.skew.Load())) }
@@ -333,7 +340,7 @@ func (b *countingBody) Read(p []byte) (int, error) { b.read.Store(true); return 
 
 func TestOnlyRelayUID(t *testing.T) {
 	f := newFixture(t)
-	for _, path := range []string{"/v2/web/sessions", "/v2/web/observe", "/v2/web/config"} {
+	for _, path := range []string{"/v2/web/sessions", "/v2/web/observe", "/v2/web/config", "/v2/web/nope"} {
 		for _, method := range []string{"POST", "DELETE"} {
 			b := &countingBody{}
 			r := httptest.NewRequest(method, path, b)
@@ -615,4 +622,81 @@ func TestRemoteStatusListsWebSessions(t *testing.T) {
 	if l := f.h.Sessions(); len(l) != 1 {
 		t.Fatal("ended session listed", l)
 	}
+}
+
+// signInFrom posts body as a sign-in from source.
+func (f *fixture) signInFrom(t *testing.T, source, body string) int {
+	t.Helper()
+	status, _ := f.call(t, relay, "POST", "/v2/web/sessions", body, webproto.HeaderSource, source)
+	return status
+}
+
+// Spec section 2: failed sign-ins (tokens and key codes refused) count per
+// source as on the public SSH listener: the tenth in ten minutes blocks the
+// source for ten minutes, before any token is verified; a success between
+// failures does not reset the count, and another source is not affected.
+func TestFailedSignInsBlockTheSource(t *testing.T) {
+	f := newFixture(t)
+	const from, other = "198.51.100.4", "198.51.100.5"
+	for i := range 9 {
+		bad := oidcBody(f.token("carol", nonce), "abcdefghij0123456789")
+		if i%2 == 1 {
+			bad = keyBody(strings.Repeat("A", 43))
+		}
+		if status := f.signInFrom(t, from, bad); status != 401 {
+			t.Fatal("failure", i, status)
+		}
+		if i == 4 && f.signInFrom(t, from, oidcBody(f.token("carol", nonce), nonce)) != 200 {
+			t.Fatal("a good sign-in among the failures")
+		}
+	}
+	if status := f.signInFrom(t, from, keyBody(strings.Repeat("B", 43))); status != 401 {
+		t.Fatal("tenth failure", status)
+	}
+	held := f.token("carol", nonce)
+	if status, raw := f.call(t, relay, "POST", "/v2/web/sessions", oidcBody(held, nonce), webproto.HeaderSource, from); status != 503 || !strings.Contains(string(raw), `"unavailable"`) {
+		t.Fatal("blocked source signed in", status, string(raw))
+	}
+	if f.signInFrom(t, other, oidcBody(f.token("carol", nonce), nonce)) != 200 {
+		t.Fatal("another source blocked")
+	}
+	// The blocked attempt spent nothing: its token signs in once the block lifts.
+	f.skew.Store(int64(remotelimit.BlockFor))
+	if status := f.signInFrom(t, from, oidcBody(held, nonce)); status != 200 {
+		t.Fatal("after the block", status)
+	}
+}
+
+// A reload that drops carol's rule between the token's verification and the
+// caching of its grants leaves nothing cached: the reload is not undone.
+func TestReloadBetweenVerifyAndCache(t *testing.T) {
+	f := newFixture(t)
+	keys := &remoteoidc.Source{}
+	keys.Retain(f.m.Policy.Load())
+	f.h.verifier = remoteoidc.NewVerifier(reloading{keys, func() {
+		if err := f.m.ReloadPolicy(f.policy(t, `{"match":{"sub":"dave"},"grants":[{"mode":"read","scope":"bench:`+f.benchID+`"}]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}}, nil)
+	s := f.session(t, oidcBody(f.token("carol", nonce), nonce))
+	for _, g := range f.m.Grants.All() {
+		if g.FromIssuer() {
+			t.Fatal("a dropped rule's grant cached", g)
+		}
+	}
+	if status, _, _ := f.nowOf(t, s.Session, "card", f.benchID); status != 404 {
+		t.Fatal("read under a dropped rule", status)
+	}
+}
+
+// reloading runs reload while the verifier fetches keys: after the token's
+// policy was read, before its grants are cached.
+type reloading struct {
+	keys   *remoteoidc.Source
+	reload func()
+}
+
+func (r reloading) Keys(ctx context.Context, iss remotepolicy.Issuer, kid string) ([]remoteoidc.JWK, error) {
+	r.reload()
+	return r.keys.Keys(ctx, iss, kid)
 }

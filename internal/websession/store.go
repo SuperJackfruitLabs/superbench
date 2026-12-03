@@ -161,6 +161,14 @@ func (st *Store) List() []Session {
 	return out
 }
 
+// Live reports whether id is a live session, refreshing nothing.
+func (st *Store) Live(id string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s, ok := st.sessions[id]
+	return ok && reason(s, st.now()) == ""
+}
+
 // Renew replaces a live session's grants in place. It never extends the
 // absolute limit and does not count against the caps.
 func (st *Store) Renew(id string, grants []remotegrant.Grant, until time.Time) error {

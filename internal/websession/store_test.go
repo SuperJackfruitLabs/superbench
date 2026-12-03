@@ -242,3 +242,17 @@ func TestListIsLiveOldestFirstAndRefreshesNothing(t *testing.T) {
 		t.Fatalf("List refreshed a, or listed it idle: %+v", l)
 	}
 }
+
+func TestLiveRefreshesNothing(t *testing.T) {
+	c := newClock()
+	st := New(c.now)
+	s, _ := st.Open(sess("a"))
+	c.add(29 * time.Minute)
+	if !st.Live(s.ID) || st.Live("nope") {
+		t.Fatal("live")
+	}
+	c.add(2 * time.Minute)
+	if st.Live(s.ID) {
+		t.Fatal("Live refreshed the session, or an idle one is live")
+	}
+}
