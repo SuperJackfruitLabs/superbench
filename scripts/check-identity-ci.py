@@ -229,7 +229,7 @@ def inside(binary, selector):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
                     'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions',
-                    'TestInstalledOIDCSessions'):
+                    'TestInstalledOIDCSessions', 'TestInstalledWebContentReads'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):
