@@ -19,6 +19,9 @@ func blockedFixture(t *testing.T, unsaved ...string) (fixture, string) {
 	f := newFixture(t, "branch-merged")
 	b := f.checkpoint(t, f.create(t, "task"), true)
 	f.merge(t, b, false)
+	// Git quotes non-ASCII names as octal escapes by default; the bounding
+	// test needs them raw.
+	git(t, b.Path, "config", "core.quotepath", "false")
 	for _, name := range unsaved {
 		write(t, filepath.Join(b.Path, name), "unsaved")
 	}
@@ -73,16 +76,28 @@ func TestBlockedArchiveRecordsRefusal(t *testing.T) {
 }
 
 func TestRefusalReasonBounded(t *testing.T) {
-	var names []string
-	for i := 0; i < 12; i++ {
-		// Two-byte runes, so byte 512 can fall inside one.
-		names = append(names, strings.Repeat("é", 100)+string(rune('a'+i)))
-	}
-	f, key := blockedFixture(t, names...)
-	m := &Manager{Store: f.store}
-	result := tick(t, m, "blocked")
-	if len(result.Error) <= benchhistory.MaxReasonBytes {
-		t.Skipf("fixture error is only %d bytes: %q", len(result.Error), result.Error)
+	var (
+		f      fixture
+		key    string
+		m      *Manager
+		result Result
+	)
+	// Two-byte runes, so byte 512 can fall inside one. Pad the fixture until
+	// the raw reason has a rune straddling byte 512.
+	for pad := 0; ; pad++ {
+		if pad > 8 {
+			t.Fatalf("no fixture put a rune across byte 512 (error %d bytes)", len(result.Error))
+		}
+		var names []string
+		for i := 0; i < 12; i++ {
+			names = append(names, strings.Repeat("é", 100)+strings.Repeat("x", pad)+string(rune('a'+i)))
+		}
+		f, key = blockedFixture(t, names...)
+		m = &Manager{Store: f.store}
+		result = tick(t, m, "blocked")
+		if len(result.Error) > benchhistory.MaxReasonBytes && !utf8.RuneStart(result.Error[benchhistory.MaxReasonBytes]) {
+			break
+		}
 	}
 	tick(t, m, "blocked")
 	got := refusals(t, f, key)
@@ -92,6 +107,32 @@ func TestRefusalReasonBounded(t *testing.T) {
 	reason := reasonOf(t, got[0])
 	if len(reason) > benchhistory.MaxReasonBytes || !utf8.ValidString(reason) || !strings.HasPrefix(result.Error, reason) {
 		t.Fatalf("stored reason %d bytes, valid=%v", len(reason), utf8.ValidString(reason))
+	}
+}
+
+// laterCancelled reports no error to the sweep's own check and a cancellation
+// to every later one, as a shutdown arriving during an archive attempt does.
+type laterCancelled struct {
+	context.Context
+	calls int
+}
+
+func (c *laterCancelled) Err() error {
+	c.calls++
+	if c.calls == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestCancelledSweepRecordsNoRefusal(t *testing.T) {
+	f, key := blockedFixture(t, "unsaved-file")
+	r, err := (&Manager{Store: f.store}).Tick(&laterCancelled{Context: context.Background()}, 100)
+	if err != nil || len(r.Results) != 1 || r.Results[0].Key != key || r.Results[0].Status != "blocked" {
+		t.Fatalf("report = %+v, %v", r, err)
+	}
+	if got := refusals(t, f, key); len(got) != 0 {
+		t.Fatalf("cancellation recorded as a refusal: %+v", got)
 	}
 }
 
