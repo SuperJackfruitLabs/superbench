@@ -259,7 +259,11 @@ func (a *Access) Serve(ctx context.Context) error {
 		cfg.Credential = door{state, a}
 	}
 	if a.relayOn {
-		cfg.Relay = &remoterelay.Server{Policy: state.Policy.Load, Handler: a.web, Audit: state}
+		relay := &remoterelay.Server{Policy: state.Policy.Load, Audit: state}
+		if a.web != nil { // never a typed nil Handler
+			relay.Handler = a.web
+		}
+		cfg.Relay = relay
 	}
 	if public == nil {
 		return remotessh.Serve(ctx, l, cfg)

@@ -338,6 +338,48 @@ func TestSubsystemRefusesBeforeHandler(t *testing.T) {
 	}
 }
 
+// A front that closes a channel while its request is in the handler ends
+// the handler's context; the connection and its other channels stay.
+func TestClosedChannelStopsHandler(t *testing.T) {
+	k := newKey(t)
+	r := newRig(t, k.relay("front"))
+	r.serve(t)
+	c := r.dial(t, k, 1)
+	r.handler.mu.Lock()
+	r.handler.block = true
+	r.handler.mu.Unlock()
+	ch, reqs, err := c.OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ssh.DiscardRequests(reqs)
+	if ok, _ := ch.SendRequest("subsystem", true, subsystem); !ok {
+		t.Fatal("subsystem refused")
+	}
+	if err := webproto.WriteRelayRequest(ch, webproto.RelayRequest{Method: "POST", Path: "/v2/web/config"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = ch.CloseWrite()
+	select {
+	case <-r.handler.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler not entered")
+	}
+	r.handler.mu.Lock()
+	r.handler.block = false
+	r.handler.mu.Unlock()
+	_ = ch.Close()
+	select {
+	case <-r.handler.ended:
+	case <-time.After(time.Second):
+		t.Fatal("handler context did not end with its channel")
+	}
+	mustAsk(t, c, "still", "front")
+	if n := r.relay.Len(); n != 1 {
+		t.Fatal("connections", n)
+	}
+}
+
 // The host's keepalive closes ("closed") a connection whose peer stopped
 // answering, freeing its slot, and leaves an answering peer connected.
 func TestRelayKeepaliveClosesHalfOpenPeer(t *testing.T) {

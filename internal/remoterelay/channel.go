@@ -102,13 +102,17 @@ type subsystemMsg struct{ Name string }
 // channel grants the channel's first request if it is the relay subsystem
 // and refuses every other request: exec, shell, pty-req, env, agent and
 // X11 forwarding, a second subsystem. The request must be read whole within
-// RequestTimeout of the channel's opening, or the channel is closed.
+// RequestTimeout of the channel's opening, or the channel is closed. The
+// handler's context ends when the channel closes (its requests end), so a
+// front that gave up on a request stops it.
 func (x *conn) channel(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer ch.Close()
 	timer := time.AfterFunc(RequestTimeout, func() { _ = ch.Close() })
 	defer timer.Stop()
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	ctx, cancel := context.WithCancel(x.ctx)
+	defer cancel() // before wg.Wait: the closed channel's handler stops
 	first := true
 	for req := range reqs {
 		var m subsystemMsg
@@ -121,16 +125,16 @@ func (x *conn) channel(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			wg.Add(1)
 			go x.guard(func() {
 				defer wg.Done()
-				x.answer(ch, timer)
+				x.answer(ctx, ch, timer)
 			})
 		}
 	}
 }
 
-// answer reads the one request, asks the handler with the connection's
+// answer reads the one request, asks the handler with the channel's
 // context, writes the reply and closes the channel. A request the framing
 // refuses never reaches the handler: it is answered 400.
-func (x *conn) answer(ch ssh.Channel, timer *time.Timer) {
+func (x *conn) answer(ctx context.Context, ch ssh.Channel, timer *time.Timer) {
 	defer ch.Close()
 	req, err := webproto.ReadRelayRequest(ch)
 	if !timer.Stop() {
@@ -142,9 +146,9 @@ func (x *conn) answer(ch ssh.Channel, timer *time.Timer) {
 	case x.s.Handler == nil:
 		reply.Status = http.StatusServiceUnavailable
 	default:
-		reply = x.s.Handler.ServeRelay(x.ctx, x.relay.Name, req)
+		reply = x.s.Handler.ServeRelay(ctx, x.relay.Name, req)
 	}
-	if x.ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
 	if webproto.WriteRelayReply(ch, reply) == webproto.ErrRelayFrame {
