@@ -49,11 +49,12 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   and a `web` block in the remote policy; nothing listens until both are set.
 - State schemas 34 and 35 (the web session audit, the `attach` session kind, web watch scopes, and
   the relay connection audit: one row per relay connection, with the relay's name, its key's
-  fingerprint, source, start, end, end reason and channel count). Activated hosts must run
+  fingerprint, source, start, end, end reason and channel count; each web session row also records
+  the path that opened it, the socket relay or a named workspace front). Activated hosts must run
   `bench migrate` as the service account, with the unit stopped, before the first start after
   upgrading; an activated benchd never migrates and refuses schema 33. The steps, in order, are in
   `docs/pilot-installation.md` under "From v0.0.9". The same guide gives the downgrade under
-  "Rollback across schemas 35 and 34": the SQL drops the relay connection table, then the web
+  "Rollback across schemas 35 and 34": the SQL drops the web session opener column and the relay connection table, then the web
   session table and the watch-scope column, and loses only those audit rows. Before going back to v0.0.9 remove the web
   settings it refuses (also in that guide).
 

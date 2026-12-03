@@ -104,7 +104,7 @@ func TestAuditTablesHaveNoTokenColumn(t *testing.T) {
 	for table, want := range map[string]string{
 		"remote_certificates":      "serial,key,bench_id,lease_id,generation,execution_id,holder,fingerprint,issued_at,valid_before,mode,grant_id,principal",
 		"remote_sessions":          "id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason,access,grant_id,principal",
-		"remote_web_sessions":      "id,principal,method,source,started_at,ended_at,end_reason,bytes_out",
+		"remote_web_sessions":      "id,principal,method,source,started_at,ended_at,end_reason,bytes_out,via",
 		"remote_relay_connections": "id,relay,fingerprint,source,started_at,ended_at,end_reason,channels",
 		"remote_watch_scopes":      "id,key,bench_id,grant_id,principal,serial,root,boot_id,host_id,created_at,web_session",
 	} {

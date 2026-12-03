@@ -627,7 +627,7 @@ sudo -u superbench /usr/local/bin/bench migrate \
    `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
    `superbench.service` in step 1 stopped it as well).
 
-The step is additive (a web session table, a relay connection table, one watch-scope column, and the
+The step is additive (a web session table, a relay connection table, one watch-scope column, one web-session column, and the
 session table rebuilt to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
 remote policy turn it on. A host that was never activated also migrates on its own at its next
 start.
@@ -642,7 +642,7 @@ stopped, as the service account, take schema 35 down to 34 first:
 
 ```sh
 sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
-  'DROP TABLE remote_relay_connections; PRAGMA user_version=34;'
+  'ALTER TABLE remote_web_sessions DROP COLUMN via; DROP TABLE remote_relay_connections; PRAGMA user_version=34;'
 ```
 
 and then 34 down to 33:
@@ -653,7 +653,7 @@ sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
 ```
 
 The downgrade is lossless for every bench change; only the relay connection and web session audit
-rows are lost. The rebuilt session table, which also allows `attach`, stays. Then reinstall the
+rows are lost (and, from the web session rows, which path opened each). The rebuilt session table, which also allows `attach`, stays. Then reinstall the
 v0.0.9 executables as under **Rollback** above and start the unit. The rollback keeps this
 revision's `bench-web`, its unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's
 benchd ignores all four, and a later roll forward finds them in place. v0.0.9's `install.py`,

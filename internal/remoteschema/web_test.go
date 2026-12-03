@@ -226,3 +226,18 @@ func TestWebSessionsArePruned(t *testing.T) {
 		t.Fatal("pruned", rows, open, err)
 	}
 }
+
+// Schema 35: a web session row records the path that opened it.
+func TestWebSessionRecordsVia(t *testing.T) {
+	db := database(t, nil)
+	upgrade(t, db)
+	s := webSession("web_via")
+	s.Via = "relay:front"
+	if err := within(t, db, func(tx *sql.Tx) error { return InsertWebSession(tx, s) }); err != nil {
+		t.Fatal(err)
+	}
+	var via string
+	if err := db.QueryRow(`SELECT via FROM remote_web_sessions WHERE id='web_via'`).Scan(&via); err != nil || via != "relay:front" {
+		t.Fatal(via, err)
+	}
+}

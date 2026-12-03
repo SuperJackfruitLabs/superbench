@@ -126,12 +126,15 @@ func Upgrade34(tx *sql.Tx) error {
 
 // relay35 creates the relay connection audit: one row per connection a relay
 // made, open until it has an end reason. It holds no key, only its fingerprint.
-const relay35 = `CREATE TABLE remote_relay_connections(id INTEGER PRIMARY KEY,relay TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','closed','revoked','restart','limit')),channels INTEGER NOT NULL DEFAULT 0);
+// It also records which path opened each web session: via is "socket" or
+// "relay:<name>" (empty for a row from schema 34).
+const relay35 = `ALTER TABLE remote_web_sessions ADD COLUMN via TEXT NOT NULL DEFAULT '';
+CREATE TABLE remote_relay_connections(id INTEGER PRIMARY KEY,relay TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','closed','revoked','restart','limit')),channels INTEGER NOT NULL DEFAULT 0);
 PRAGMA user_version=35`
 
 // Upgrade35 moves schema 34 state to 35 inside the caller's transaction: it
-// creates the relay connection audit table. It refuses state that already holds
-// that table.
+// creates the relay connection audit table and gives the web session audit its
+// via column. It refuses state that already holds that table.
 func Upgrade35(tx *sql.Tx) error {
 	var n int
 	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='remote_relay_connections'`).Scan(&n); err != nil {
