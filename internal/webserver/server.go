@@ -34,13 +34,15 @@ type Config struct {
 	// ACMECache is the certificate cache with web_acme; "" is
 	// webreach.CacheDir.
 	ACMECache string
+	// Relay replaces the relay to Socket (workspace mode); nil is NewRelay(Socket).
+	Relay Relayer
 }
 
 // Server is a bound listener and the handler it serves.
 type Server struct {
 	ln     net.Listener
 	tls    *tls.Config
-	relay  Relay
+	relay  Relayer
 	now    func() time.Time
 	static fs.FS // the page app: index.html and hashed assets; nil serves none
 
@@ -75,7 +77,11 @@ func New(c Config) (*Server, error) {
 		now = time.Now
 	}
 	sw := c.Switches
-	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now, static: webui.Dist(), address: sw.WebAddress,
+	relay := c.Relay
+	if relay == nil {
+		relay = NewRelay(c.Socket)
+	}
+	return &Server{ln: ln, tls: cfg, relay: relay, now: now, static: webui.Dist(), address: sw.WebAddress,
 		public: sw.WebPublicURL, proxy: sw.WebPublicURL != "" && sw.WebAddress.Addr().Unmap().IsLoopback(),
 		keys: sw.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }

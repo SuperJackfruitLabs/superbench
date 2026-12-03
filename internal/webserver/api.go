@@ -23,6 +23,12 @@ import (
 // benches a page).
 const maxInventoryPages = 20
 
+// codeSignIn and statusSignIn: ErrSignInAgain in observe and resolve (never sent).
+const (
+	codeSignIn   = "sign_in_again"
+	statusSignIn = -1
+)
+
 // fileChunk is the bytes one file or log read asks for (the contract's
 // largest length).
 const fileChunk = 65536
@@ -55,6 +61,8 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch _, status := s.resolve(r.Context(), v, m[1]); {
+	case status == statusSignIn:
+		s.reauth(w, r, false, returnFor(r))
 	case status == http.StatusUnauthorized:
 		s.sessionEnded(w, r, v)
 	case status != http.StatusOK:
@@ -113,6 +121,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, v Viewer) {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
 		s.sessionEnded(w, r, v)
+		return
+	case statusSignIn:
+		s.reauth(w, r, true, returnFor(r))
 		return
 	default:
 		s.refusal(w, v, status)
@@ -190,6 +201,8 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 		s.refusal(w, v, http.StatusNotFound)
 	case webproto.CodeForbidden:
 		s.sessionEnded(w, r, v)
+	case codeSignIn:
+		s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), returnFor(r))
 	case webproto.CodeUnavailable:
 		if reply == nil {
 			s.refusal(w, v, http.StatusBadGateway)
@@ -233,6 +246,10 @@ func writeReply(w http.ResponseWriter, status int, reply []byte) {
 // off the contract.
 func (s *Server) observe(ctx context.Context, v Viewer, o webproto.Observation, raw []byte) (webproto.Observed, []byte, int, string) {
 	status, reply, err := s.relay.Do(ctx, http.MethodPost, "/v2/web/observe", v.Handle, raw)
+	if errors.Is(err, ErrSignInAgain) {
+		s.signins.lapse(v.Handle, s.now())
+		return webproto.Observed{}, nil, 0, codeSignIn
+	}
 	if err != nil {
 		log.Printf("web: %s: benchd unreachable", o.Operation)
 		return webproto.Observed{}, nil, 0, webproto.CodeUnavailable
@@ -270,6 +287,8 @@ func (s *Server) resolve(ctx context.Context, v Viewer, key string) (string, int
 			return "", http.StatusNotFound
 		case webproto.CodeForbidden:
 			return "", http.StatusUnauthorized
+		case codeSignIn:
+			return "", statusSignIn
 		default:
 			return "", http.StatusBadGateway
 		}

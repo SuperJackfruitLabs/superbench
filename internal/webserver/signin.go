@@ -205,6 +205,16 @@ func (t *signins) put(v viewer, now time.Time) {
 	t.viewers[v.handle] = v
 }
 
+// lapse makes handle's quiet re-sign-in due now.
+func (t *signins) lapse(handle string, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if v, ok := t.viewers[handle]; ok {
+		v.grantsUntil = now
+		t.viewers[handle] = v
+	}
+}
+
 func (t *signins) forget(handle string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
