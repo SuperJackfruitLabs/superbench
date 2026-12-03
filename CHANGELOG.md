@@ -6,15 +6,18 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.9 — 2026-12-03
+
 - New: every bench now has an event log, and `bench events [--limit N] [--before ID] <key>` reads
   it, newest first: created, setup completed, ready, leased, released, checkpoints, archive,
   reclaim and reap, and archive refusals (identical consecutive refusals fold into one row). No
   lease token or file content is recorded. A bench keeps at most 10 000 events.
 - State schema 33 (the bench event log). Activated hosts must run `bench migrate` as the service
   account, with the unit stopped, before the first start after upgrading; an activated benchd never
-  migrates and refuses schema 32. Each existing bench gets one `history_started` event. To go back
-  to the previous release, the pilot installation guide gives the lossless downgrade SQL: only the
-  event history is lost.
+  migrates and refuses schema 32. Each existing bench gets one `history_started` event. The steps,
+  in order, are in `docs/pilot-installation.md` under "From v0.0.8": stop the unit, back up the
+  state, install, `bench migrate`, start. To go back to the previous release, the same guide gives
+  the lossless downgrade SQL: only the event history is lost.
 
 ## v0.0.8 — 2026-12-02
 
