@@ -739,13 +739,19 @@ that relays more than 100 failed sign-ins in 10 minutes has its sign-ins answere
 10 minutes, without touching the others. A busy front with many mistyped sign-ins can reach that
 cap.
 
+A front signs people in through an issuer only. A key sign-in code (from `bench web-login`) relayed
+by a front is refused with the reply an unusable code gets and is not spent, so it still works on
+the host's own page.
+
 ### Audit
 
 Each relay connection writes one row to `remote_relay_connections`: the relay's name, its key's
 fingerprint, the source address, start and end, the channels it opened and the end reason
 (`closed`, `revoked`, `restart` or `limit`). No key, token, handle or request content is kept. The
 rows are pruned at the same 10,000-row bound as the other audit tables. Each web session row
-(`remote_web_sessions`) records its opener in `via`: `socket` or `relay:<name>`.
+(`remote_web_sessions`) records its opener in `via`: `socket` or `relay:<name>`. While `web` or
+`web_relay` is on, `bench workspace remote-status` lists the open web sessions under
+`web_sessions`, each with its `via`; the feature `web` appears only while `web` is on.
 
 ## Public listener
 

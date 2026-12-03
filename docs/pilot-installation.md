@@ -1385,7 +1385,9 @@ policy that is running, and an older start on a file that holds one cannot use i
    needs the restart.
 6. Add the host's address and host key fingerprint to the front, and confirm the front lists it.
    The connection is recorded in the `remote_relay_connections` table (`remote-status` does not
-   list it).
+   list it). Web sessions opened through the front appear in `remote-status` under
+   `web_sessions` with `via` set to `relay:<name>`. People sign in at the front through an issuer
+   only: a `bench web-login` link works on the host's own page, never through a front.
 
 To remove a front, delete its relay entry and reload: its connections close within a second. To
 turn the path off, set `web_relay` to `false` and restart.

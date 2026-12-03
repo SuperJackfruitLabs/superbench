@@ -204,7 +204,9 @@ bench workspace remote-credential --remote HOST:PORT --identity FILE --known-hos
 `remote-credential` takes the lease token from `--token` or `BENCH_LEASE_TOKEN`, writes the
 certificate to `--certificate-out` (mode 0644) when given, and prints the certificate, address and
 host key as JSON. `remote-status` prints the listener, the live remote executions and the audit; each
-session row names its `access`, `grant_id` and `principal`.
+session row names its `access`, `grant_id` and `principal`. While `web` or `web_relay` is on it also
+lists the open web sessions (`web_sessions`): `principal`, `method`, `source`, `via` (`socket` or
+`relay:<name>`) and `started_at`, never a handle.
 
 `remote-grant add` takes a principal and either `--scope` (`bench:ID` or `label:KEY=VALUE`) or a
 workspace key, never both. `--expires` is a duration, so `8h` expires eight hours from now; without it
