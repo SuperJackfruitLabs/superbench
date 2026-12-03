@@ -61,6 +61,7 @@ const (
 	ClassIssuedInFuture = "issued_in_future"
 	ClassSubject        = "subject"
 	ClassReplayed       = "replayed"
+	ClassNonce          = "nonce"
 )
 
 // Refusal is a token refused for Class. Issuer is the policy's name for the

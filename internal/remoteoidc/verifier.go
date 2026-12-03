@@ -3,6 +3,7 @@ package remoteoidc
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
@@ -17,6 +18,10 @@ import (
 const (
 	// Skew is the clock difference allowed on exp, nbf and iat, in seconds.
 	Skew = 60
+
+	// MinNonce and MaxNonce bound a web nonce in bytes (the treaty contract).
+	MinNonce = 16
+	MaxNonce = 128
 
 	maxDate = 1 << 40 // NumericDate ceiling; keeps exp+Skew far from overflow
 )
@@ -71,6 +76,25 @@ func NewVerifier(keys Keys, now func() time.Time) *Verifier {
 // TooOften (also ErrUnavailable) that its principal holds MaxPerPrincipal live
 // tokens.
 func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []byte) (Identity, error) {
+	return v.check(ctx, p, token, expect{})
+}
+
+// VerifyWeb is Verify for the web sign-in (Ruling 4): aud must hold the
+// issuer's web_client_id (never its audience), and the token's nonce must
+// equal nonce, a value of MinNonce to MaxNonce bytes. Both kinds of token
+// share one replay set.
+func (v *Verifier) VerifyWeb(ctx context.Context, p remotepolicy.Policy, token []byte, nonce string) (Identity, error) {
+	return v.check(ctx, p, token, expect{web: true, nonce: nonce})
+}
+
+// expect is what a token must carry beyond a valid signature: for the web, the
+// web client id as audience and a nonce.
+type expect struct {
+	web   bool
+	nonce string
+}
+
+func (v *Verifier) check(ctx context.Context, p remotepolicy.Policy, token []byte, want expect) (Identity, error) {
 	t, err := split(token)
 	if err != nil {
 		return Identity{}, err
@@ -84,7 +108,7 @@ func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []by
 	if iss == "" || !ok {
 		return Identity{}, refuse(ClassIssuer)
 	}
-	id, err := v.verify(ctx, issuer, t, alg, kid, hasKid)
+	id, err := v.verify(ctx, issuer, t, alg, kid, hasKid, want)
 	var r Refusal
 	var often TooOften
 	switch {
@@ -99,7 +123,10 @@ func (v *Verifier) Verify(ctx context.Context, p remotepolicy.Policy, token []by
 }
 
 // verify is Verify once the token's iss has chosen issuer.
-func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t compact, alg, kid string, hasKid bool) (Identity, error) {
+func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t compact, alg, kid string, hasKid bool, want expect) (Identity, error) {
+	if want.web && issuer.WebClientID == "" {
+		return Identity{}, refuse(ClassAudience)
+	}
 	if v.Keys == nil {
 		return Identity{}, ErrUnavailable
 	}
@@ -119,7 +146,7 @@ func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t com
 		return Identity{}, refuse(ClassSignature)
 	}
 	now := v.now().Unix()
-	exp, err := checkClaims(t.claims, issuer, now)
+	exp, err := checkClaims(t.claims, issuer, now, want)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -175,9 +202,17 @@ func (v *Verifier) now() time.Time {
 
 // checkClaims checks aud, exp, iat, nbf and sub after the signature, and
 // returns exp.
-func checkClaims(c map[string]any, issuer remotepolicy.Issuer, now int64) (int64, error) {
-	if !audienceHolds(c["aud"], issuer.Audience) {
+func checkClaims(c map[string]any, issuer remotepolicy.Issuer, now int64, want expect) (int64, error) {
+	aud, other := issuer.Audience, issuer.WebClientID
+	if want.web {
+		aud, other = other, aud
+	}
+	// A token naming both audiences could stand in for either kind: refused.
+	if !audienceHolds(c["aud"], aud) || other != "" && audienceHolds(c["aud"], other) {
 		return 0, refuse(ClassAudience)
+	}
+	if want.web && !nonceHolds(c["nonce"], want.nonce) {
+		return 0, refuse(ClassNonce)
 	}
 	exp, okExp := numericDate(c["exp"])
 	iat, okIat := numericDate(c["iat"])
@@ -200,6 +235,14 @@ func checkClaims(c map[string]any, issuer remotepolicy.Issuer, now int64) (int64
 		return 0, refuse(ClassLifetime)
 	}
 	return exp, nil
+}
+
+// nonceHolds: the nonce claim is a string equal to want, which is MinNonce to
+// MaxNonce bytes. The comparison takes the same time wherever the two differ.
+func nonceHolds(got any, want string) bool {
+	s, ok := got.(string)
+	return ok && len(want) >= MinNonce && len(want) <= MaxNonce &&
+		subtle.ConstantTimeCompare([]byte(s), []byte(want)) == 1
 }
 
 // audienceHolds: aud is the audience, or an array of strings containing it.

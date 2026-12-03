@@ -214,6 +214,9 @@ func (d decoder) issuer() (Issuer, error) {
 	if web := seen["web_client_id"]; seen["authorization_endpoint"] != web || seen["token_endpoint"] != web {
 		return Issuer{}, refuse("web_client_id, authorization_endpoint and token_endpoint go together: all or none")
 	}
+	if i.WebClientID == i.Audience && seen["web_client_id"] {
+		return Issuer{}, refuse("web_client_id must differ from audience")
+	}
 	for n := range i.Rules {
 		i.Rules[n].ID = i.ruleID(i.Rules[n])
 	}

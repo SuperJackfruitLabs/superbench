@@ -103,3 +103,11 @@ func TestKeyListRefusesHostScope(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWebClientIDDiffersFromAudience(t *testing.T) {
+	aud := `"web_client_id":"https://h-0f3a9c.hosts.example"`
+	_, err := Parse(withIssuers(issuerJSON(aud, `"authorization_endpoint":"https://id.example/authorize"`, `"token_endpoint":"https://id.example/token"`)))
+	if err == nil || !strings.Contains(err.Error(), "web_client_id must differ from audience") {
+		t.Fatalf("%v", err)
+	}
+}
