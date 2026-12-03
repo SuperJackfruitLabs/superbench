@@ -2,7 +2,7 @@
 // No transport, service data, credentials or execution path is involved.
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { inventoryModel, historyModel } from '../web/reader-model.mjs';
+import { inventoryModel, historyModel } from '../web/app/src/lib/reader-model.mjs';
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fact = (label, value) => `<dt>${escape(label)}</dt><dd>${escape(value)}</dd>`;
 function card(value) {
@@ -45,6 +45,6 @@ export async function renderMockup(corpus) {
 <footer>Fixture-backed mockup only. No listener, credential input, live filesystem access or writer action. Reader contracts remain proposed; rendering does not establish producer safety or complete Phase 1 or Phase 2.</footer></html>\n`;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const corpus = JSON.parse(await readFile(new URL('../web/contract/observations.json', import.meta.url), 'utf8'));
+  const corpus = JSON.parse(await readFile(new URL('../web/app/src/lib/contract/observations.json', import.meta.url), 'utf8'));
   await writeFile(new URL('../docs/mockups/reader-states.html', import.meta.url), await renderMockup(corpus));
 }

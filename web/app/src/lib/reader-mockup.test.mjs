@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { renderMockup } from '../scripts/render-reader-mockup.mjs';
+import { renderMockup } from '../../../../scripts/render-reader-mockup.mjs';
 const corpus = JSON.parse(await readFile(new URL('./contract/observations.json', import.meta.url), 'utf8'));
 test('standalone mockup stays reproducible from the pinned real reader models', async () => {
   const rendered = await renderMockup(corpus);
-  assert.equal(await readFile(new URL('../docs/mockups/reader-states.html', import.meta.url), 'utf8'), rendered);
+  assert.equal(await readFile(new URL('../../../../docs/mockups/reader-states.html', import.meta.url), 'utf8'), rendered);
   assert.match(rendered, /Latest confirmed checkpoint only/);
   assert.match(rendered, /Retained confirmed checkpoints/);
   assert.match(rendered, /Confirmation time unavailable/);

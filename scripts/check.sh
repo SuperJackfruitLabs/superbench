@@ -11,7 +11,7 @@ const actual = process.versions.node.split(".").map(Number);
 const different = actual.findIndex((part, i) => part !== minimum[i]);
 if (different !== -1 && actual[different] < minimum[different]) throw new Error("use Node >= " + minimum.join("."));
 NODE
-node --test web/*.test.mjs
+node --test web/app/src/lib/*.test.mjs
 unformatted=$(gofmt -l cmd internal)
 if [ -n "$unformatted" ]; then printf 'Run gofmt on:\n%s\n' "$unformatted"; exit 1; fi
 # Zero-warning ratchet: any vet diagnostic fails; there is no grandfathered baseline.
