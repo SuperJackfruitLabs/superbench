@@ -11,7 +11,7 @@ if (args.length !== 2 || args[0] !== "--source")
   );
 const source = resolve(args[1]),
   root = resolve(import.meta.dirname, ".."),
-  dest = join(root, "web/contract");
+  dest = join(root, "web/app/src/lib/contract");
 if (
   execFileSync("git", ["status", "--porcelain"], {
     cwd: source,

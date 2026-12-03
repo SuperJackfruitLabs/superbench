@@ -1,0 +1,78 @@
+// bench-web serves SuperBench web: it binds web_address from the activation
+// file and relays every data request to benchd's /v2/web/* socket routes
+// with the viewer's web session. It decides no access, holds no grants and
+// reads no bench files. It refuses to run as root or as the superbench user;
+// with web off it exits 0 at once.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"syscall"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
+)
+
+func main() {
+	os.Exit(run(os.Args, env{uid: os.Getuid(), euid: os.Geteuid(), lookup: user.Lookup, load: activation.Load, stderr: os.Stderr}))
+}
+
+// env is what run reads from the process, replaceable in tests.
+type env struct {
+	uid, euid int
+	lookup    func(string) (*user.User, error)
+	load      func() (activation.Switches, error)
+	stderr    io.Writer
+}
+
+func run(args []string, e env) int {
+	flags := flag.NewFlagSet("bench-web", flag.ContinueOnError)
+	flags.SetOutput(e.stderr)
+	socket := flags.String("socket", "/run/superbench/benchd.sock", "benchd's Unix socket")
+	if err := flags.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(e.stderr, "bench-web: unexpected arguments")
+		return 2
+	}
+	if !filepath.IsAbs(*socket) || filepath.Clean(*socket) != *socket {
+		fmt.Fprintln(e.stderr, "bench-web: --socket must be an absolute, clean path")
+		return 2
+	}
+	if err := webserver.RefuseUser(e.uid, e.euid, e.lookup); err != nil {
+		fmt.Fprintln(e.stderr, err)
+		return 1
+	}
+	// Activation comes only from the fixed root-owned file, as for benchd.
+	switches, err := e.load()
+	if err != nil {
+		fmt.Fprintf(e.stderr, "bench-web: %s: %v\n", activation.FixedPath, err)
+		return 1
+	}
+	s, err := webserver.New(webserver.Config{Socket: *socket, Switches: switches})
+	if errors.Is(err, webserver.ErrOff) {
+		fmt.Fprintln(e.stderr, "bench-web: web is off")
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(e.stderr, "bench-web:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintf(e.stderr, "bench-web: serving on %s\n", s.Addr())
+	if err := s.Serve(ctx); err != nil {
+		fmt.Fprintln(e.stderr, "bench-web:", err)
+		return 1
+	}
+	return 0
+}

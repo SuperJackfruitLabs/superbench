@@ -12,7 +12,9 @@ import unittest
 import subprocess
 
 from install import (ACTIVATION_FILE, ACTIVATION_SWITCHES, CGROUP_ROOT, EXECUTABLES, POLICY_FILE,
-                     REGISTRY_FILE, DATA_ROOT, QUOTA_HELPER, STORAGE_FILE, UNIT_FILE, MissingAccount, account_ids,
+                     REGISTRY_FILE, DATA_ROOT, ENV_FILE, QUOTA_HELPER, STORAGE_FILE, UNIT_FILE, WEB_DROPIN,
+                     WEB_DROPIN_BODY, WEB_UNIT_FILE,
+                     MissingAccount, account_ids,
                      check_data_mount,
                      activation_document, apply, checked_path, identity_documents, install,
                      installed_identity, main, payload, preflight_identity, read_budgets, static_helper,
@@ -27,9 +29,11 @@ POLICY = (b'{"DaemonUID":977,"DaemonGID":977,"PayloadUID":976,"PayloadGID":976,'
 
 def accounts(**overrides):
     users = {"superbench": SimpleNamespace(pw_uid=977, pw_gid=977, pw_shell="/usr/sbin/nologin"),
-             "superbench-payload": SimpleNamespace(pw_uid=976, pw_gid=976, pw_shell="/usr/sbin/nologin")}
-    groups = {"superbench": SimpleNamespace(gr_gid=977, gr_mem=["node"]),
-              "superbench-payload": SimpleNamespace(gr_gid=976, gr_mem=[])}
+             "superbench-payload": SimpleNamespace(pw_uid=976, pw_gid=976, pw_shell="/usr/sbin/nologin"),
+             "superbench-web": SimpleNamespace(pw_uid=974, pw_gid=974, pw_shell="/usr/sbin/nologin")}
+    groups = {"superbench": SimpleNamespace(gr_gid=977, gr_mem=["node", "superbench-web"]),
+              "superbench-payload": SimpleNamespace(gr_gid=976, gr_mem=[]),
+              "superbench-web": SimpleNamespace(gr_gid=974, gr_mem=[])}
     for name, value in overrides.items():
         kind, account = name.split("_", 1)
         table = users if kind == "user" else groups
@@ -50,7 +54,7 @@ def accounts(**overrides):
 
 def binaries(directory):
     directory.mkdir()
-    for name in ["bench", "benchd", "bench-quota"]:
+    for name in ["bench", "benchd", "bench-quota", "bench-web"]:
         (directory / name).write_bytes(b"\x7fELF\x02\x01" + bytes(12) + bytes([62, 0]))
     (directory / "bench-payload").write_bytes(helper_elf())
     (directory / "bench-sftp").write_bytes(helper_elf())
@@ -145,7 +149,7 @@ class InstallationGuards(unittest.TestCase):
     def test_managed_payload_preserves_root_data_parent_and_fixed_helper(self):
         binaries = self.root / "bin"
         binaries.mkdir()
-        for name in ["bench", "benchd", "bench-quota"]:
+        for name in ["bench", "benchd", "bench-quota", "bench-web"]:
             (binaries / name).write_bytes(b"\x7fELF\x02\x01" + bytes(12) + bytes([62, 0]))
         helper = binaries / "bench-payload"
         helper.write_bytes(helper_elf())
@@ -319,7 +323,7 @@ class PayloadIdentity(unittest.TestCase):
     def test_managed_payload_creates_the_payload_account(self):
         binaries = self.root / "bin"
         binaries.mkdir()
-        for name in ["bench", "benchd", "bench-quota"]:
+        for name in ["bench", "benchd", "bench-quota", "bench-web"]:
             (binaries / name).write_bytes(b"\x7fELF\x02\x01" + bytes(12) + bytes([62, 0]))
         (binaries / "bench-payload").write_bytes(helper_elf())
         (binaries / "bench-sftp").write_bytes(helper_elf())
@@ -374,6 +378,207 @@ class Main(unittest.TestCase):
         self.assertEqual((target / REGISTRY_FILE).read_bytes(),
                          installed_identity(CGROUP_ROOT, lookup=ready)[REGISTRY_FILE][0])
         self.assertTrue((target / "usr/lib/sysusers.d/superbench-payload.conf").exists())
+
+
+WEB_SYSUSERS = "/usr/lib/sysusers.d/superbench-web.conf"
+SYSUSERS = {"superbench": "/usr/lib/sysusers.d/superbench.conf",
+            "superbench-payload": "/usr/lib/sysusers.d/superbench-payload.conf", "superbench-web": WEB_SYSUSERS}
+
+
+class WebFrontEnd(unittest.TestCase):
+    """bench-web: its executable, account, unit and benchd's relay uid."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="sb-web-", dir="/tmp")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.bins = binaries(self.root / "bin")
+        self.target = self.root / "host"
+        self.target.mkdir()
+        self.commands, self.created = [], set()
+        self.fail_web_account = False
+        self.accounts = accounts()
+
+    def run_command(self, command, check, **options):
+        self.assertTrue(check)
+        self.commands.append(command)
+        if command[0] == "systemd-sysusers":
+            if WEB_SYSUSERS in command and self.fail_web_account:
+                raise subprocess.CalledProcessError(1, command)
+            self.created.update(command[1:])
+
+    def lookup(self, name):
+        """An account exists once its sysusers file ran, as on a fresh host."""
+        if SYSUSERS[name] not in self.created:
+            raise MissingAccount("account or group is missing: " + name)
+        return self.accounts(name)
+
+    def prepare(self, lookup=None, activation=True):
+        args = SimpleNamespace(bin_dir=self.bins, root=self.target, managed=True, prepare=True, identity=False,
+                               activation=activation, cgroup_root=CGROUP_ROOT)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            apply(args, run=self.run_command, lookup=lookup or self.lookup, live=True)
+        return stderr.getvalue()
+
+    def env(self):
+        return (self.target / ENV_FILE).read_text()
+
+    def test_installs_bench_web_unit_and_user(self):
+        entries = payload(self.bins, True)
+        self.assertIn("usr/local/bin/bench-web", EXECUTABLES)
+        self.assertEqual(entries["usr/local/bin/bench-web"], ((self.bins / "bench-web").read_bytes(), 0o755))
+        unit, mode = entries[WEB_UNIT_FILE]
+        self.assertEqual(mode, 0o644)
+        lines = unit.decode().splitlines()
+        for line in ["After=superbench.service", "Requires=superbench.service", "User=superbench-web",
+                     "SupplementaryGroups=superbench", "ExecStart=/usr/local/bin/bench-web",
+                     "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "NoNewPrivileges=yes",
+                     "CapabilityBoundingSet=", "ReadOnlyPaths=/etc/superbench", "WantedBy=multi-user.target",
+                     # web_acme's certificate cache, private to superbench-web.
+                     "StateDirectory=superbench-web", "StateDirectoryMode=0700"]:
+            self.assertIn(line, lines)
+        # No capability at all by default: a port below 1024 is the operator's drop-in.
+        self.assertFalse([l for l in lines if l.startswith(("AmbientCapabilities", "EnvironmentFile"))])
+        self.assertEqual([l for l in lines if l.startswith("CapabilityBoundingSet")], ["CapabilityBoundingSet="])
+        self.assertEqual(entries["usr/lib/sysusers.d/superbench-web.conf"],
+                         (b'u superbench-web - "SuperBench web" - /usr/sbin/nologin\n'
+                          b"m superbench-web superbench\n", 0o644))
+        unmanaged = payload(self.bins, False)
+        for relative in ("usr/local/bin/bench-web", WEB_UNIT_FILE, "usr/lib/sysusers.d/superbench-web.conf"):
+            self.assertNotIn(relative, unmanaged)
+        (self.bins / "bench-web").unlink()
+        with self.assertRaises(FileNotFoundError):
+            payload(self.bins, True)
+        payload(self.bins, False)
+        binaries(self.root / "again")
+        self.bins = self.root / "again"
+        self.prepare()
+        for relative in ("usr/local/bin/bench-web", WEB_UNIT_FILE, "usr/lib/sysusers.d/superbench-web.conf"):
+            self.assertTrue((self.target / relative).is_file(), relative)
+        # The web account joins the daemon's group, so it is created after it, on its own.
+        users = [c for c in self.commands if c[0] == "systemd-sysusers"]
+        self.assertEqual(users, [["systemd-sysusers", SYSUSERS["superbench"], SYSUSERS["superbench-payload"]],
+                                 ["systemd-sysusers", WEB_SYSUSERS]])
+
+    def test_relay_uid_written(self):
+        self.prepare()
+        self.assertIn("BENCHD_WEB_RELAY_UID=974\n", self.env())
+        self.assertEqual(self.env().count("BENCHD_WEB_RELAY_UID"), 1)
+        self.assertEqual((self.target / ENV_FILE).stat().st_mode & 0o777, 0o644)
+        before = self.env()
+        self.prepare()  # a rerun keeps it as it is
+        self.assertEqual(self.env(), before)
+        # An operator's file without the setting (as v0.0.9 packaged it) gains one line; nothing else changes.
+        edited = "".join(l + "\n" for l in before.splitlines() if not l.startswith("BENCHD_WEB_RELAY_UID"))
+        edited = edited.replace("BENCHD_OPERATOR_UIDS=0\n", "BENCHD_OPERATOR_UIDS=0,993\n")
+        (self.target / ENV_FILE).write_text(edited)
+        self.prepare()
+        self.assertEqual(self.env(), edited + "BENCHD_WEB_RELAY_UID=974\n")
+
+    def test_relay_uid_refuses_another_uid_before_any_effect(self):
+        env = self.target / ENV_FILE
+        env.parent.mkdir(parents=True)
+        packaged = (Path(__file__).resolve().parent / "benchd.env").read_text()
+        self.created.update(SYSUSERS.values())  # a host whose accounts exist
+        for value, lookup, message in [
+                ("1234", self.lookup, "BENCHD_WEB_RELAY_UID=1234"),
+                # A superbench-web that is not ours never becomes the relay (nor joins the daemon's group).
+                ("", accounts(user_superbench_web=SimpleNamespace(pw_uid=974, pw_gid=974, pw_shell="/bin/bash")),
+                 "foreign account"),
+                # benchd refuses its own uid as the relay; so does the installer.
+                ("", accounts(user_superbench_web=SimpleNamespace(pw_uid=977, pw_gid=974,
+                                                                  pw_shell="/usr/sbin/nologin")),
+                 "differ from the superbench account")]:
+            env.write_text(packaged.replace("BENCHD_WEB_RELAY_UID=\n", "BENCHD_WEB_RELAY_UID=%s\n" % value))
+            with self.assertRaisesRegex(ValueError, message, msg=value):
+                self.prepare(lookup=lookup)
+            self.assertFalse((self.target / "usr/local/bin/bench-web").exists(), value)
+            self.assertNotIn(["systemd-sysusers", WEB_SYSUSERS], self.commands, value)
+
+    def test_relay_uid_not_written_without_the_account(self):
+        self.fail_web_account = True
+        warning = self.prepare()
+        self.assertIn("BENCHD_WEB_RELAY_UID=\n", self.env())
+        self.assertIn("superbench-web", warning)
+        self.assertIn("web cannot be turned on", warning)
+        self.assertTrue((self.target / "usr/local/bin/bench").is_file())
+        # sysusers succeeded but no account appeared: still nothing written.
+        self.fail_web_account = False
+        self.accounts = accounts(user_superbench_web=None)
+        warning = self.prepare(lookup=lambda name: self.accounts(name))
+        self.assertIn("BENCHD_WEB_RELAY_UID=\n", self.env())
+        self.assertIn("web cannot be turned on", warning)
+
+    def test_port_capability_drop_in_follows_the_activation_file(self):
+        activation = self.target / ACTIVATION_FILE
+        activation.parent.mkdir(parents=True)
+        dropin = self.target / WEB_DROPIN
+        self.assertIn(b"CapabilityBoundingSet=CAP_NET_BIND_SERVICE\n", WEB_DROPIN_BODY)
+        self.assertIn(b"AmbientCapabilities=CAP_NET_BIND_SERVICE\n", WEB_DROPIN_BODY)
+        # Only that capability: no other setting in the drop-in.
+        settings = [l for l in WEB_DROPIN_BODY.decode().splitlines() if l and not l.startswith(("#", "["))]
+        self.assertEqual(settings, ["CapabilityBoundingSet=CAP_NET_BIND_SERVICE", "AmbientCapabilities=CAP_NET_BIND_SERVICE"])
+        head = '{"version":"superbench.activation.v1","web":true'
+        for document, low in [
+                (head + ',"web_address":"203.0.113.5:443","web_acme":true}', True),
+                (head + ',"web_address":"127.0.0.1:8080"}', False),
+                (head + ',"web_address":"100.64.0.7:443"}', True),
+                (head + ',"web_address":"[fd00::7]:80"}', True),
+                (head + ',"web_address":"100.64.0.7:1024"}', False),
+                (head + ',"web_address":"100.64.0.7:8443","web_acme":false}', False),
+                ('{"version":"superbench.activation.v1","web":false}', False),
+                (None, False)]:
+            if document is None:
+                activation.unlink()
+            else:
+                activation.write_text(document)
+            self.prepare(activation=False)
+            if low:
+                self.assertEqual(dropin.read_bytes(), WEB_DROPIN_BODY, document)
+                self.assertEqual(dropin.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(dropin.parent.stat().st_mode & 0o777, 0o755)
+            else:
+                self.assertFalse(os.path.lexists(dropin), document)
+        self.assertIn(["systemctl", "daemon-reload"], self.commands)
+        # An activation file that is not a JSON object refuses before any effect.
+        activation.write_text("[1]")
+        (self.target / "usr/local/bin/bench-web").unlink()
+        with self.assertRaisesRegex(ValueError, "port capability"):
+            self.prepare(activation=False)
+        self.assertFalse((self.target / "usr/local/bin/bench-web").exists())
+
+    def test_web_capability_flag_is_for_the_live_managed_root_alone(self):
+        for flags in (["--web-capability"], ["--web-capability", "--managed", "--prepare"],
+                      ["--web-capability", "--managed", "--bin-dir", str(self.bins)]):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as stop:
+                main(["--root", str(self.target), *flags])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("--web-capability applies only with --root / --managed and no other action", stderr.getvalue())
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            main(["--root", str(self.target), "--managed"])
+        self.assertIn("--bin-dir is required", stderr.getvalue())
+        self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_web_unit_not_enabled_by_install(self):
+        self.prepare()
+        for command in self.commands:
+            self.assertFalse({"enable", "start", "restart", "--now"} & set(command), command)
+        self.assertIn(["systemctl", "daemon-reload"], self.commands)
+        wants = self.target / "etc/systemd/system/multi-user.target.wants"
+        self.assertFalse(wants.exists() and any(wants.iterdir()))
+
+    def test_environment_checks_the_relay_uid(self):
+        env = self.target / ENV_FILE
+        env.parent.mkdir(parents=True)
+        packaged = (Path(__file__).resolve().parent / "benchd.env").read_text()
+        self.assertIn("BENCHD_WEB_RELAY_UID=\n", packaged)
+        for bad in ("974,976", "x", "4294967296", " 974", "-1"):
+            env.write_text(packaged.replace("BENCHD_WEB_RELAY_UID=\n", "BENCHD_WEB_RELAY_UID=%s\n" % bad))
+            with self.assertRaisesRegex(ValueError, "invalid BENCHD_WEB_RELAY_UID", msg=bad):
+                install(self.target, {ENV_FILE: (b"", 0o644)})
 
 
 BUDGETS = {"BenchBytes": 1 << 30, "StoreBytes": 2 << 30, "MirrorBytes": 1 << 30, "ReserveBytes": 1 << 30,

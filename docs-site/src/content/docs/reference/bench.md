@@ -123,6 +123,28 @@ file content is ever recorded. The kinds:
   `created`, and `dropped` counts them.
 - Setup failures are in setup receipts and run history, not here.
 
+## bench web-login
+
+```sh
+bench web-login --door HOST:PORT --identity FILE --known-hosts FILE [--open]
+```
+
+`web-login` gets a one-time sign-in link for SuperBench web with a key in the operator key
+list, for hosts where web is on. It runs the stock `ssh` as the user `credential` against the SSH
+door at `--door`, with `--identity` (the private key, never a `.pub`), and checks the host key
+against `--known-hosts`. All three are required. It prints the link: `WEB_PUBLIC_URL/key-login#CODE`
+when the host sets `web_public_url`, otherwise `https://WEB_ADDRESS/key-login#CODE` (plain `http`
+only for a loopback web address without TLS files). With `--open` it also opens the
+link in the browser (`open` on macOS, `xdg-open` elsewhere).
+
+- The code works once, within 60 seconds. It is in the link's fragment, so it does not reach server
+  logs or the `Referer` header.
+- The web session that opens carries only read grants: the same ones the key watches with over SSH,
+  meaning its own key-list read grants and the operator's read grants for its principal. A write
+  grant is never carried. A key with no read grant gets no link (`forbidden`).
+- One principal gets at most 10 links a minute; past that the door answers `rate_limited`.
+- With web off the door answers `web_off`.
+
 ## bench workspace
 
 `bench workspace OP [flags] [key]` runs grouped operations. `--socket` selects the v2 API on the

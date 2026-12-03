@@ -112,7 +112,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
 	}
 	if s.Web {
-		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier})
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
 	}
 	return a, nil
 }
@@ -377,7 +377,7 @@ func (a *Access) handler() remoteapi.Handler {
 	h := remoteapi.Handler{Address: a.address.String(), PublicAddress: a.public, Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
 	h.Reload = readPolicy
 	if a.web != nil {
-		h.WebSessions = a.web.Sessions
+		h.WebSessions, h.WebLogin = a.web.Sessions, a.web.WebLogin
 	}
 	if a.jwks != nil {
 		h.Reloaded = a.jwks.Retain

@@ -6,6 +6,45 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: browser sign-in and read-only pages in `bench-web`. Signing in is the OpenID Connect code
+  flow with PKCE and a nonce against a configured issuer; shortly before an issuer's grants lapse,
+  `bench-web` signs the viewer in again quietly (`prompt=none`). A `bench web-login` key link opens
+  the key-link page, which works only from loopback, private, link-local or tailnet addresses.
+  Sign-out is a same-origin POST to `/signout`. The session is a `__Host-sb_session` cookie
+  (Secure, HttpOnly, `SameSite=Lax`, no expiry), so a sibling subdomain cannot set it. Each source
+  (an IPv4 address or an IPv6 /64) may start 32 sign-ins per 10 minutes. The pages are the bench
+  list, and per bench Changes, Timeline, Files and Logs, plus a no-access page; they read
+  benchd through `/api/*` (`/api/me`, `/api/benches`, `/api/host` and `/api/k/<key>/…`).
+- New: SuperBench web can be reached beyond a tailnet. `web_public_url` (`https://<hostname>`, a DNS
+  name) is now required off loopback; it is the sign-in return address, the same-origin origin and
+  the `bench web-login` link. `web_acme` (with optional `web_acme_email`) has `bench-web` get its own
+  Let's Encrypt certificate for that name on port 443 (TLS-ALPN-01; nothing on port 80), kept in
+  `/var/lib/superbench-web/acme` (the unit's new `StateDirectory`). Behind a reverse proxy or tunnel,
+  a loopback `web_address` with `web_public_url` takes the viewer's address from the right-most
+  `X-Forwarded-For` entry, from a loopback connection only. Responses on an https origin carry HSTS
+  (one year, this host only). Key sign-in links work only for viewers on loopback, private,
+  link-local or tailnet addresses; public viewers sign in with an issuer. The installer writes a
+  `CAP_NET_BIND_SERVICE`-only drop-in for the unit when `web_acme` or a port below 1024 needs it
+  (and removes it otherwise); `install.py --root / --managed --web-capability` refreshes it alone.
+- New: `bench-web [--socket PATH]`, the web front end's server. It reads `web_address` and the TLS
+  files from the activation file, serves plain HTTP only on loopback and TLS 1.2 or newer anywhere
+  else, and relays to benchd's web routes with only the viewer's session. With `web` off it exits 0
+  at once; it refuses to run as root or as the `superbench` user.
+- Packaging: the release archive now holds six executables, adding `bench-web`. The managed
+  installer places `/usr/local/bin/bench-web`, the `superbench-web` system account (a member of
+  the `superbench` group) and `superbench-web.service`, which it never enables or starts, and
+  writes the account's uid into `/etc/superbench/benchd.env` as `BENCHD_WEB_RELAY_UID` (a new
+  setting the installer validates; benchd reads it). `--upgrade` from v0.0.9 installs all of these
+  new on the live root, leaving web off. A `benchd.env` that names another relay uid, or an
+  existing `superbench-web` account that is not a nologin system account, refuses before any
+  change. If the account cannot be created the installer warns and leaves the setting empty, and
+  benchd refuses `web` without it. The TLS key must be readable by `superbench-web` alone (root,
+  group `superbench-web`, 0640). Steps under "SuperBench web" in `docs/pilot-installation.md`;
+  the rollback there now also lists `bench-web`.
+- New: `bench web-login --door HOST:PORT --identity FILE --known-hosts FILE [--open]` asks the SSH
+  door, with a listed key, for a one-time SuperBench web sign-in link. The link works once, within
+  60 seconds, and the session it opens carries only the key's read grants. Each principal gets at
+  most 10 links a minute.
 - New: read access for the web front end in benchd, off by default. It is a new activation switch
   and a `web` block in the remote policy; nothing listens until both are set.
 - State schema 34 (the web session audit, the `attach` session kind, and web watch scopes).

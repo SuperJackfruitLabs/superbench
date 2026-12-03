@@ -115,8 +115,32 @@ Layout follows the approved mockups: artboard 1 (bench list with "Needs you" row
 - [ ] **Step 2–4:** run `python3 -m unittest deploy/linux/install_test.py deploy/linux/upgrade_test.py` (FAIL), implement, run again plus `bash scripts/release.sh v0.0.0-test` in the CI image — PASS.
 - [ ] **Step 5: Commit:** `deploy: bench-web binary, user, unit and relay uid`.
 
+### Task 5b: Reachable beyond the tailnet — public hostname, own certificate, proxy mode
+
+Operator decision (2026-12-03): browsers reach bench-web on a public hostname, not only over a tailnet. Default: bench-web serves TLS itself on the hostname with a certificate it obtains from Let's Encrypt (ACME); alternative: behind an operator's reverse proxy or tunnel. Fleet hosts use names under `hosts.superbench.dev`.
+
+**Files:**
+- Modify: `internal/activation/activation.go`, `internal/activation/web.go` (+ tests), `internal/webserver/listen.go`, `headers.go`, `signin.go`, `relay.go` (+ tests), `cmd/bench-web/main.go`, `internal/webapi/weblogin.go` (link uses the public URL), `deploy/linux/superbench-web.service` (`StateDirectory=superbench-web` for the certificate cache; port-443 capability as below), `deploy/linux/install.py` + tests, docs-site reference `bench-web.md`, `docs/pilot-installation.md`, `CHANGELOG.md`
+- Allowed map: `golang.org/x/crypto/acme/autocert` (and what it needs) for `internal/webserver` only.
+
+**Activation keys (exact):**
+- `web_public_url`: `https://<hostname>` or `https://<hostname>:<port>` — lower-case DNS name, no IP literal, no path, query, fragment or userinfo. Required whenever `web` is on and `web_address` is not loopback-with-plain-HTTP-for-local-use-only; it is the origin used for the sign-in return address (`<web_public_url>/callback`), the same-origin checks and the `bench web-login` link.
+- `web_acme`: bool. When true: `web_public_url` required; `web_tls_cert`/`web_tls_key` must be absent; `web_address` must be a non-loopback address with port 443 (TLS-ALPN-01); a public `web_address` still requires `remote_access_public`. When false, today's rules (TLS files off loopback) stand.
+- `web_acme_email`: optional contact for the ACME account (plain address, ≤ 254 bytes).
+- Proxy mode = `web_address` on loopback (plain HTTP allowed) **with** `web_public_url` set: bench-web trusts `X-Forwarded-For` (the right-most address only) and nothing else from the request, and only when the TCP peer is loopback; otherwise the header is ignored. Without `web_public_url`, loopback means local use only and no forwarded header is trusted.
+
+**Behaviour:**
+- ACME via `autocert.Manager{Prompt: autocert.AcceptTOS, HostPolicy: autocert.HostWhitelist(<hostname>), Cache: autocert.DirCache("/var/lib/superbench-web/acme"), Email: web_acme_email}`, TLS-ALPN-01 only (no port 80 listener), TLS 1.2 minimum. The cache directory is created 0700 by the unit's `StateDirectory`.
+- HSTS: `Strict-Transport-Security: max-age=31536000` on every response whose public origin is https (no `includeSubDomains`, no `preload`).
+- Key login on public reach: `/key-login` is served only when the viewer's source (after proxy-mode resolution) is loopback, RFC 1918, link-local or 100.64.0.0/10; from any other source it renders the sign-in page with the issuer only. `bench web-login` still works for tailnet and LAN viewers.
+- Port 443 needs `CAP_NET_BIND_SERVICE`: the unit keeps an empty bounding set by default; the installer writes a drop-in granting only `CAP_NET_BIND_SERVICE` (bounding + ambient) when `web_acme` is on or `web_address`'s port is below 1024, and removes it otherwise.
+
+- [ ] **Step 1: Failing tests:** activation rules for each key (exact messages, e.g. `web_public_url must be https://<hostname>`, `web_acme requires web_public_url`, `web_acme forbids web_tls_cert and web_tls_key`, `web_acme requires web_address on port 443`); `TestForwardedForOnlyFromLoopbackPeer` (a non-loopback peer's header is ignored; right-most value used; a forged list cannot pick an earlier entry); `TestRedirectAndOriginUsePublicURL`; `TestHSTSOnHTTPSOrigins`; `TestKeyLoginOnlyFromPrivateSources`; `TestACMEManagerConfig` (host policy refuses another name; cache path; no HTTP-01 listener); installer: drop-in written/removed with the capability rule; `bench web-login` link uses the public URL.
+- [ ] **Step 2–4:** run (FAIL), implement, run `go vet ./...`, the touched packages' tests, `python3 -m unittest discover -s deploy/linux`, the docs build — PASS.
+- [ ] **Step 5: Commit:** `bench-web: public hostname with its own certificate, proxy mode, HSTS`.
+
 ### Task 6: Accounts client and staging
 
-- [ ] **Step 1:** Accounts (its own repo, its own PR, skill `cross-repo-change`): register the staging bench host's web client as first-party with redirect `https://<staging web address>/callback`, PKCE only; prove `prompt=none` works for it on Accounts staging (a scripted authorize with an existing session returns a code with no consent page). If it does not, stop and report (ruling 7).
+- [ ] **Step 1:** Accounts (its own repo, its own PR, skill `cross-repo-change`): register the staging bench host's web client as first-party with redirect `<web_public_url>/callback` (a name under `hosts.superbench.dev`; its DNS record is created by the operator or with their go-ahead), PKCE only; prove `prompt=none` works for it on Accounts staging (a scripted authorize with an existing session returns a code with no consent page). If it does not, stop and report (ruling 7).
 - [ ] **Step 2:** `python3 scripts/check-ci.py` and the `webui` job on the staging host — PASS. Whole-branch review. PR state check, push, PR with `tea --login forge`, merge on green.
 - [ ] **Step 3: Staging.** Install the main build; on the staging host set `web: true`, `web_address`, TLS files (group `superbench-web`, mode 0640), the issuer's `web_client_id` and endpoints in the remote policy; enable `superbench-web`. Check: sign in with Accounts; the bench list shows only granted benches; a bench outside the grant is the 404 page; Changes, Files, Logs, Timeline render for a real bench; `.env` shows hidden; `bench web-login` link signs in once; at 12+ minutes a navigation re-signs in quietly; `fleet bench doctor` all PASS; `bench status` lists the web session.

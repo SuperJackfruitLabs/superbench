@@ -15,15 +15,19 @@ import (
 // connection authenticated as, publicKey the key it authenticated with, and
 // command its exec command. It certifies publicKey only, and only while the
 // key list still names it as c: read is a watcher certificate, write a lease
-// writer's while the lease is held for c's principal. reply is the envelope
-// for stdout; exit is 0 only with a certificate.
+// writer's while the lease is held for c's principal, web-login a one-time web
+// sign-in link. reply is the envelope for stdout; exit is 0 only with a
+// certificate or a link.
 func (h Handler) Answer(ctx context.Context, c remotestate.Caller, publicKey, command string) (reply []byte, exit uint32) {
-	const op = remoteproto.OperationKeyCredential
+	cmd, err := remoteproto.ParseDoorCommand(command)
+	op := remoteproto.OperationKeyCredential
+	if cmd.WebLogin {
+		op = remoteproto.OperationWebLogin
+	}
 	refuse := func(code, message string) ([]byte, uint32) {
 		body, _ := envelope(op, false, nil, code, message)
 		return body, 1
 	}
-	cmd, err := remoteproto.ParseDoorCommand(command)
 	if err != nil || cmd.OIDC {
 		return refuse("invalid_request", "invalid credential command")
 	}
@@ -37,6 +41,9 @@ func (h Handler) Answer(ctx context.Context, c remotestate.Caller, publicKey, co
 	fingerprint, err := remoteca.Fingerprint(publicKey)
 	if listed, ok := m.Lookup(fingerprint); err != nil || !ok || c.Key == "" || listed != c {
 		return refuse("forbidden", "key not listed")
+	}
+	if cmd.WebLogin {
+		return h.webLogin(m, c)
 	}
 	out, fail := h.certify(m, cmd, publicKey, fingerprint,
 		func() (remotestate.WatchGrant, error) { return m.WatchGrant(c, cmd.Key, c.Principal) },

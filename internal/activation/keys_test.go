@@ -15,7 +15,7 @@ func TestRemoteKeysParses(t *testing.T) {
 	if err := s.Check(okCheck, okCheck); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(s.String(), " remote_watchers=false remote_keys=true remote_oidc=false remote_access_public=false remote_public_address=- web=false web_address=- web_tls_cert=- web_tls_key=-") {
+	if !strings.HasSuffix(s.String(), " remote_watchers=false remote_keys=true remote_oidc=false remote_access_public=false remote_public_address=- web=false web_address=- web_tls_cert=- web_tls_key=- web_public_url=- web_acme=false web_acme_email=-") {
 		t.Fatal(s.String())
 	}
 	alone, err := Parse([]byte(`{"version":"superbench.activation.v1","remote_keys":true}`))
@@ -44,7 +44,7 @@ func TestRemoteKeysRequiresRemoteAccess(t *testing.T) {
 func TestDefaultsKeepKeysOff(t *testing.T) {
 	for _, raw := range []string{`{"version":"superbench.activation.v1"}`, watchersOn, `{"version":"superbench.activation.v1","remote_keys":false}`} {
 		s, err := Parse([]byte(raw))
-		if err != nil || s.RemoteKeys || !strings.HasSuffix(s.String(), " remote_keys=false remote_oidc=false remote_access_public=false remote_public_address=- web=false web_address=- web_tls_cert=- web_tls_key=-") {
+		if err != nil || s.RemoteKeys || !strings.HasSuffix(s.String(), " remote_keys=false remote_oidc=false remote_access_public=false remote_public_address=- web=false web_address=- web_tls_cert=- web_tls_key=- web_public_url=- web_acme=false web_acme_email=-") {
 			t.Errorf("%s: %+v %v", raw, s, err)
 		}
 	}

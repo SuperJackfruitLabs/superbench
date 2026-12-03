@@ -103,12 +103,18 @@ func FuzzParsePolicyRequest(f *testing.F) {
 }
 
 func FuzzParseDoorCommand(f *testing.F) {
-	for _, s := range []string{"read cp_ab12", "write k-1", "read k ", "read  k", "write k\n", "read a/b", "oidc read k", "oidc  write k", "oidc oidc read k"} {
+	for _, s := range []string{"read cp_ab12", "write k-1", "read k ", "read  k", "write k\n", "read a/b", "oidc read k", "oidc  write k", "oidc oidc read k", "web-login", "web-login k"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		c, err := ParseDoorCommand(s)
 		if err != nil {
+			return
+		}
+		if c.WebLogin {
+			if s != DoorWebLogin || c != (DoorCommand{WebLogin: true}) {
+				t.Fatal("accepted web-login command is not exactly web-login", c, s)
+			}
 			return
 		}
 		prefix := ""

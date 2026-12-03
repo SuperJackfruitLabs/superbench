@@ -89,6 +89,7 @@ export default defineConfig({
           items: [
             { label: 'bench CLI', slug: 'reference/bench' },
             { label: 'benchd', slug: 'reference/benchd' },
+            { label: 'bench-web', slug: 'reference/bench-web' },
             { label: 'Repository settings', slug: 'reference/repository-settings' },
             { label: 'Files and paths', slug: 'reference/files-and-paths' },
           ],

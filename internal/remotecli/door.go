@@ -53,29 +53,14 @@ func doorCredential(ctx context.Context, r doorRequest, stdin io.Reader, stdout,
 			return err
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, doorTimeout)
-	defer cancel()
-	argv := []string{"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + r.knownHosts, "-i", r.identity, "-p", port, "-l", remoteproto.DoorUser, host, "--"}
+	command := []string{r.mode, r.key}
 	if token != nil {
-		argv = append([]string{"-T"}, argv...) // token goes on stdin, never argv
-		argv = append(argv, "oidc")
+		command = append([]string{"oidc"}, command...)
 	}
-	cmd := exec.CommandContext(ctx, "ssh", append(argv, r.mode, r.key)...)
-	if token != nil {
-		cmd.Stdin = bytes.NewReader(token)
+	raw, readErr, waitErr := askDoor(ctx, host, port, r.identity, r.knownHosts, token, stderr, command...)
+	if raw == nil {
+		return readErr
 	}
-	cmd.Stderr = stderr
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("cannot run ssh: %w", err)
-	}
-	raw, readErr := io.ReadAll(io.LimitReader(pipe, maxDoorReply))
-	io.Copy(io.Discard, pipe)
-	waitErr := cmd.Wait()
 	c, err := remoteproto.ParseKeyCredentialReply(raw)
 	var api *remoteproto.APIError
 	switch {
@@ -94,6 +79,38 @@ func doorCredential(ctx context.Context, r doorRequest, stdin io.Reader, stdout,
 		return err
 	}
 	return emit(stdout, c)
+}
+
+// askDoor runs the stock ssh client against the door with a fixed argv and
+// returns at most maxDoorReply bytes of its stdout. With stdin (an OIDC
+// token) ssh gets -T and the bytes on stdin, never in argv. raw is nil, with
+// readErr, only when ssh did not start.
+func askDoor(ctx context.Context, host, port, identity, knownHosts string, stdin []byte, stderr io.Writer, command ...string) (raw []byte, readErr, waitErr error) {
+	ctx, cancel := context.WithTimeout(ctx, doorTimeout)
+	defer cancel()
+	argv := []string{"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + knownHosts, "-i", identity, "-p", port, "-l", remoteproto.DoorUser, host, "--"}
+	if stdin != nil {
+		argv = append([]string{"-T"}, argv...)
+	}
+	cmd := exec.CommandContext(ctx, "ssh", append(argv, command...)...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	cmd.Stderr = stderr
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err, nil
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("cannot run ssh: %w", err), nil
+	}
+	raw, readErr = io.ReadAll(io.LimitReader(pipe, maxDoorReply))
+	io.Copy(io.Discard, pipe)
+	if raw == nil {
+		raw = []byte{}
+	}
+	return raw, readErr, cmd.Wait()
 }
 
 const maxIDToken = 8 << 10

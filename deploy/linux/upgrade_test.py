@@ -7,11 +7,14 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from install import EXECUTABLES, CGROUP_ROOT, Upgrade, apply, install, main, payload, read_previous, unit_stopped
-from install_test import binaries
+from install import (EXECUTABLES, CGROUP_ROOT, ENV_FILE, WEB_UNIT_FILE, MissingAccount, Upgrade, apply, install,
+                     main, payload, read_previous, unit_stopped)
+from install_test import accounts, binaries
+
+NAMES = ("bench", "benchd", "bench-quota", "bench-payload", "bench-sftp", "bench-web")
 
 
-def sums(directory, names=("bench", "benchd", "bench-quota", "bench-payload", "bench-sftp")):
+def sums(directory, names=NAMES):
     lines = "".join(hashlib.sha256((directory / n).read_bytes()).hexdigest() + "  " + n + "\n" for n in names)
     (directory / "SHA256SUMS").write_text(lines)
     return directory / "SHA256SUMS"
@@ -59,14 +62,15 @@ class UpgradeMode(unittest.TestCase):
         for name, relative in [("bench", "usr/local/bin/bench"), ("benchd", "usr/local/bin/benchd"),
                                ("bench-quota", "usr/local/libexec/bench-quota"),
                                ("bench-payload", "usr/local/libexec/bench-payload"),
-                               ("bench-sftp", "usr/local/libexec/bench-sftp")]:
+                               ("bench-sftp", "usr/local/libexec/bench-sftp"),
+                               ("bench-web", "usr/local/bin/bench-web")]:
             self.assertEqual(self.installed(relative), (self.new / name).read_bytes(), name)
             self.assertEqual((self.root / relative).stat().st_mode & 0o7777, 0o755, name)
         self.assertNotEqual((self.root / "usr/local/bin/bench").stat().st_ino, inode, "replaced in place")
         backup = self.top / "backup"
         self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
         self.assertEqual(sorted(p.name for p in backup.iterdir()), ["SHA256SUMS", "bench", "bench-quota", "benchd"])
-        self.assertEqual(read_previous(backup / "SHA256SUMS"), {k: v for k, v in read_previous(self.previous).items() if k not in ("bench-payload", "bench-sftp")})
+        self.assertEqual(read_previous(backup / "SHA256SUMS"), {k: v for k, v in read_previous(self.previous).items() if k not in ("bench-payload", "bench-sftp", "bench-web")})
         for name in ("bench", "benchd", "bench-quota"):
             self.assertEqual((backup / name).read_bytes(), (self.old / name).read_bytes())
             self.assertEqual((backup / name).stat().st_mode & 0o777, 0o600)
@@ -117,7 +121,8 @@ class UpgradeMode(unittest.TestCase):
     def test_upgrade_still_refuses_every_other_changed_file(self):
         for relative in ("etc/systemd/system/superbench.service", "usr/local/libexec/superbench-start",
                          "etc/sudoers.d/superbench", "usr/lib/tmpfiles.d/superbench.conf",
-                         "usr/lib/sysusers.d/superbench.conf"):
+                         "usr/lib/sysusers.d/superbench.conf", WEB_UNIT_FILE,
+                         "usr/lib/sysusers.d/superbench-web.conf"):
             path = self.root / relative
             original, mode = path.read_bytes(), path.stat().st_mode & 0o777
             path.chmod(0o644)
@@ -142,6 +147,7 @@ class UpgradeMode(unittest.TestCase):
                 ("uid range", packaged.replace(b"UIDS=0\n", b"UIDS=4294967296\n"), 0o644),
                 ("quoted", packaged.replace(b"UIDS=0\n", b'UIDS="0,993"\n'), 0o644),
                 ("duration", packaged.replace(b"TIMEOUT=2m", b"TIMEOUT=2 minutes"), 0o644),
+                ("relay list", packaged.replace(b"RELAY_UID=\n", b"RELAY_UID=974,976\n"), 0o644),
                 ("group writable", packaged, 0o664)]:
             env.chmod(0o644)
             env.write_bytes(text)
@@ -224,7 +230,7 @@ class UpgradeMode(unittest.TestCase):
         kept = read_previous(backup / "SHA256SUMS")
         new = read_previous(self.incoming)
         lines = []
-        for name in ("bench", "benchd", "bench-quota", "bench-payload", "bench-sftp"):
+        for name in NAMES:
             source = backup if name in kept else self.new
             (rollback / name).write_bytes((source / name).read_bytes())
             lines.append((kept if name in kept else new)[name] + "  " + name + "\n")
@@ -235,6 +241,81 @@ class UpgradeMode(unittest.TestCase):
                                ("bench-quota", "usr/local/libexec/bench-quota")]:
             self.assertEqual(self.installed(relative), (self.old / name).read_bytes(), name)
         self.assertEqual(self.installed("usr/local/libexec/bench-sftp"), (self.new / "bench-sftp").read_bytes())
+
+    def v009_host(self):
+        """The installed host as v0.0.9 left it: no bench-web, its unit or its account file."""
+        for relative in ("usr/local/bin/bench-web", WEB_UNIT_FILE, "usr/lib/sysusers.d/superbench-web.conf"):
+            (self.root / relative).unlink()
+        env = self.root / ENV_FILE
+        env.write_bytes(b"".join(l for l in env.read_bytes().splitlines(True) if not l.startswith(b"BENCHD_WEB_RELAY_UID")))
+        self.previous = sums(self.old, names=NAMES[:-1])
+
+    def test_upgrade_adds_bench_web_when_absent(self):
+        self.v009_host()
+        commands, created = [], []
+
+        def run(command, check):
+            self.assertTrue(check)
+            commands.append(command)
+            if command[:2] == ["systemd-sysusers", "/usr/lib/sysusers.d/superbench-web.conf"]:
+                self.assertTrue((self.root / "usr/lib/sysusers.d/superbench-web.conf").is_file())
+                created.append(True)
+
+        def lookup(name):
+            if name == "superbench-web" and not created:
+                raise MissingAccount("account or group is missing: " + name)
+            return accounts()(name)
+
+        apply(self.args(self.new), run=run, lookup=lookup, live=True)
+        web = self.root / "usr/local/bin/bench-web"
+        self.assertEqual(web.read_bytes(), (self.new / "bench-web").read_bytes())
+        self.assertEqual(web.stat().st_mode & 0o7777, 0o755)
+        self.assertEqual(self.installed(WEB_UNIT_FILE), payload(self.new, True)[WEB_UNIT_FILE][0])
+        self.assertEqual(self.installed("usr/local/bin/benchd"), (self.new / "benchd").read_bytes())
+        self.assertIn(b"BENCHD_WEB_RELAY_UID=974\n", self.installed(ENV_FILE))
+        self.assertEqual(commands[-2:], [["systemd-sysusers", "/usr/lib/sysusers.d/superbench-web.conf"],
+                                         ["systemctl", "daemon-reload"]])
+        for command in commands:
+            self.assertFalse({"enable", "start", "restart", "--now"} & set(command), command)
+        # The other guarantees hold: a backup of what was replaced, and bench-web is not in it.
+        self.assertEqual(sorted(p.name for p in (self.top / "backup").iterdir()),
+                         ["SHA256SUMS", "bench", "bench-quota", "benchd"])
+
+    def test_upgrade_off_the_live_root_creates_no_account(self):
+        self.v009_host()
+        apply(self.args(self.new), run=no_commands)  # staging: files only, no sysusers, no relay uid
+        self.assertTrue((self.root / "usr/local/bin/bench-web").is_file())
+        self.assertNotIn(b"BENCHD_WEB_RELAY_UID", self.installed(ENV_FILE))
+
+    def test_upgrade_refuses_a_bench_web_that_is_not_the_previous_build(self):
+        # Installed by hand on a host whose previous build had none: not adopted.
+        self.previous = sums(self.old, names=NAMES[:-1])
+        (self.new / "bench-web").write_bytes((self.new / "bench-web").read_bytes() + b"new revision")
+        self.incoming = sums(self.new)
+        with self.assertRaisesRegex(ValueError, "not in the previous SHA256SUMS"):
+            apply(self.args(self.new), run=no_commands)
+        self.assertFalse((self.top / "backup").exists())
+
+    def test_rollback_keeps_bench_web_the_previous_build_lacks(self):
+        """The documented rollback to a release without bench-web."""
+        self.v009_host()
+        apply(self.args(self.new), run=no_commands)
+        backup = self.top / "backup"
+        kept, new = read_previous(backup / "SHA256SUMS"), read_previous(self.incoming)
+        self.assertNotIn("bench-web", kept)
+        rollback = self.top / "rollback"
+        rollback.mkdir()
+        lines = []
+        for name in NAMES:
+            source = backup if name in kept else self.new
+            (rollback / name).write_bytes((source / name).read_bytes())
+            lines.append((kept if name in kept else new)[name] + "  " + name + "\n")
+        (rollback / "SHA256SUMS").write_text("".join(lines))
+        self.previous, self.incoming = self.incoming, rollback / "SHA256SUMS"
+        apply(self.args(rollback, backup="rolled-back"), run=no_commands)
+        self.assertEqual(self.installed("usr/local/bin/benchd"), (self.old / "benchd").read_bytes())
+        self.assertEqual(self.installed("usr/local/bin/bench-web"), (self.new / "bench-web").read_bytes())
+        self.assertNotIn("bench-web", [p.name for p in (self.top / "rolled-back").iterdir()])
 
     def test_unit_must_be_stopped_with_no_main_process(self):
         def shown(text):

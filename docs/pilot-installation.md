@@ -176,11 +176,13 @@ GOMAXPROCS=8 go build -p 8 -o /absolute/build/bin/benchd ./cmd/benchd
 GOMAXPROCS=8 go build -p 8 -o /absolute/build/bin/bench-quota ./cmd/bench-quota
 CGO_ENABLED=0 GOMAXPROCS=8 go build -p 8 -o /absolute/build/bin/bench-payload ./cmd/bench-payload
 CGO_ENABLED=0 GOMAXPROCS=8 go build -p 8 -o /absolute/build/bin/bench-sftp ./cmd/bench-sftp
+CGO_ENABLED=0 GOMAXPROCS=8 go build -p 8 -o /absolute/build/bin/bench-web ./cmd/bench-web
 python3 deploy/linux/install.py --bin-dir /absolute/build/bin \
   --root /absolute/private/staging --managed
 ```
 
-These are the five binaries required by the managed installer. The payload
+These are the six binaries required by the managed installer (the release
+archive holds the same six). The payload
 helper and `bench-sftp` must be static Linux executables for the target
 architecture; do not omit either or substitute a dynamically linked build. Review the staged files,
 owners, modes, systemd unit, wrapper and sudo rule before applying anything.
@@ -387,8 +389,9 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
   --backup /var/lib/superbench-upgrade/<previous-revision>
 ```
 
-- **What it replaces.** Only `bench`, `benchd`, `bench-quota`, `bench-payload`
-  and `bench-sftp` (installed new when the previous revision lacked it). Every other installed file (the unit, sudo rule, wrapper,
+- **What it replaces.** Only `bench`, `benchd`, `bench-quota`, `bench-payload`,
+  `bench-sftp` (installed new when the previous revision lacked it) and
+  `bench-web` (likewise; see [SuperBench web](#superbench-web)). Every other installed file (the unit, sudo rule, wrapper,
   sysusers, tmpfiles and the configuration documents) must still be byte-identical,
   or the run refuses before it writes anything. A newer revision that changes one
   of those files needs its own reviewed procedure.
@@ -398,7 +401,8 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
   AgentPod node's uid for operator reclaim) survives the upgrade. The installer
   still validates it, before it writes anything, and refuses a symlink, a
   hard-linked file, one that is not root-owned, mode beyond 0644, a name other
-  than the five `BENCHD_` settings below, a setting given twice, or a value
+  than the six `BENCHD_` settings (the five that `superbench-start` passes, and
+  `BENCHD_WEB_RELAY_UID`, which benchd reads itself), a setting given twice, or a value
   benchd would not accept (uid lists are numbers separated by commas, with no
   spaces or quotes). A misspelt name would otherwise leave the default in force
   without a word. Fix the file and rerun.
@@ -439,11 +443,11 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
      `mv /var/lib/superbench/state /var/lib/superbench-upgrade/<new-revision>-state`
      then `cp -a /var/lib/superbench-upgrade/<previous-revision>-state
      /var/lib/superbench/state`.
-  3. Build a rollback `--bin-dir`. The new installer needs all five executables
+  3. Build a rollback `--bin-dir`. The new installer needs all six executables
      in it, but `--backup` holds only those it replaced, so the backup alone as
      `--bin-dir` fails with `FileNotFoundError` whenever the upgrade left any
-     executable unchanged (from v0.0.2, `bench-sftp` was installed new; across
-     schema 32, any executable whose bytes did not change). Take each executable
+     executable unchanged (from v0.0.2, `bench-sftp` was installed new; from
+     v0.0.9, `bench-web`; across schema 32, any executable whose bytes did not change). Take each executable
      from the backup when it is there and from the new build otherwise (those are
      byte-identical in both builds), with each one's line from the matching
      `SHA256SUMS`:
@@ -452,7 +456,7 @@ python3 deploy/linux/install.py --bin-dir /absolute/build/bin --root / --managed
      B=/var/lib/superbench-upgrade/<previous-revision>
      R=/var/lib/superbench-upgrade/<previous-revision>-rollback
      install -d -m 0700 "$R"
-     for n in bench benchd bench-quota bench-payload bench-sftp; do
+     for n in bench benchd bench-quota bench-payload bench-sftp bench-web; do
        if [ -e "$B/$n" ]; then from=$B; else from=/absolute/build/bin; fi
        cp "$from/$n" "$R/$n"
        grep "  $n\$" "$from/SHA256SUMS" >> "$R/SHA256SUMS"
@@ -538,7 +542,9 @@ sudo -u superbench /usr/local/bin/bench migrate \
 # {"migration":"complete"}
 ```
 
-5. Start the unit: `systemctl start superbench.service`.
+5. Start the unit: `systemctl start superbench.service`. If web is on, start it again too:
+   `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
+   `superbench.service` in step 1 stopped it as well).
 
 The step is additive (it adds the grant and watch scope tables, and the mode, access, grant and principal
 columns on the certificate and session audit tables) and opens no socket. Workspace labels live in
@@ -605,7 +611,10 @@ without them: unsupported state schema 33 (expected 34)`. Do the steps in this o
 1. Stop the unit: `systemctl stop superbench.service`.
 2. Back up the state: `cp -a /var/lib/superbench/state
    /var/lib/superbench-upgrade/<previous-revision>-state`.
-3. Install the new executables with `install.py --upgrade`, as above.
+3. Install the new executables with `install.py --upgrade`, as above. On the
+   live root this also installs `bench-web`, its unit and the `superbench-web`
+   account, and writes the account's uid into `benchd.env` (see
+   [SuperBench web](#superbench-web)). It does not enable or start the web unit.
 4. Migrate as the service account:
 
 ```sh
@@ -614,7 +623,9 @@ sudo -u superbench /usr/local/bin/bench migrate \
 # {"migration":"complete"}
 ```
 
-5. Start the unit: `systemctl start superbench.service`.
+5. Start the unit: `systemctl start superbench.service`. If web is on, start it again too:
+   `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
+   `superbench.service` in step 1 stopped it as well).
 
 The step is additive (a web session table, one watch-scope column, and the session table rebuilt
 to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
@@ -625,7 +636,8 @@ start.
 the state with `unsupported state schema 34 (expected 33)`. Before the rollback, remove what v0.0.9
 refuses as unknown: any `web*` key from `/etc/superbench/activation.json`, and from
 `/etc/superbench/remote-policy.json` any `web` block and any `web_client_id`,
-`authorization_endpoint` or `token_endpoint` field, and any `host` grant. Then, with the unit
+`authorization_endpoint` or `token_endpoint` field, and any `host` grant. If you turned web on,
+stop and disable it first: `systemctl disable --now superbench-web.service`. Then, with the unit
 stopped, as the service account:
 
 ```sh
@@ -635,7 +647,11 @@ sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
 
 The downgrade is lossless for every bench change; only the web session audit rows are lost. The
 rebuilt session table, which also allows `attach`, stays. Then reinstall the v0.0.9 executables as
-under **Rollback** above and start the unit. To go on to v0.0.8, follow **Rollback across schema 33**
+under **Rollback** above and start the unit. The rollback keeps this revision's `bench-web`, its
+unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's benchd ignores all four,
+and a later roll forward finds them in place. v0.0.9's `install.py`, however, refuses
+`BENCHD_WEB_RELAY_UID` in `benchd.env` as an unknown setting: before rerunning the v0.0.9
+installer, remove that line (a later roll forward writes it again). To go on to v0.0.8, follow **Rollback across schema 33**
 above as well.
 
 ### Indexed storage
@@ -1218,6 +1234,114 @@ socket with every switch off: while it runs, a connected AgentPod Node could hav
 a v1 `create` admitted, which `fresh_payload` normally refuses. If you use it,
 stop the Node first. Restart the service to apply any change. Turning a switch off later stops
 new work on that path; it does not erase obligations already recorded.
+
+### SuperBench web
+
+`bench-web` serves SuperBench web, the read-only bench pages, on `web_address`. A managed
+install (fresh with `--prepare`, or `--upgrade` on the live root) places:
+
+| Path | What it is |
+| --- | --- |
+| `/usr/local/bin/bench-web` | The server. |
+| `/etc/systemd/system/superbench-web.service` | Its unit: `User=superbench-web`, `SupplementaryGroups=superbench`, after and requiring `superbench.service`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, no capabilities, `ReadOnlyPaths=/etc/superbench`, `StateDirectory=superbench-web` (mode 0700, for `web_acme`'s certificates). |
+| `/etc/systemd/system/superbench-web.service.d/bind-port.conf` | Only when the activation file sets `web_acme` or a `web_address` port below 1024: grants `CAP_NET_BIND_SERVICE` and nothing else (`CapabilityBoundingSet=` and `AmbientCapabilities=`). Removed by the installer otherwise. |
+| `/usr/lib/sysusers.d/superbench-web.conf` | The `superbench-web` system account (nologin, its own group), a member of `superbench` so it can reach the socket. |
+
+The installer creates the account after the `superbench` account and writes its uid, and only
+its uid, into `/etc/superbench/benchd.env` as `BENCHD_WEB_RELAY_UID`: appended to an operator's
+file that lacks it, filled in when empty, kept when it already matches. benchd reads it from the
+environment (`--web-relay-uid`), and answers `/v2/web/*` for that uid alone. An existing
+`superbench-web` account that is not a nologin system account with its own group, or a
+`benchd.env` naming another uid, refuses before anything is written. If the account cannot be
+created, the installer prints `warning: the superbench-web account could not be created … web
+cannot be turned on` and leaves the setting empty; everything else is installed, and benchd with
+`web` on refuses to start with `web requires --web-relay-uid (BENCHD_WEB_RELAY_UID)`. Fix the
+account and rerun the same command.
+
+**Off costs nothing.** The unit is installed, never enabled or started by the installer. Even
+started, with `web` off `bench-web` logs `web is off` and exits 0.
+
+**Choosing how browsers reach it.** Every address off loopback needs `web_public_url`, the
+`https://` DNS name browsers use (never an IP address): the sign-in return address
+(`<web_public_url>/callback`, which you register with each issuer), the same-origin checks and the
+`bench web-login` link all use it. Pick one of:
+
+- **Private network or tailnet, your own certificate.** `web_address` is the private or tailnet
+  address, with `web_tls_cert` and `web_tls_key` for the name in `web_public_url`.
+- **Public hostname, its own certificate.** Point an `A`/`AAAA` record at the host (for example
+  `<host>.example.org`), allow inbound 443, and set `web_acme` with
+  `web_address` on port 443. `bench-web` gets a Let's Encrypt certificate for that one name through
+  the TLS-ALPN-01 challenge on port 443 (no port 80 listener) and keeps it in
+  `/var/lib/superbench-web/acme`. No TLS files. A public `web_address` also needs
+  `remote_access_public`.
+- **Behind your reverse proxy or tunnel.** `web_address` on loopback (plain HTTP), `web_public_url`
+  the proxy's name. `bench-web` then takes the viewer's address from the right-most
+  `X-Forwarded-For` entry, only from a loopback connection; configure the proxy to append it. The
+  strongest setup puts a sign-in gate at the edge (the proxy's or tunnel's access check) in front.
+
+Every response then carries `Strict-Transport-Security: max-age=31536000`. Key links
+(`bench web-login`) work only for viewers on loopback, private, link-local or tailnet addresses;
+viewers on public addresses sign in with an issuer.
+
+**Turning web on.**
+
+1. Unless you use `web_acme` or a loopback `web_address`, bring a certificate and key for the
+   `web_public_url` name (the installer creates none). The key must be readable by
+   `superbench-web` and no one else:
+
+   ```sh
+   install -d -o root -g root -m 0755 /etc/superbench/web
+   install -o root -g superbench-web -m 0640 /path/to/web.key /etc/superbench/web/tls.key
+   install -o root -g root -m 0644 /path/to/web.crt /etc/superbench/web/tls.crt
+   ```
+
+   Keep them under `/etc/superbench/` (read-only in the unit) or at another path outside
+   `/home`, `/root`, `/run/user`, `/tmp` and `/var/tmp`: the unit hides the first three and gives
+   `bench-web` its own `/tmp` and `/var/tmp`. Copy a key out of a root-only certificate store
+   rather than linking to it.
+2. With both units stopped, add the keys to `/etc/superbench/activation.json`. `web` needs
+   `remote_access`, `remote_watchers`, and `remote_keys` or `remote_oidc`; a public address also
+   needs `remote_access_public`. On a tailnet with your own files:
+
+   ```json
+   "web": true,
+   "web_address": "100.64.0.7:8443",
+   "web_public_url": "https://bench.example.org:8443",
+   "web_tls_cert": "/etc/superbench/web/tls.crt",
+   "web_tls_key": "/etc/superbench/web/tls.key"
+   ```
+
+   On a public hostname with its own certificate:
+
+   ```json
+   "web": true,
+   "web_address": "203.0.113.5:443",
+   "web_public_url": "https://<host>.example.org",
+   "web_acme": true,
+   "web_acme_email": "ops@example.org"
+   ```
+
+   Behind a proxy: `"web_address": "127.0.0.1:8080"` and `"web_public_url":
+   "https://bench.example.org"`.
+
+   Then set the `web` block of `/etc/superbench/remote-policy.json` and, for OIDC sign-in, each
+   issuer's `web_client_id`, `authorization_endpoint` and `token_endpoint`.
+3. With `web_acme` or a `web_address` port below 1024, have the installer write the port drop-in
+   (it grants `CAP_NET_BIND_SERVICE` alone, and removes the drop-in when neither applies):
+
+   ```sh
+   python3 deploy/linux/install.py --root / --managed --web-capability
+   ```
+
+   `--prepare` and `--upgrade` on the live root do the same from the activation file they find.
+4. Check `BENCHD_WEB_RELAY_UID` in `benchd.env` is `id -u superbench-web`, and that uid is in
+   neither `BENCHD_OPERATOR_UIDS` nor `BENCHD_READER_UIDS` (benchd refuses that).
+5. `systemctl start superbench.service`, then `systemctl enable --now superbench-web.service`.
+   `journalctl -u superbench-web` shows `bench-web: serving on …`.
+
+To turn web off, `systemctl disable --now superbench-web.service` and set `web` to `false` (and
+remove the other `web_*` settings) before restarting benchd; then run the installer with
+`--web-capability` again to remove the port drop-in.
 
 ## 2. Configure the AgentPod Node
 

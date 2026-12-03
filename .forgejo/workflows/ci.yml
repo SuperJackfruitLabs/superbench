@@ -77,6 +77,35 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
+  # The page app bench-web embeds (web/app/, built into internal/webui/dist): on pull requests
+  # that touch it, its tests run and a fresh build must match the committed dist.
+  webui:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Did this pull request touch the page app?
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- web/app/ internal/webui/ scripts/check-webui.sh .forgejo/workflows/ci.yml; then
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "touched=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.changed.outputs.touched == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Test the page app and check its committed build
+        if: steps.changed.outputs.touched == 'true'
+        run: sh scripts/check-webui.sh
+
   # docs.superbench.dev (docs-site/): built on pull requests that touch it, or the Go source its
   # claims check reads. Its own npm tree. It deploys from the GitHub mirror, not from here.
   docs:

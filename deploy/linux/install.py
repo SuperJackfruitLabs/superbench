@@ -8,8 +8,15 @@ from those accounts, --activation writes the all-false activation file, and
 --storage writes the indexed storage policy and initializes its empty ledger once.
 Starting or enabling the service is a separate operator action after configuration.
 
+A managed install also places bench-web, its superbench-web account and its unit;
+the unit is never enabled or started. On the live root, --prepare and --upgrade
+create that account and record its uid as BENCHD_WEB_RELAY_UID in benchd.env.
+They, and --web-capability alone, also write the unit's drop-in granting only
+CAP_NET_BIND_SERVICE when the activation file sets web_acme or a web_address port
+below 1024, and remove it otherwise.
+
 An installed file that differs is refused, except in --upgrade mode: then only the
-five executables (bench, benchd, bench-quota, bench-payload, bench-sftp) may
+six executables (bench, benchd, bench-quota, bench-payload, bench-sftp, bench-web) may
 differ, only from the previous revision's reviewed SHA256SUMS, and only to the bytes the new build's --sums lists. Each is backed up first and replaced atomically while the unit is
 stopped. Every other installed file must still be identical, except the
 operator's /etc/superbench/benchd.env: it is created once from the package and
@@ -27,6 +34,7 @@ import re
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 
 
@@ -77,6 +85,10 @@ def static_helper(data, name="bench-payload"):
 
 DAEMON_ACCOUNT = "superbench"
 PAYLOAD_ACCOUNT = "superbench-payload"
+# bench-web's account: a member of the daemon's group (socket access), and
+# benchd's web relay uid. It holds no grants of its own.
+WEB_ACCOUNT = "superbench-web"
+WEB_SYSUSERS = "/usr/lib/sysusers.d/superbench-web.conf"
 DATA_ROOT = "/srv/superbench-data"
 STATE_ROOT = "/var/lib/superbench/state"
 # superbench-start passes the unit's delegated cgroup; this is its standard path.
@@ -89,6 +101,7 @@ ACTIVATION_SWITCHES = ("fresh_payload", "finite_io", "receipt_lookup", "cancella
                        "registration_observation")
 STORAGE_FILE = "etc/superbench/storage.json"
 UNIT_FILE = "etc/systemd/system/superbench.service"
+WEB_UNIT_FILE = "etc/systemd/system/superbench-web.service"
 QUOTA_HELPER = "/usr/local/libexec/bench-quota"
 # The indexed journal needs a private root-owned ledger parent; tmpfiles creates
 # /var/lib/superbench-quota 0700 root, and initialize-indexed creates the ledger.
@@ -361,6 +374,8 @@ def payload(bin_dir, managed):
         executables.append(("bench-payload", "usr/local/libexec/bench-payload"))
         # bench-payload execs the SFTP server after the drop to the payload account.
         executables.append(("bench-sftp", "usr/local/libexec/bench-sftp"))
+        # Web needs remote access, which needs the managed (Fresh) layout.
+        executables.append(("bench-web", "usr/local/bin/bench-web"))
     for name, target in executables:
         source = bin_dir / name
         data = source.read_bytes()
@@ -390,6 +405,8 @@ def payload(bin_dir, managed):
         result["etc/sudoers.d/superbench"] = ((here / "superbench.sudoers").read_bytes(), 0o440)
         result["usr/lib/sysusers.d/superbench-payload.conf"] = (
             (here / "superbench-payload.sysusers").read_bytes(), 0o644)
+        result[WEB_UNIT_FILE] = ((here / "superbench-web.service").read_bytes(), 0o644)
+        result[WEB_SYSUSERS[1:]] = ((here / "superbench-web.sysusers").read_bytes(), 0o644)
     return result
 
 
@@ -412,7 +429,7 @@ def make_parents(directory):
 
 
 EXECUTABLES = ("usr/local/bin/bench", "usr/local/bin/benchd", "usr/local/libexec/bench-quota",
-               "usr/local/libexec/bench-payload", "usr/local/libexec/bench-sftp")
+               "usr/local/libexec/bench-payload", "usr/local/libexec/bench-sftp", "usr/local/bin/bench-web")
 SUMS_LINE = re.compile(r"([0-9a-f]{64})  ([a-z-]+)")
 
 
@@ -549,6 +566,8 @@ ENV_SETTINGS = {
     "BENCHD_MAX_ACTIVE": re.compile(r"([1-9][0-9]{0,8})?"),
     "BENCHD_RETENTION_INTERVAL": DURATION,
     "BENCHD_MIRROR_TIMEOUT": DURATION,
+    # Written by the installer from the superbench-web account (see web_account).
+    "BENCHD_WEB_RELAY_UID": re.compile(r"([0-9]{1,10})?"),
 }
 
 
@@ -586,9 +605,127 @@ def check_env(path, st):
         if name in seen:
             raise ValueError("operator configuration sets " + name + " twice: " + where)
         seen.add(name)
-        if not ENV_SETTINGS[name].fullmatch(value) or name.endswith("_UIDS") and value and any(
+        if not ENV_SETTINGS[name].fullmatch(value) or name.endswith(("_UIDS", "_UID")) and value and any(
                 int(uid) >= 2**32 for uid in value.split(",")):
             raise ValueError("operator configuration has an invalid " + name + " value: " + where)
+
+
+RELAY = "BENCHD_WEB_RELAY_UID"
+NO_RELAY = ("warning: the %s account could not be created (%s); BENCHD_WEB_RELAY_UID was not written, "
+            "so web cannot be turned on: benchd refuses web without it. Fix the account and rerun.")
+
+
+def env_relay(root):
+    """The env file's BENCHD_WEB_RELAY_UID value: "" when unset, None without the file."""
+    path = checked_path(root, ENV_FILE)
+    if not os.path.lexists(path):
+        return None
+    check_env(path, path.stat())
+    value = ""
+    for line in path.read_text().splitlines():
+        if line.startswith(RELAY + "="):
+            value = line.partition("=")[2]
+    return value
+
+
+def relay_uid(lookup):
+    """superbench-web's uid, never root's or benchd's (benchd refuses either as the relay)."""
+    uid = lookup(WEB_ACCOUNT)[0]
+    try:
+        daemon = lookup(DAEMON_ACCOUNT)[0]
+    except MissingAccount:
+        daemon = None
+    if uid == daemon:
+        raise ValueError("the superbench-web uid must differ from the superbench account's: " + str(uid))
+    return uid
+
+
+def check_relay(root, uid):
+    """Refuse a benchd.env that names a relay other than the web account."""
+    value = env_relay(root)
+    if value and (uid is None or value != str(uid)):
+        raise ValueError("benchd.env sets %s=%s, which is not the superbench-web account's uid (%s); "
+                         "correct or clear it and rerun" % (RELAY, value, "none" if uid is None else uid))
+
+
+def preflight_web(root, lookup):
+    """Before any effect: a foreign superbench-web refuses (sysusers would keep it and add it to
+    the daemon's group), and so does a benchd.env naming another relay."""
+    try:
+        uid = relay_uid(lookup)
+    except MissingAccount:
+        uid = None
+    check_relay(root, uid)
+
+
+def web_account(root, run, lookup):
+    """Create superbench-web and record its uid as benchd's relay in the operator's benchd.env.
+
+    Only the account's own uid is ever written, and only once the account exists. Without it
+    the setting stays empty and a warning says so: web stays off (benchd refuses web without
+    a relay uid) while everything else is installed.
+    """
+    try:
+        run(["systemd-sysusers", WEB_SYSUSERS], check=True)
+        uid = relay_uid(lookup)
+    except (subprocess.CalledProcessError, MissingAccount) as error:
+        print(NO_RELAY % (WEB_ACCOUNT, error), file=sys.stderr)
+        return
+    check_relay(root, uid)
+    if env_relay(root) == str(uid):
+        return
+    path = checked_path(root, ENV_FILE)
+    st = path.stat()
+    lines = path.read_text().splitlines(True)
+    setting = "%s=%d\n" % (RELAY, uid)
+    found = [i for i, line in enumerate(lines) if line.startswith(RELAY + "=")]
+    if found:
+        lines[found[0]] = setting
+    else:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(setting)
+    publish(path, "".join(lines).encode("ascii"), stat.S_IMODE(st.st_mode), replace=True)
+
+
+# The only capability bench-web is ever given, and only for a port below 1024.
+WEB_DROPIN = "etc/systemd/system/superbench-web.service.d/bind-port.conf"
+WEB_DROPIN_BODY = (b"# Written by the SuperBench installer: web_acme is on or web_address's port is below 1024.\n"
+                   b"[Service]\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n")
+PORT = re.compile(r"[0-9]{1,5}")
+
+
+def web_low_port(root):
+    """Whether the activation file has bench-web bind a port below 1024: web_acme (port 443) or
+    web_address's port. No file, or web settings absent, is no."""
+    path = checked_path(root, ACTIVATION_FILE)
+    if not os.path.lexists(path):
+        return False
+    try:
+        document = json.loads(path.read_bytes())
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if not isinstance(document, dict):
+        raise ValueError("the activation file is not a JSON object; cannot decide bench-web's port capability: "
+                         + str(path))
+    if document.get("web_acme") is True:
+        return True
+    address = document.get("web_address")
+    port = address.rpartition(":")[2] if isinstance(address, str) else ""
+    return bool(PORT.fullmatch(port)) and 0 < int(port) < 1024
+
+
+def web_capability(root, low):
+    """Write the drop-in granting CAP_NET_BIND_SERVICE alone when low; remove it otherwise."""
+    path = checked_path(root, WEB_DROPIN)
+    if not low:
+        if os.path.lexists(path):
+            os.unlink(path)
+        return
+    if path.is_file() and not path.is_symlink() and path.read_bytes() == WEB_DROPIN_BODY:
+        return
+    make_parents(path.parent)
+    publish(path, WEB_DROPIN_BODY, 0o644, replace=True)
 
 
 def unit_stopped(run=subprocess.run):
@@ -601,7 +738,7 @@ def unit_stopped(run=subprocess.run):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--managed", action="store_true", help="keep data root owned; install fixed helper sudo rule")
     parser.add_argument("--prepare", action="store_true", help="live root only: prepare accounts/directories; never start service")
@@ -624,7 +761,25 @@ def main(argv=None):
                         help="with --upgrade: a new directory that receives the replaced executables")
     parser.add_argument("--sums", type=Path, metavar="SHA256SUMS",
                         help="with --upgrade: the new build's reviewed digests, checked against --bin-dir")
+    parser.add_argument("--web-capability", action="store_true",
+                        help="live managed root only, on its own: write or remove superbench-web's "
+                             "CAP_NET_BIND_SERVICE drop-in from the activation file, then reload systemd")
     args = parser.parse_args(argv)
+    if args.web_capability:
+        actions = ("bin_dir", "prepare", "identity", "activation", "storage", "upgrade", "previous", "backup", "sums")
+        others = [flag for flag in actions if getattr(args, flag) not in (None, False)]
+        if others or args.root != Path("/") or not args.managed:
+            parser.error("--web-capability applies only with --root / --managed and no other action")
+        if platform.system() != "Linux" or os.geteuid() != 0:
+            parser.error("live installation requires Linux root")
+        low = web_low_port(args.root)
+        web_capability(args.root, low)
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        print("superbench-web.service %s CAP_NET_BIND_SERVICE; restart it to apply."
+              % ("now has" if low else "has no"))
+        return
+    if args.bin_dir is None:
+        parser.error("--bin-dir is required")
     if any(args.upgrade != (value is not None) for value in (args.previous, args.backup, args.sums)):
         parser.error("--upgrade needs --previous, --backup and --sums, and they need --upgrade")
     if not args.root.is_absolute() or str(args.root) != os.path.normpath(str(args.root)) or args.root != args.root.resolve():
@@ -652,10 +807,18 @@ def main(argv=None):
             parser.error("--upgrade needs superbench.service inactive or failed, with no main process")
     apply(args)
     print("Installed payload; service has not been started or enabled.")
+    if args.managed:
+        print("superbench-web.service is installed but not enabled; see docs/pilot-installation.md to turn web on.")
 
 
-def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount):
-    """Install what the checked arguments ask for, preparing the host if asked."""
+def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount, live=None):
+    """Install what the checked arguments ask for, preparing the host if asked.
+
+    live (default: the root is /) lets --upgrade create the web account, which
+    needs the host's account database.
+    """
+    if live is None:
+        live = args.root == Path("/")
     upgrade = None
     if getattr(args, "upgrade", False):
         upgrade = Upgrade(read_previous(args.previous), args.backup)
@@ -694,6 +857,10 @@ def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount
             expected = storage_document(lookup(DAEMON_ACCOUNT), budgets)[STORAGE_FILE][0]
             if policy.is_symlink() or not policy.is_file() or policy.read_bytes() != expected:
                 raise ValueError("existing file differs; refusing replacement: " + str(policy))
+    web = args.managed and (args.prepare or upgrade is not None and live)
+    if web:
+        preflight_web(args.root, lookup)
+        low = web_low_port(args.root)
     # Validate the exact sudo policy before installing any live/staged files.
     if args.managed and platform.system() == "Linux":
         source = Path(__file__).resolve().parent / "superbench.sudoers"
@@ -704,7 +871,13 @@ def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount
         if args.managed:
             sysusers.append("/usr/lib/sysusers.d/superbench-payload.conf")
         run(["systemd-sysusers", *sysusers], check=True)
+    if web:
+        # After the daemon's account: superbench-web joins its group.
+        web_account(args.root, run, lookup)
+        web_capability(args.root, low)
+    if args.prepare:
         run(["systemd-tmpfiles", "--create", "/usr/lib/tmpfiles.d/superbench.conf"], check=True)
+    if args.prepare or web:
         run(["systemctl", "daemon-reload"], check=True)
     if deferred:
         install(args.root, installed_identity(args.cgroup_root, lookup))

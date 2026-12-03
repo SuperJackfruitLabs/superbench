@@ -412,16 +412,20 @@ type WatchCredential struct {
 }
 
 // DoorCommand is the SSH door's one exec command: Mode "read" or "write" for
-// the workspace Key, asked with an OIDC token on stdin when OIDC is set.
+// the workspace Key, asked with an OIDC token on stdin when OIDC is set, or
+// WebLogin alone for a one-time web sign-in link.
 type DoorCommand struct {
-	OIDC      bool
-	Mode, Key string
+	OIDC, WebLogin bool
+	Mode, Key      string
 }
 
-// ParseDoorCommand accepts exactly "read KEY", "write KEY", "oidc read KEY"
-// or "oidc write KEY": single ASCII spaces and a workspace key, nothing else,
-// at most MaxDoorCommand bytes.
+// ParseDoorCommand accepts exactly "read KEY", "write KEY", "oidc read KEY",
+// "oidc write KEY" or DoorWebLogin: single ASCII spaces and a workspace key,
+// nothing else, at most MaxDoorCommand bytes.
 func ParseDoorCommand(s string) (DoorCommand, error) {
+	if s == DoorWebLogin {
+		return DoorCommand{WebLogin: true}, nil
+	}
 	rest, oidc := strings.CutPrefix(s, "oidc ")
 	mode, key, _ := strings.Cut(rest, " ")
 	if len(s) > MaxDoorCommand || mode != "read" && mode != "write" || !keyPattern.MatchString(key) {

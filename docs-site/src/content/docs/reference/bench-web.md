@@ -1,0 +1,137 @@
+---
+title: bench-web
+description: The web front end's server, its system user and unit, the activation keys that turn it on, how browsers reach it on a public hostname, and who may read its TLS key.
+status: wet paint
+---
+
+`bench-web` serves SuperBench web: browser sign-in and the read-only bench pages. It binds
+`web_address` and relays every data request to `benchd`'s `/v2/web/*` socket routes with the
+viewer's web session. `benchd` decides every access; `bench-web` holds no grants, no refresh tokens
+and no bench files, and never reads the state or the CA. It is off by default.
+
+```sh
+bench-web [--socket PATH]
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--socket` | `/run/superbench/benchd.sock` | `benchd`'s Unix socket: an absolute, clean path. |
+
+It takes no other flags or arguments. Everything else comes from the activation file, as for
+`benchd`, and from `benchd` itself (the issuers it trusts).
+
+## Off by default
+
+With `web` off in `/etc/superbench/activation.json`, `bench-web` logs `web is off` and exits 0 at
+once: it binds nothing and opens no connection. It refuses to run as root or as the `superbench`
+user.
+
+## The user and the unit
+
+The staged Linux installer (managed hosts) places:
+
+| Path | What it is |
+| --- | --- |
+| `/usr/local/bin/bench-web` | The server, a static executable from the release archive. |
+| `/etc/systemd/system/superbench-web.service` | Its unit. Installed, never enabled or started by the installer. |
+| `/usr/lib/sysusers.d/superbench-web.conf` | The `superbench-web` system account (nologin, its own group), a member of the `superbench` group so it can reach the socket. |
+
+The unit runs `bench-web` as `superbench-web` with the supplementary group `superbench`, after and
+requiring `superbench.service`. It is hardened: `ProtectSystem=strict`, `ProtectHome=yes`,
+`PrivateTmp=yes`, `NoNewPrivileges=yes`, an empty `CapabilityBoundingSet=` and
+`ReadOnlyPaths=/etc/superbench`. Its one writable directory is `StateDirectory=superbench-web`
+(`/var/lib/superbench-web`, mode 0700), where `web_acme` keeps its account key and certificates.
+
+Binding port 443 (or any port below 1024) needs `CAP_NET_BIND_SERVICE`. The installer reads the
+activation file and, when `web_acme` is on or `web_address`'s port is below 1024, writes the drop-in
+`/etc/systemd/system/superbench-web.service.d/bind-port.conf` with
+`CapabilityBoundingSet=CAP_NET_BIND_SERVICE` and `AmbientCapabilities=CAP_NET_BIND_SERVICE` and
+nothing else; otherwise it removes it. Rerun it with `--web-capability` after changing those keys.
+
+`benchd` answers `/v2/web/*` for one peer uid only, the relay: `--web-relay-uid`, or
+`BENCHD_WEB_RELAY_UID` in `/etc/superbench/benchd.env`. The installer writes the
+`superbench-web` account's uid there once the account exists, and never any other uid. If the
+account cannot be created, the installer says so and leaves the setting empty; `benchd` then
+refuses to start with `web` on (`web requires --web-relay-uid (BENCHD_WEB_RELAY_UID)`). `benchd`
+also refuses a relay uid of `0`, its own uid, or one that is an operator or reader uid.
+
+## Activation keys
+
+| Key | Meaning |
+| --- | --- |
+| `web` | Turns web on. Requires `remote_access`, `remote_watchers`, and `remote_keys` or `remote_oidc`, plus `web_address`. |
+| `web_address` | The `ip:port` `bench-web` binds: a specific address, never a wildcard, different from the remote listeners' addresses. A loopback address may serve plain HTTP; any other address needs `web_public_url` and either both TLS files or `web_acme`. A public address also needs `remote_access_public`. |
+| `web_tls_cert` | Absolute path to the certificate chain (PEM). Set together with `web_tls_key`. |
+| `web_tls_key` | Absolute path to the private key (PEM). Set together with `web_tls_cert`. |
+| `web_public_url` | The address browsers use: `https://<hostname>` or `https://<hostname>:<port>`, a lower-case DNS name (never an IP address) with no path, query or fragment. Required whenever `web_address` is off loopback. It is the origin of the sign-in return address (`<web_public_url>/callback`), the same-origin checks and the link `bench web-login` prints. |
+| `web_acme` | `true` has `bench-web` obtain its own certificate for `web_public_url`'s hostname from Let's Encrypt. Needs `web_public_url`, no `web_tls_cert` or `web_tls_key`, and `web_address` off loopback on port 443. |
+| `web_acme_email` | Optional contact address for the ACME account (a plain address, at most 254 bytes). Needs `web_acme`. |
+
+Off loopback `bench-web` serves TLS 1.2 or newer only, and with no TLS files and no `web_acme` it
+exits non-zero with the activation message, binding nothing. Each refusal names the key, for
+example `web_public_url must be https://<hostname>`, `web_acme requires web_public_url`,
+`web_acme forbids web_tls_cert and web_tls_key` or `web_acme requires web_address on port 443`.
+
+## Reaching it
+
+`bench-web` can be reached three ways. Each has `bench-web` send
+`Strict-Transport-Security: max-age=31536000` on every response once the address browsers use is
+https (no `includeSubDomains`, no `preload`).
+
+**On a private network or tailnet.** `web_address` is the host's private or tailnet address with
+your own TLS files, and `web_public_url` is a DNS name that resolves to it for your viewers.
+
+**On a public hostname with its own certificate.** Point a DNS name at the host (an `A` or `AAAA`
+record), then set `web_acme` with `web_public_url` on that name and `web_address` on port 443. A
+public `web_address` also needs `remote_access_public`. `bench-web` answers the TLS-ALPN-01
+challenge on that same port: it opens no port 80 and has no HTTP challenge. It asks for a
+certificate for that one name only; a client asking for any other name gets none. The certificate
+and the account key are kept in `/var/lib/superbench-web/acme`. Allow inbound 443 to the host.
+
+```json
+"web": true,
+"web_address": "<public address>:443",
+"web_public_url": "https://bench.example.org",
+"web_acme": true,
+"web_acme_email": "ops@example.org"
+```
+
+**Behind a reverse proxy or tunnel.** Put `web_address` on loopback (plain HTTP is allowed there)
+and set `web_public_url` to the proxy's public name; the proxy or tunnel holds the certificate and
+forwards to the loopback address. In this mode `bench-web` takes the viewer's address from the
+right-most `X-Forwarded-For` entry, the one your proxy appends, and only when the connection comes
+from loopback: it reads no other entry and no other forwarding header. A request from loopback with
+no usable entry has no viewer address: key links and sign-in refuse it. Configure the proxy to
+append the client address. Without `web_public_url`, a loopback `web_address` is for local use only
+and no forwarded header is read. The strongest setup puts a sign-in gate at the edge (the proxy's or
+tunnel's own access check) in front of `bench-web`, so nothing unauthenticated reaches it at all.
+
+**Key links work only from private addresses.** The link `bench web-login` prints opens a session
+for a listed key; it is accepted only when the viewer's address (after the proxy rule above) is
+loopback, private (RFC 1918 or unique local), link-local or tailnet (`100.64/10`). From any other
+address `/key-login` shows the sign-in page with the issuers alone, and that page leaves out the
+key-login hint. Viewers on public addresses sign in with an issuer.
+
+**What each setup trusts.** In proxy mode the loopback port must be reachable by the proxy alone:
+any local process can connect to it and claim any `X-Forwarded-For` address (a key code is still
+required to sign in with a key link). A port forward or load balancer that rewrites source
+addresses makes every viewer appear to come from its own private address, so key links are
+allowed for all of them and they share one sign-in cap. On a public hostname with its own certificate, tailnet
+viewers arrive from public addresses, so key links refuse them unless split DNS gives them a
+private route to the host. Turning `web_acme` on accepts Let's Encrypt's subscriber agreement.
+The session cookie is `Secure`, so Safari keeps no session over plain `http://` on a loopback
+address: for local use, use https or another browser.
+
+## The TLS files
+
+The installer creates no certificates; bring your own. `bench-web` reads both files at start as
+`superbench-web`, so:
+
+- the key is readable by `superbench-web` and by no one else: owner `root`, group
+  `superbench-web`, mode 0640. The certificate may be world-readable (0644);
+- every directory above them must be searchable by `superbench-web`;
+- keep them under `/etc/superbench/` (for example `/etc/superbench/web/`), which the unit mounts
+  read-only, or at another path outside `/home`, `/root`, `/run/user`, `/tmp` and `/var/tmp`. The
+  unit hides the first three and gives `bench-web` its own `/tmp` and `/var/tmp`, so files there
+  are never found. A key in a directory only root can enter, such as a certificate tool's private store,
+  is copied out with the right owner and mode, not linked.
