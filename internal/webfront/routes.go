@@ -88,7 +88,9 @@ func (s *Sessions) inventory(ctx context.Context, handle, host string) (hostList
 			return hostList{}, err
 		}
 		if err != nil {
-			log.Printf("bench-web: host %s: %s", host, unreachable(err))
+			if ctx.Err() == nil {
+				s.note(host, unreachable(err))
+			}
 			return hostList{}, nil
 		}
 		got, err := webproto.ParseReply(r.Body, r.Status, o)
@@ -102,7 +104,7 @@ func (s *Sessions) inventory(ctx context.Context, handle, host string) (hostList
 		}
 		list, ok := got.Result.(*webproto.InventoryResult)
 		if err != nil || !ok || len(list.Items) != len(page.Result.Items) {
-			log.Printf("bench-web: host %s: inventory refused or off the contract", host)
+			s.note(host, "inventory refused or off the contract")
 			return hostList{}, nil
 		}
 		if l.observedAt.IsZero() {
@@ -117,7 +119,20 @@ func (s *Sessions) inventory(ctx context.Context, handle, host string) (hostList
 		o.Cursor, o.Snapshot = list.NextCursor, got.Snapshot
 	}
 	l.ok = true
+	s.note(host, "")
 	return l, nil
+}
+
+// note records whether host could be read ("" readable, else why not) and
+// logs it when that changes, not once per viewer and page load.
+func (s *Sessions) note(host, why string) {
+	s.healthMu.Lock()
+	changed := s.health[host] != why
+	s.health[host] = why
+	s.healthMu.Unlock()
+	if changed && why != "" {
+		log.Printf("bench-web: host %s: %s", host, why)
+	}
 }
 
 // unreachable names a host's failure by its class only.

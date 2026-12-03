@@ -44,6 +44,15 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 	v, _ := viewerFrom(r.Context())
 	p, prefix := r.URL.Path, ""
 	if host, rest := hostPath(p); s.front != nil && host != "" {
+		switch {
+		case s.front.Known(host):
+		case strings.HasPrefix(p, "/api/"):
+			s.refusal(w, v, http.StatusNotFound)
+			return
+		default:
+			s.index(w, http.StatusNotFound) // not in the config: no access, nothing sent
+			return
+		}
 		r = r.WithContext(WithHost(r.Context(), host))
 		p, prefix = rest, "/h/"+host
 	}

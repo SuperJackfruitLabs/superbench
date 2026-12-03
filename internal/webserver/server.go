@@ -96,7 +96,7 @@ func New(c Config) (*Server, error) {
 		relay = NewRelay(c.Socket)
 	}
 	return &Server{ln: ln, tls: cfg, relay: relay, front: front, now: now, static: webui.Dist(), address: sw.WebAddress,
-		public: sw.WebPublicURL, proxy: sw.WebPublicURL != "" && sw.WebAddress.Addr().Unmap().IsLoopback(),
+		public: sw.WebPublicURL, proxy: front != nil || sw.WebPublicURL != "" && sw.WebAddress.Addr().Unmap().IsLoopback(),
 		keys: sw.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }
 

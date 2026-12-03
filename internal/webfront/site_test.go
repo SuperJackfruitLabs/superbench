@@ -252,7 +252,7 @@ type site struct {
 	mint   func(sub, nonce string, life time.Duration) string
 	iss    *issuer
 	cookie string // __Host-sb_session
-	logs   *bytes.Buffer
+	logs   *logBuffer
 }
 
 // workspaceConfig is the front's config for hosts a, b and c (c knows the
@@ -281,8 +281,7 @@ func startSite(t *testing.T, wc webserver.Config, door *hosts, mint func(string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	logs := &bytes.Buffer{}
-	log.SetOutput(logs)
+	logs := logsFor(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx) }()
@@ -291,9 +290,44 @@ func startSite(t *testing.T, wc webserver.Config, door *hosts, mint func(string,
 		if err := <-done; err != nil {
 			t.Errorf("Serve: %v", err)
 		}
-		log.SetOutput(os.Stderr)
 	})
 	return &site{base: "http://" + srv.Addr().String(), door: door, mint: mint, iss: iss, logs: logs}
+}
+
+// logBuffer is the log of one test: every front the test starts writes
+// to it (log's output is process-wide).
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+var testLogs sync.Map // *testing.T → *logBuffer
+
+// logsFor is t's log, which log writes to until t ends.
+func logsFor(t *testing.T) *logBuffer {
+	if l, ok := testLogs.Load(t); ok {
+		return l.(*logBuffer)
+	}
+	l := &logBuffer{}
+	testLogs.Store(t, l)
+	log.SetOutput(l)
+	t.Cleanup(func() {
+		log.SetOutput(os.Stderr)
+		testLogs.Delete(t)
+	})
+	return l
 }
 
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

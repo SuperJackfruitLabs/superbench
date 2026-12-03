@@ -110,9 +110,40 @@ func TestUnreachableHostDegrades(t *testing.T) {
 	if rows, down, _ := s2.merged(t); !slices.Equal(rows, []string{"a/a1"}) || !slices.Equal(down, []string{"c"}) {
 		t.Fatalf("refused session: %v %v", rows, down)
 	}
-	if !strings.Contains(s2.logs.String(), "bench-web: host c: refused the session") {
-		t.Fatalf("log: %q", s2.logs.String())
+	// It stays refused for this token, page load after page load, with no
+	// sign-in: the host answered, so another try would change nothing.
+	for range 2 {
+		if rows, down, _ := s2.merged(t); !slices.Equal(rows, []string{"a/a1"}) || !slices.Equal(down, []string{"c"}) {
+			t.Fatalf("refused session again: %v %v", rows, down)
+		}
+		if got := s2.reply(t, "/k/c1"); got.status != 404 {
+			t.Fatalf("search with c refusing: %+v", got)
+		}
 	}
+	if n := strings.Count(s2.logs.String(), "bench-web: host c: refused the session"); n != 1 {
+		t.Fatalf("logged %d times: %q", n, s2.logs.String())
+	}
+	// A host that refuses at sign-in is refused the same way.
+	s3 := newSite(t)
+	s3.door.fakeDoor.mu.Lock()
+	s3.door.issuers["a"] = "other"
+	s3.door.fakeDoor.mu.Unlock()
+	s3.signIn(t)
+	s3.grant(map[string][]string{"a": {"a1"}, "b": {"b1"}})
+	for range 3 {
+		if rows, down, _ := s3.merged(t); !slices.Equal(rows, []string{"b/b1"}) || !slices.Equal(down, []string{"a"}) {
+			t.Fatalf("a refused at sign-in: %v %v", rows, down)
+		}
+	}
+	// The next token is tried there normally.
+	s3.door.fakeDoor.mu.Lock()
+	s3.door.issuers["a"] = "accounts"
+	s3.door.fakeDoor.mu.Unlock()
+	s3.signIn(t)
+	if rows, down, _ := s3.merged(t); !slices.Equal(rows, []string{"a/a1", "b/b1"}) || len(down) != 0 {
+		t.Fatalf("a with the next token: %v %v", rows, down)
+	}
+	s3.noSecrets(t)
 	s.noSecrets(t)
 	s2.noSecrets(t)
 }
@@ -183,15 +214,14 @@ func TestUnknownHostNoAccess(t *testing.T) {
 	s.grant(map[string][]string{"a": {"a1"}})
 	page, api := s.reply(t, "/h/a/k/nowhere/changes"), s.reply(t, "/api/h/a/k/nowhere/now")
 	before := s.door.calls.Load()
-	for _, host := range []string{"zz", "A", "a.", "..", "a-", "c1", "acme", "team"} {
-		for _, tab := range []string{"", "/changes", "/files/x"} {
-			got := s.reply(t, "/h/"+host+"/k/a1"+tab)
-			got.location = ""
-			if want := page; got != want {
+	// %2E%2E is "..", decoded as every path is.
+	for _, host := range []string{"zz", "A", "a.", "..", "%2E%2E", "a-", "c1", "acme", "team"} {
+		for _, tab := range []string{"", "/changes", "/files/x", "/nonsense"} {
+			if got := s.reply(t, "/h/"+host+"/k/a1"+tab); got != page {
 				t.Fatalf("/h/%s/k/a1%s: %+v", host, tab, got)
 			}
 		}
-		for _, read := range []string{"/k/a1/now", "/k/a1/changes", "/benches", "/host"} {
+		for _, read := range []string{"/k/a1/now", "/k/a1/changes", "/benches", "/host", "/me", "/nonsense"} {
 			if got := s.reply(t, "/api/h/"+host+read); got != api {
 				t.Fatalf("/api/h/%s%s: %+v", host, read, got)
 			}
@@ -209,6 +239,17 @@ func TestUnknownHostNoAccess(t *testing.T) {
 	}
 	if n := s.door.calls.Load(); n != before {
 		t.Fatalf("%d calls to the door for reads without a host", n-before)
+	}
+	// Paths are matched decoded: %61 is host a, and a%2Fb names host a
+	// with a path that is not a page.
+	if got := s.reply(t, "/h/%61/k/a1"); got.status != 302 || got.location != "/h/a/k/a1/changes" {
+		t.Fatalf("/h/%%61/k/a1: %+v", got)
+	}
+	if got := s.reply(t, "/h/a%2Fb/k/a1"); got.status != 404 || got.body != "not found\n" {
+		t.Fatalf("/h/a%%2Fb/k/a1: %+v", got)
+	}
+	if got := s.reply(t, "/api/h/a%2Fb/k/a1/now"); got.status != 404 || got.body != "not found\n" {
+		t.Fatalf("/api/h/a%%2Fb/k/a1/now: %+v", got)
 	}
 	// Shapes that name no host are not found.
 	for _, path := range []string{"/h/", "/h/a", "/h/a/", "/h//k/a1", "/h/a/x", "/api/h/a", "/api/h//benches"} {
@@ -410,5 +451,61 @@ func TestSpentTokenOnDownHost(t *testing.T) {
 			t.Fatalf("host %s got one token twice", r.host)
 		}
 		seen[r.host+" "+r.token] = true
+	}
+}
+
+// TestHostLogQuiet: a host's unreachability is logged when it changes,
+// not for every viewer and page load, and a request the viewer abandoned
+// is not logged as the host's failure.
+func TestHostLogQuiet(t *testing.T) {
+	s := newSite(t)
+	s.signIn(t)
+	s.grant(map[string][]string{"a": {"a1"}, "b": {"b1"}})
+	s.merged(t)
+	s.door.setDown("b", errUnreachable)
+	s.merged(t)
+	s.merged(t)
+	s.door.setDown("b", nil)
+	s.merged(t)
+	s.door.setDown("b", errUnreachable)
+	s.merged(t)
+	if n := strings.Count(s.logs.String(), "bench-web: host b: unreachable"); n != 2 {
+		t.Fatalf("logged %d times: %q", n, s.logs.String())
+	}
+	// The viewer gives up while c takes its time: c is not logged.
+	s.door.setDown("b", nil)
+	s.merged(t)
+	s.door.set(func(h *hosts) { h.slow["c"] = 5 * time.Second })
+	req, _ := http.NewRequest("GET", s.base+"/api/benches", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	req.AddCookie(&http.Cookie{Name: "__Host-sb_session", Value: s.cookie})
+	quick := &http.Client{Timeout: 200 * time.Millisecond}
+	if resp, err := quick.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("the slow list answered in time")
+	}
+	time.Sleep(300 * time.Millisecond) // the server sees the viewer go
+	if strings.Contains(s.logs.String(), "host c") {
+		t.Fatalf("an abandoned request was logged: %q", s.logs.String())
+	}
+}
+
+// TestProxyAlwaysOn: a workspace front takes the viewer's address from the
+// proxy's X-Forwarded-For whatever its config says about public_url.
+func TestProxyAlwaysOn(t *testing.T) {
+	door, iss := newHosts(), newIssuer(t)
+	cfg := workspaceConfig(iss)
+	cfg.PublicURL = ""
+	wc := cfg.Server()
+	wc.Relay = webfront.NewSessions(cfg, door, time.Now)
+	s := startSite(t, wc, door, door.mint, iss)
+	req, _ := http.NewRequest("GET", s.base+"/signin?issuer=accounts", nil) // no X-Forwarded-For
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(s.logs.String(), "proxy mode: request has no usable X-Forwarded-For") {
+		t.Fatalf("not in proxy mode: %q", s.logs.String())
 	}
 }

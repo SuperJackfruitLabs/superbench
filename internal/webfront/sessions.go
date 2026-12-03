@@ -61,13 +61,16 @@ type Sessions struct {
 
 	mu      sync.Mutex
 	viewers map[string]*viewer
+
+	healthMu sync.Mutex
+	health   map[string]string // host → why it was last unreadable ("" readable)
 }
 
 var _ webserver.Relayer = (*Sessions)(nil)
 
 // NewSessions is the front's sessions for c's hosts, reached through door.
 func NewSessions(c Config, door Door, now func() time.Time) *Sessions {
-	s := &Sessions{door: door, issuer: c.Issuer, hosts: c.Hosts, byName: map[string]Host{}, now: now, viewers: map[string]*viewer{}}
+	s := &Sessions{door: door, issuer: c.Issuer, hosts: c.Hosts, byName: map[string]Host{}, now: now, viewers: map[string]*viewer{}, health: map[string]string{}}
 	for _, h := range c.Hosts {
 		s.byName[h.Name] = h
 	}
@@ -100,6 +103,7 @@ type slot struct {
 	mu        sync.Mutex
 	handle    string // "" while none is open
 	principal string // the host's name for the viewer, once known
+	refused   string // the last token this host refused (it answered: not spent unheard)
 }
 
 // claim hands out the current token for host unless it already went there,
@@ -141,6 +145,13 @@ func (v *viewer) slot(host string) *slot {
 		v.slots[host] = sl
 	}
 	return sl
+}
+
+// refusedHere reports whether host refused the current token.
+func (v *viewer) refusedHere(sl *slot) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return sl.refused != "" && sl.refused == v.token.raw
 }
 
 func (v *viewer) isEnded() bool {
@@ -194,11 +205,15 @@ func (s *Sessions) open(ctx context.Context, source string, t idToken) (webproto
 		return webproto.Session{}, webproto.CodeUnavailable
 	}
 	failed := webproto.CodeInvalidToken
+	slots := map[string]*slot{}
 	for _, h := range s.hosts {
 		t.presented[h.Name] = true
 		got, code, err := s.present(ctx, h, "", source, t)
 		if errors.Is(err, webdoor.ErrHostKey) {
 			delete(t.presented, h.Name)
+		}
+		if code != "" {
+			slots[h.Name] = &slot{refused: t.raw}
 		}
 		if err != nil || code != "" {
 			if err != nil || code == webproto.CodeUnavailable {
@@ -206,8 +221,8 @@ func (s *Sessions) open(ctx context.Context, source string, t idToken) (webproto
 			}
 			continue
 		}
-		v := &viewer{principal: got.Principal, source: source, expiresAt: got.ExpiresAt, token: t,
-			slots: map[string]*slot{h.Name: {handle: got.Session, principal: got.Principal}}}
+		slots[h.Name] = &slot{handle: got.Session, principal: got.Principal}
+		v := &viewer{principal: got.Principal, source: source, expiresAt: got.ExpiresAt, token: t, slots: slots}
 		s.put(handle, v)
 		return webproto.Session{Session: handle, Principal: v.principal, ExpiresAt: v.expiresAt, GrantsUntil: got.GrantsUntil}, ""
 	}
@@ -251,6 +266,7 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 				o.code = webproto.CodeUnavailable
 			case code == webproto.CodeForbidden:
 			case code != "":
+				sl.refused = t.raw
 			case got.Principal != sl.principal:
 				// The old session had ended and the host opened one for the
 				// token's principal, who is someone else: end it.
@@ -337,7 +353,9 @@ func (s *Sessions) fallback(ctx context.Context, v *viewer, source string, t idT
 		switch {
 		case errors.Is(err, webdoor.ErrHostKey):
 			delete(t.presented, h.Name)
-		case err != nil || code != "":
+		case code != "":
+			sl.refused = t.raw
+		case err != nil:
 		case got.Principal != want:
 			s.endHost(ctx, h.Name, got.Session)
 			sl.mu.Unlock()
@@ -427,9 +445,13 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 	}
 	t, ok := v.claim(host.Name, s.now())
 	if !ok {
-		// A host the front can no longer open is unreachable while its
-		// door is (a config call carries no session or token); once it
-		// answers, the viewer signs in again.
+		// A host that refused the current token stays refused until the
+		// next token; one the front can no longer open is unreachable
+		// while its door is (a config call carries no session or token);
+		// once it answers, the viewer signs in again.
+		if v.refusedHere(sl) {
+			return "", fmt.Errorf("%w: %s", ErrHostRefused, host.Name)
+		}
 		if _, err := s.door.Do(ctx, host.Name, webproto.RelayRequest{Method: http.MethodPost, Path: pathConfig}); err != nil {
 			return "", err
 		}
@@ -444,6 +466,7 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 		v.unclaim(host.Name, t, err)
 		return "", err
 	case code != "":
+		sl.refused = t.raw
 		return "", fmt.Errorf("%w: %s: %s", ErrHostRefused, host.Name, code)
 	case sl.principal != "" && got.Principal != sl.principal:
 		s.endHost(ctx, host.Name, got.Session)
