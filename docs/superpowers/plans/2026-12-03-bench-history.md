@@ -21,7 +21,7 @@
 - Package line budget (architecture test, tests included): ≤ 4000 per package, ≤ 1000 per file. `internal/benchstate`, `internal/bench` and `cmd/bench` start at 3995, 4000 and 4000: Task 1 makes room; `internal/bench` is not touched at all.
 - New internal imports must be added to the allowed map in `internal/architecture/architecture_test.go`.
 - Shipped code and docs never name local agents, hosts or teams; the product word is "workspace".
-- One commit per step that says commit; never amend. Tests run on the workbench in the CI image, as for M1–M6 (the laptop has no room for Go builds): package tests and `go vet` before each commit; `python3 scripts/check-ci.py` before the final review.
+- One commit per step that says commit; never amend. Tests run on the staging host in the CI image, as for M1–M6 (not on the laptop): package tests and `go vet` before each commit; `python3 scripts/check-ci.py` before the final review.
 
 ## Decisions (rulings; the spec leaves these open or the code forced them)
 
@@ -165,12 +165,12 @@ Then apply the cap for every key that got an event.
 - [ ] **Step 2: Run** `go test ./cmd/bench/ -run TestEventsCommand` — FAIL.
 - [ ] **Step 3: Implement** the route and the `--before` int64 flag (default 0, meaning newest). `events` joins the commands that take a key. Keep `cmd/bench` ≤ 4000 lines.
 - [ ] **Step 4: Docs:** a `bench events` entry in the CLI reference (what is recorded, `--limit`, `--before`, "history starts at the upgrade to 0.0.9", refusals folded with a count); update spec section 0.
-- [ ] **Step 5: Run** `go vet ./... && go test ./cmd/bench/ ./internal/architecture/` and the docs-site build (`cd docs-site && npm ci && npm run build`, on the workbench) — PASS.
+- [ ] **Step 5: Run** `go vet ./... && go test ./cmd/bench/ ./internal/architecture/` and the docs-site build (`cd docs-site && npm ci && npm run build`, on the staging host) — PASS.
 - [ ] **Step 6: Commit:** `bench events: read a bench's history; document it`.
 
 ### Task 6: Prove, release, deploy
 
-- [ ] **Step 1:** `python3 scripts/check-ci.py` on the workbench in the CI image — PASS. Final whole-branch review.
+- [ ] **Step 1:** `python3 scripts/check-ci.py` on the staging host in the CI image — PASS. Final whole-branch review.
 - [ ] **Step 2:** Check PR state (skill `pr-state`), push, open the forge PR with `tea --login forge`, wait for CI, merge per staging authority.
 - [ ] **Step 3: Staging.** Build a main build with `scripts/release.sh v0.0.8-main.<sha>` and install it on staging with `deploy/linux/install.py --managed --upgrade --previous --sums --backup`, as for v0.0.8. Check: `PRAGMA user_version` is 33; every existing bench has one `history_started`; create a throwaway workspace, lease, checkpoint, release → `bench events` shows `created`, `setup_completed`, `ready`, `leased`, `checkpoint_recorded`, `checkpoint_confirmed`, `released` in that order; reclaim it → `reclaimed`; `fleet bench doctor` all PASS.
 - [ ] **Step 4: Release.** Release prep for v0.0.9 (agent `release-prep`). The operator pushes the tag, or asks for it.
