@@ -602,11 +602,11 @@ Then reinstall the v0.0.8 executables as under **Rollback** above and start the 
 history is lost; running `bench migrate` on v0.0.9 later starts it again with a new
 `history_started` event per bench.
 
-**From v0.0.9: migrate the state to schema 34 before the first start.** This is required on every
-activated host. This revision adds state schema 34, the web session audit, the `attach` session
-kind and web watch scopes (v0.0.9 is at 33), and an activated benchd never migrates: after the
-binaries are replaced it refuses to start with `activated paths need state migrated by a start
-without them: unsupported state schema 33 (expected 34)`. Do the steps in this order:
+**From v0.0.9: migrate the state to schema 35 before the first start.** This is required on every
+activated host. This revision adds state schemas 34 and 35: the web session audit, the `attach` session
+kind, web watch scopes and the relay connection audit (v0.0.9 is at 33). An activated benchd never
+migrates: after the binaries are replaced it refuses to start with `activated paths need state
+migrated by a start without them: unsupported state schema 33 (expected 35)`. Do the steps in this order:
 
 1. Stop the unit: `systemctl stop superbench.service`.
 2. Back up the state: `cp -a /var/lib/superbench/state
@@ -627,31 +627,38 @@ sudo -u superbench /usr/local/bin/bench migrate \
    `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
    `superbench.service` in step 1 stopped it as well).
 
-The step is additive (a web session table, one watch-scope column, and the session table rebuilt
-to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
+The step is additive (a web session table, a relay connection table, one watch-scope column, and the
+session table rebuilt to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
 remote policy turn it on. A host that was never activated also migrates on its own at its next
 start.
 
-**Rollback across schema 34.** After `bench migrate` or the first start on schema 34, v0.0.9 refuses
-the state with `unsupported state schema 34 (expected 33)`. Before the rollback, remove what v0.0.9
-refuses as unknown: any `web*` key from `/etc/superbench/activation.json`, and from
+**Rollback across schemas 35 and 34.** After `bench migrate` or the first start on schema 35, v0.0.9
+refuses the state with `unsupported state schema 35 (expected 33)`. Before the rollback, remove what
+v0.0.9 refuses as unknown: any `web*` key from `/etc/superbench/activation.json`, and from
 `/etc/superbench/remote-policy.json` any `web` block and any `web_client_id`,
 `authorization_endpoint` or `token_endpoint` field, and any `host` grant. If you turned web on,
 stop and disable it first: `systemctl disable --now superbench-web.service`. Then, with the unit
-stopped, as the service account:
+stopped, as the service account, take schema 35 down to 34 first:
+
+```sh
+sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
+  'DROP TABLE remote_relay_connections; PRAGMA user_version=34;'
+```
+
+and then 34 down to 33:
 
 ```sh
 sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
   'DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; PRAGMA user_version=33;'
 ```
 
-The downgrade is lossless for every bench change; only the web session audit rows are lost. The
-rebuilt session table, which also allows `attach`, stays. Then reinstall the v0.0.9 executables as
-under **Rollback** above and start the unit. The rollback keeps this revision's `bench-web`, its
-unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's benchd ignores all four,
-and a later roll forward finds them in place. v0.0.9's `install.py`, however, refuses
-`BENCHD_WEB_RELAY_UID` in `benchd.env` as an unknown setting: before rerunning the v0.0.9
-installer, remove that line (a later roll forward writes it again). To go on to v0.0.8, follow **Rollback across schema 33**
+The downgrade is lossless for every bench change; only the relay connection and web session audit
+rows are lost. The rebuilt session table, which also allows `attach`, stays. Then reinstall the
+v0.0.9 executables as under **Rollback** above and start the unit. The rollback keeps this
+revision's `bench-web`, its unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's
+benchd ignores all four, and a later roll forward finds them in place. v0.0.9's `install.py`,
+however, refuses `BENCHD_WEB_RELAY_UID` in `benchd.env` as an unknown setting: before rerunning the
+v0.0.9 installer, remove that line (a later roll forward writes it again). To go on to v0.0.8, follow **Rollback across schema 33**
 above as well.
 
 ### Indexed storage

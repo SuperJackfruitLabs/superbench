@@ -45,7 +45,7 @@ func TestUpgrade34KeepsSessionsAndAllowsAttach(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 34 || SchemaVersion != 34 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 34 || SchemaVersion != 35 {
 		t.Fatal(version, SchemaVersion, err)
 	}
 	_, sessions, err := Recent(db, "", 10)

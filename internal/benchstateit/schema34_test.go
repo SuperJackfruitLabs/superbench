@@ -23,7 +23,7 @@ func sessionRow(t *testing.T, db *sql.DB, columns string) string {
 	return row
 }
 
-// Every state from 30 to 33 reaches 34: old session rows keep every column,
+// Every state from 30 to 33 reaches 34 and on to 35: old session rows keep every column,
 // the kind check gains attach and refuses anything else, watch scopes gain the
 // web session column, and the web session table is new and empty.
 func TestUpgrade34FromEachVersion(t *testing.T) {
@@ -46,7 +46,7 @@ func TestUpgrade34FromEachVersion(t *testing.T) {
 			if err := migrateForTest(db, t.TempDir(), nil); err != nil {
 				t.Fatal(err)
 			}
-			assertVersion(t, db, 34)
+			assertVersion(t, db, 35)
 			if err := CheckVersion(db); err != nil {
 				t.Fatal(err)
 			}
