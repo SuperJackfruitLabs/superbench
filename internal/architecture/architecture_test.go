@@ -153,6 +153,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/storagebootstrap":        {"internal/hoststorage", "internal/quotaoperationjournal", "internal/storagecustody"},
 				"internal/peercred":                {}, // Kernel peer credential lookup; no other authority.
 				"internal/remoteschema":            {"internal/model"},
+				"internal/benchhistory":            {"internal/model"},
 				"internal/remoteca":                {"internal/benchlabels"}, // benchd's SSH CA and host key; with remotessh, the only x/crypto/ssh users.
 				"internal/remotestate":             {"internal/bench", "internal/benchstate", "internal/execution", "internal/model", "internal/operationcontrol", "internal/payloadpolicy", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteschema", "internal/workspaceprep"},
 				"internal/remotelimit":             {},                                                                   // Per-source failed-authentication limits; pure, no authority.
