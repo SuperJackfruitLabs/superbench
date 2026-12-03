@@ -91,3 +91,6 @@ span.sb-item { cursor: default; color: var(--vk-color-muted); }
 }
 .sb-tree ul ul { padding-left: var(--vk-space-4); }
 .sb-tree li li { border-bottom: 0; }
+
+.sb-hostpick { display: inline-flex; }
+.sb-quiet td { color: var(--vk-color-muted); font: var(--vk-type-meta); }
