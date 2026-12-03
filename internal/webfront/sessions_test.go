@@ -757,3 +757,27 @@ func TestLeavingKeepsTheToken(t *testing.T) {
 		t.Fatalf("b after the viewer came back: %d %s %v", status, body, err)
 	}
 }
+
+// TestSignOutDuringFallback: a viewer who signs out while a renewal is
+// about to open a host session through an unopened host gets no session
+// there: the renewal stops once it holds that host's slot.
+func TestSignOutDuringFallback(t *testing.T) {
+	f := newFront(t)
+	_, sess := f.mustSignIn(t, "", 10*time.Minute)
+	f.door.setDown("a", errUnreachable)
+	f.clk.add(11 * time.Minute)
+	var once sync.Once
+	t.Cleanup(webfront.SetBeforeSlotLock(func(string) {
+		once.Do(func() { f.s.Do(context.Background(), "DELETE", "/v2/web/sessions", sess.Session, nil) })
+	}))
+	if _, got, err := f.signIn(t, sess.Session, 10*time.Minute); got != nil || err == nil {
+		t.Fatalf("renewal after sign-out: %#v %v", got, err)
+	}
+	f.door.mu.Lock()
+	defer f.door.mu.Unlock()
+	for _, host := range []string{"b", "c"} {
+		if n := len(f.door.sessions[host]); n != 0 {
+			t.Fatalf("%d sessions left on %s", n, host)
+		}
+	}
+}

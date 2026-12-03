@@ -140,6 +140,10 @@ func (v *viewer) unclaim(host string, t idToken, err error) {
 	}
 }
 
+// beforeSlotLock is a test seam: fallback calls it between finding a slot
+// and locking it.
+var beforeSlotLock = func(host string) {}
+
 // slot is the viewer's slot for host, made on first use; nil once ended.
 func (v *viewer) slot(host string) *slot {
 	v.mu.Lock()
@@ -352,7 +356,14 @@ func (s *Sessions) fallback(ctx context.Context, v *viewer, source string, t idT
 		if sl == nil {
 			return time.Time{}, false
 		}
+		beforeSlotLock(h.Name)
 		sl.mu.Lock()
+		// The viewer may have signed out meanwhile: its sign-out ended
+		// this slot's host session before this lock was taken.
+		if v.isEnded() {
+			sl.mu.Unlock()
+			return time.Time{}, false
+		}
 		if sl.principal != "" {
 			sl.mu.Unlock()
 			continue
@@ -446,6 +457,9 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 	}
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
+	if v.isEnded() { // signed out after the slot was found
+		return "", webserver.ErrSignInAgain
+	}
 	if dead != "" && sl.handle == dead {
 		sl.handle = ""
 	}
