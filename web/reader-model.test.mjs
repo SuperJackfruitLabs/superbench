@@ -30,7 +30,7 @@ for (const c of corpus.lexical)
   test(`proposed reader lexical refuses ${c.name}`, async () =>
     assert.rejects(parseObservation(c.raw, c.kind)));
 test("consumer copies and portable codecs match exact proposed source pins", () => {
-  assert.equal(pin.revision, "c169ffa94d40e86ecf369fc02d9964622854f388");
+  assert.equal(pin.revision, "f7d412c4059edfb79497ccc27e97fa23f8798d8f");
   for (const entry of Object.values(pin.files))
     assert.equal(
       createHash("sha256")

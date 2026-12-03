@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/SuperJackfruitLabs/treaty/main/schemas/superbench/web-session-request.v1.json",
+  "title": "PROPOSED SuperBench web sign-in request, sent by the web relay on the benchd socket",
+  "description": "POST /v2/web/sessions from the configured relay uid only; any other peer is refused 403 before the body is read. The header Superbench-Web-Source is required: the viewer's IP literal as the relay saw it (IPv4 dotted or IPv6 without brackets, at most 45 characters; $defs/source), recorded as the session's source. The body is at most 64 KiB and names exactly one way to sign in. oidc: the name of a configured issuer (as web_config lists it), the ID token the browser flow returned (at most 16384 characters) and the nonce the relay sent with the authorization request; benchd verifies the token for the issuer's web client ID and that nonce. key_login: a one-time code made by the listed-key web login, 32 random bytes in base64url without padding (43 characters), single use and valid 60 seconds. Renewal: a POST that also carries a valid Superbench-Web-Session header renews that session when the new sign-in maps to the same principal: same handle, new grants_until, no new count against the per-principal cap; for a different principal it is refused (forbidden) and the session is unchanged. DELETE /v2/web/sessions ends the session named in the Superbench-Web-Session header and has no body.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "const": "superbench.web-session.v1"
+    },
+    "oidc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuer", "id_token", "nonce"],
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "id_token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384,
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      }
+    },
+    "key_login": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": ["oidc"],
+      "not": {
+        "required": ["key_login"]
+      }
+    },
+    {
+      "required": ["key_login"],
+      "not": {
+        "required": ["oidc"]
+      }
+    }
+  ],
+  "$defs": {
+    "source": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 45,
+      "pattern": "^(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f.]*)$"
+    }
+  }
+}

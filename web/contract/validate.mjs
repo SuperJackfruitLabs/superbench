@@ -104,6 +104,111 @@ function checkpointErrors(value         )           {
     errors.push("seal_format");
   return errors;
 }
+// A time observation is either unknown or a valid recorded time; never invented.
+function knownTime(value         )          {
+  if (value === undefined) return true;
+  const t = record(value);
+  return t.status !== "known" || Number.isFinite(time(t.at));
+}
+// held_since describes the current lease only; needs_person times are real times.
+function heldErrors(b            )           {
+  const errors           = [];
+  if (
+    b.held_since !== undefined &&
+    b.availability !== "held" &&
+    record(b.held_since).status === "known"
+  )
+    errors.push("held_since");
+  if (!knownTime(b.held_since)) errors.push("time");
+  for (const need of Array.isArray(b.needs_person) ? b.needs_person : []) {
+    const since = record(need).since;
+    if (since !== undefined && !Number.isFinite(time(since)))
+      errors.push("time");
+  }
+  return errors;
+}
+// The detail fields each history kind may carry.
+const timelineDetail                           = {
+  archive_refused: ["reason"],
+  phase_changed: ["from", "to"],
+  recovered: ["commit"],
+  checkpoint_recorded: ["members"],
+  checkpoint_confirmed: ["members", "commit"],
+};
+// The detail fields a history kind must carry.
+const timelineDetailRequired                           = {
+  archive_refused: ["reason"],
+  phase_changed: ["from", "to"],
+};
+function timelineErrors(r            )           {
+  const errors           = [];
+  const items = Array.isArray(r.items) ? r.items.map(record) : [];
+  if (r.coverage === "unavailable" && items.length !== 0)
+    errors.push("history_coverage");
+  let previous = Infinity,
+    previousId = Infinity;
+  const ids = new Set         ();
+  for (const item of items) {
+    const at = time(item.at);
+    if (!Number.isFinite(at)) errors.push("time");
+    // Newest first; history ids descend among history items.
+    if (at > previous) errors.push("timeline_order");
+    previous = at;
+    if (item.source === "history") {
+      if (Number(item.id) >= previousId || ids.has(item.id))
+        errors.push("timeline_order");
+      previousId = Number(item.id);
+      ids.add(item.id);
+      // Identical refusals fold into one row with a count and a last-seen time.
+      const folded = item.count !== undefined || item.last_at !== undefined;
+      if (
+        folded &&
+        (item.kind !== "archive_refused" ||
+          item.count === undefined ||
+          item.last_at === undefined ||
+          !(time(item.last_at) >= at))
+      )
+        errors.push("timeline_fold");
+      const allowed = timelineDetail[String(item.kind)] ?? [];
+      if (Object.keys(record(item.detail)).some((k) => !allowed.includes(k)))
+        errors.push("timeline_detail");
+      const detail = record(item.detail);
+      if (
+        (timelineDetailRequired[String(item.kind)] ?? []).some(
+          (k) => detail[k] === undefined,
+        )
+      )
+        errors.push("timeline_detail");
+    } else {
+      if ((item.outcome === "known") !== (item.exit_code !== undefined))
+        errors.push("timeline_outcome");
+      if (item.finished_at !== undefined && !(time(item.finished_at) >= at))
+        errors.push("time");
+    }
+  }
+  return errors;
+}
+// Bytes come only for one path; without a path the result is a paged file list.
+function diffErrors(r            , request             )           {
+  const errors           = [];
+  const list = r.files !== undefined;
+  if (list !== (request?.path === undefined)) errors.push("diff_list");
+  // A cut list says so on its first page, a cut file on its last.
+  if (r.truncated === true) {
+    if (list ? request?.cursor !== undefined : r.complete !== true)
+      errors.push("diff_truncated");
+  }
+  for (const file of Array.isArray(r.files) ? r.files : []) {
+    const f = record(file);
+    if (!canonicalPath(f.path, false)) errors.push("path");
+    if (
+      f.hidden === true &&
+      (f.additions !== undefined || f.deletions !== undefined)
+    )
+      errors.push("hidden");
+  }
+  return errors;
+}
 export async function observationErrors(
   kind                        ,
   value         ,
@@ -123,6 +228,12 @@ export async function observationErrors(
       (body.cursor !== undefined) !== (body.snapshot !== undefined)
     )
       errors.push("inventory_cursor");
+    // A first timeline page is fresh; a continuation names its snapshot and cursor.
+    if (
+      body.operation === "timeline" &&
+      (body.cursor !== undefined) !== (body.snapshot !== undefined)
+    )
+      errors.push("timeline_cursor");
     return errors;
   }
   if (body.ok === false) {
@@ -163,11 +274,12 @@ export async function observationErrors(
     "run_id",
     "base_checkpoint",
     "offset",
+    "compare",
   ])
     if (request?.[field] !== undefined && r[field] !== request[field])
       errors.push("identity");
   if (
-    ["inventory", "checkpoints", "tree", "diff"].includes(
+    ["inventory", "checkpoints", "tree", "diff", "timeline"].includes(
       String(body.operation),
     ) &&
     r.complete !== (r.next_cursor === undefined)
@@ -198,8 +310,16 @@ export async function observationErrors(
             "archived",
             "reaping",
             "reaped",
+            "reclaiming",
+            "reclaimed",
           ].includes(String(b.phase))) &&
         b.availability === "unleased"
+      )
+        errors.push("availability");
+      // A reclaiming or reclaimed bench is released: it is never held either.
+      if (
+        ["reclaiming", "reclaimed"].includes(String(b.phase)) &&
+        b.availability === "held"
       )
         errors.push("availability");
       if (b.pending_checkpoint === true && b.availability === "unleased")
@@ -215,6 +335,7 @@ export async function observationErrors(
         (holder.source === "agent" && typeof holder.agent !== "string")
       )
         errors.push("holder_identity");
+      errors.push(...heldErrors(b));
       if (b.checkpoint !== undefined) {
         const cp = record(b.checkpoint);
         if (cp.kind !== b.kind) errors.push("checkpoint_kind");
@@ -264,7 +385,38 @@ export async function observationErrors(
       if (!canonicalPath(e.name, false) || String(e.name).includes("/"))
         errors.push("path");
       if (e.kind === "symlink" && e.readable !== false) errors.push("symlink");
+      // A hidden name is listed with no bytes, no size and never as readable.
+      if (e.hidden === true && (e.size !== undefined || e.readable !== false))
+        errors.push("hidden");
+      // An ignored directory is one entry, never walked or sized.
+      if (
+        e.ignored === true &&
+        (e.kind !== "directory" || e.size !== undefined)
+      )
+        errors.push("ignored");
     }
+  if (body.operation === "diff") errors.push(...diffErrors(r, request));
+  if (body.operation === "now") {
+    errors.push(...heldErrors(r));
+    if (
+      (r.availability === "held" && r.holder === undefined) ||
+      (r.availability !== "held" && r.holder !== undefined)
+    )
+      errors.push("holder_state");
+    for (const field of ["last_write", "checkpoint_confirmed_at"])
+      if (!knownTime(r[field])) errors.push("time");
+    if (
+      record(r.checkpoint_confirmed_at).status === "known" &&
+      r.checkpoint === undefined
+    )
+      errors.push("checkpoint_time");
+    if (r.checkpoint !== undefined)
+      errors.push(...checkpointErrors(r.checkpoint));
+  }
+  if (body.operation === "host") {
+    if (Number(r.benches_held) > Number(r.benches)) errors.push("host_counts");
+  }
+  if (body.operation === "timeline") errors.push(...timelineErrors(r));
   if (r.data_base64 !== undefined) {
     const raw = typeof r.data_base64 === "string" ? r.data_base64 : "";
     const bytes = decodeBase64(raw);

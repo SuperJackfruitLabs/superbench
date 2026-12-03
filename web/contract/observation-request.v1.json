@@ -245,16 +245,28 @@
           "minLength": 1,
           "maxLength": 256,
           "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "compare": {
+          "enum": ["worktree_base", "checkpoint_base", "worktree_checkpoint"]
         }
       },
-      "required": [
-        "version",
-        "operation",
-        "snapshot",
-        "key",
-        "bench_id",
-        "base_checkpoint"
-      ]
+      "required": ["version", "operation", "snapshot", "key", "bench_id"],
+      "if": {
+        "required": ["compare"],
+        "properties": {
+          "compare": {
+            "const": "worktree_base"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": ["base_checkpoint"]
+        }
+      },
+      "else": {
+        "required": ["base_checkpoint"]
+      }
     },
     {
       "type": "object",
@@ -311,6 +323,98 @@
         "offset",
         "length"
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "superbench.observation.v1"
+        },
+        "operation": {
+          "const": "now"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+        },
+        "bench_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$"
+        }
+      },
+      "required": ["version", "operation", "key", "bench_id"]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "superbench.observation.v1"
+        },
+        "operation": {
+          "const": "host"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": ["version", "operation"]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "superbench.observation.v1"
+        },
+        "operation": {
+          "const": "timeline"
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+        },
+        "bench_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": ["version", "operation", "key", "bench_id"]
     }
   ]
 }

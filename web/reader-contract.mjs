@@ -13,18 +13,33 @@ function matches(schema, value, root) {
       .length !== 1
   )
     return false;
+  if (
+    schema.anyOf &&
+    !schema.anyOf.some((candidate) => matches(candidate, value, root))
+  )
+    return false;
+  if (schema.not && matches(schema.not, value, root)) return false;
+  if (schema.if) {
+    const branch = matches(schema.if, value, root) ? schema.then : schema.else;
+    if (branch && !matches(branch, value, root)) return false;
+  }
   if (Object.hasOwn(schema, "const") && value !== schema.const) return false;
   if (schema.enum && !schema.enum.includes(value)) return false;
-  if (schema.type === "object") {
-    if (value === null || typeof value !== "object" || Array.isArray(value))
-      return false;
+  // required/properties apply to any object, typed or not (if/not subschemas).
+  const object =
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  if (schema.type === "object" && !object) return false;
+  if (object) {
     if (schema.required?.some((key) => !Object.hasOwn(value, key)))
       return false;
-    return Object.entries(value).every(([key, entry]) =>
-      Object.hasOwn(schema.properties ?? {}, key)
-        ? matches(schema.properties[key], entry, root)
-        : schema.additionalProperties !== false,
-    );
+    if (
+      !Object.entries(value).every(([key, entry]) =>
+        Object.hasOwn(schema.properties ?? {}, key)
+          ? matches(schema.properties[key], entry, root)
+          : schema.additionalProperties !== false,
+      )
+    )
+      return false;
   }
   if (schema.type === "array")
     return (
