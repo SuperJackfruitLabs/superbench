@@ -190,17 +190,15 @@ func (s *ScopeRunner) End(session string) error {
 }
 
 // scope is the session's open scope for b, opened under a grant of v that
-// covers b now. No session or no covering grant opens nothing.
+// covers b now. A cached scope is reused only while the grant it was opened
+// under still covers b for v: otherwise it is closed (fenced) first, and a
+// new one is opened under a current grant, or none and not_found. Nothing
+// else fences a web scope when a grant is removed. No session opens nothing.
 func (s *ScopeRunner) scope(v Viewer, b model.Bench) (remotestate.Admission, error) {
 	if v.Session == "" || b.Workspace == nil || s.Scopes == nil || s.Launcher == nil {
 		return remotestate.Admission{}, ErrContentUnavailable
 	}
 	key := [2]string{v.Session, b.Workspace.ID}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if a, ok := s.open[key]; ok {
-		return a, nil
-	}
 	now, policy := time.Now(), remotepolicy.Policy{}
 	if s.Now != nil {
 		now = s.Now()
@@ -209,14 +207,32 @@ func (s *ScopeRunner) scope(v Viewer, b model.Bench) (remotestate.Admission, err
 		policy = s.Policy()
 	}
 	subject := remotegrant.Bench{ID: b.Workspace.ID, Labels: b.Workspace.Labels, LabelsBy: b.Workspace.LabelsBy}
-	i := slices.IndexFunc(v.Grants, func(g remotegrant.Grant) bool {
-		return g.Covers(subject, v.Principal, remotegrant.ModeRead, now, policy)
-	})
-	if i < 0 {
+	covering := map[string]bool{}
+	first := ""
+	for _, g := range v.Grants {
+		if g.Covers(subject, v.Principal, remotegrant.ModeRead, now, policy) {
+			covering[g.ID] = true
+			if first == "" {
+				first = g.ID
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a, ok := s.open[key]; ok {
+		if covering[a.Claims.GrantID] {
+			return a, nil
+		}
+		if err := s.Scopes.CloseWatch(a.Execution.ID); err != nil {
+			return remotestate.Admission{}, err
+		}
+		delete(s.open, key)
+	}
+	if first == "" {
 		return remotestate.Admission{}, ErrNotFound
 	}
 	a := remotestate.Admission{Key: b.Key, BenchID: b.Workspace.ID, LayoutID: b.Workspace.ID, Root: b.Path, Access: remotegrant.ModeRead,
-		Claims: remoteca.Claims{BenchID: b.Workspace.ID, Mode: remotegrant.ModeRead, GrantID: v.Grants[i].ID, Principal: v.Principal}}
+		Claims: remoteca.Claims{BenchID: b.Workspace.ID, Mode: remotegrant.ModeRead, GrantID: first, Principal: v.Principal}}
 	a, err := s.Scopes.OpenWebWatch(a, v.Session)
 	if errors.Is(err, remotestate.ErrRevoked) {
 		return remotestate.Admission{}, ErrContentUnavailable

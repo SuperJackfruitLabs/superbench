@@ -436,6 +436,11 @@ func TestChangesCutCountsRecords(t *testing.T) {
 	if err != nil || consumed != 2 || !more || len(files) != 2 || files[1].Status != "added" || files[1].Additions != nil {
 		t.Fatal("cut listing", err, consumed, more, files)
 	}
+	// Cut inside the numstat section: the list is whole, its counts are not.
+	files, consumed, more, err = changedFiles([]byte("M\x00a\x00M\x00b\x00#\x001\t1\ta\x001\t"), true, "api", nil, maxFiles)
+	if err != nil || consumed != 2 || !more || len(files) != 2 || files[0].Additions == nil || files[1].Additions != nil {
+		t.Fatal("cut in numstat", err, consumed, more, files)
+	}
 	if _, _, _, err = changedFiles([]byte("M\x00a\x00"), false, "api", nil, maxFiles); err == nil {
 		t.Fatal("whole output without its separator")
 	}
@@ -446,5 +451,36 @@ func TestChangesCutCountsRecords(t *testing.T) {
 	got, err := observe(t, r, contentViewer(), ask(webproto.OpDiff, "", ""))
 	if err != nil || !got.(*webproto.DiffResult).Truncated {
 		t.Fatal("truncated lost", err)
+	}
+}
+
+// A cached scope is reused only while its grant still covers the bench:
+// with its grant gone it is closed and a new one opened under another
+// covering grant; with none left, not_found and the old one closed.
+func TestScopeRunnerRechecksTheScopesGrant(t *testing.T) {
+	f := newFixture(t)
+	b := f.contentBench("/srv/data/card", strings.Repeat("1", 40), strings.Repeat("2", 40))
+	scopes := &fakeScopes{}
+	s := &ScopeRunner{Scopes: scopes, Launcher: &fakeLauncher{reply: []byte("out")}, Now: func() time.Time { return f.now }}
+	v := contentViewer()
+	v.Grants = append(v.Grants, grant("ana", "label:team=x"))
+	b.Workspace.Labels, b.Workspace.LabelsBy = map[string]string{"team": "x"}, 1000
+	ctx := context.Background()
+	run := func(v Viewer) error { _, err := s.Run(ctx, v, b, fileCommand, nil, 16); return err }
+	if err := run(v); err != nil || len(scopes.opened) != 1 || scopes.opened[0].Claims.GrantID != v.Grants[0].ID {
+		t.Fatal("first read", err, scopes.opened)
+	}
+	if err := run(v); err != nil || len(scopes.opened) != 1 || len(scopes.closed) != 0 {
+		t.Fatal("reuse while the grant covers", err)
+	}
+	first := scopes.opened[0].Execution.ID
+	v.Grants = v.Grants[1:]
+	if err := run(v); err != nil || len(scopes.opened) != 2 || !slices.Equal(scopes.closed, []string{first}) || scopes.opened[1].Claims.GrantID != v.Grants[0].ID {
+		t.Fatal("grant removed, another covers", err, scopes.closed, scopes.opened)
+	}
+	second := scopes.opened[1].Execution.ID
+	v.Grants = nil
+	if err := run(v); !errors.Is(err, ErrNotFound) || len(scopes.opened) != 2 || !slices.Equal(scopes.closed, []string{first, second}) {
+		t.Fatal("no grant left", err, scopes.closed)
 	}
 }

@@ -118,7 +118,9 @@ func (m Manager) OpenWatch(a Admission, serial uint64) (Admission, error) {
 
 // OpenWebWatch is OpenWatch for a web session's content reads: serial 0 and
 // the row naming webSession, so ending the session fences it
-// (FenceWebSession) and a grant change fences it as any watcher's.
+// (FenceWebSession), as do FenceWatchers (start, archive, reclaim) and
+// CloseWatch. Removing a grant fences nothing here: the web reader closes a
+// scope whose grant no longer covers before its next read.
 func (m Manager) OpenWebWatch(a Admission, webSession string) (Admission, error) {
 	if webSession == "" {
 		return Admission{}, ErrConflict

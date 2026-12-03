@@ -412,8 +412,9 @@ var statuses = map[string]string{"A": "added", "D": "deleted"}
 //
 // The 2 000-file limit counts the records git wrote, not the files kept, so
 // a cut is never lost to names left out: at most room records are read, and
-// more says there were others. Output cut at the listing bound keeps its
-// whole name-status records (without counts past the cut) and says more.
+// more says there were others. Output cut at the listing bound, in either
+// section, keeps its whole name-status records (without counts past the
+// cut) and says more.
 func changedFiles(raw []byte, cut bool, repository string, patterns []string, room int) (files []webproto.DiffFile, consumed int, more bool, err error) {
 	all := fields(raw)
 	if cut && len(all) > 0 {
@@ -435,7 +436,7 @@ func changedFiles(raw []byte, cut bool, repository string, patterns []string, ro
 	}
 	records := sep / 2
 	consumed = min(records, room)
-	more = more || records > room
+	more = more || cut || records > room
 	counts := map[string][2]string{}
 	for _, record := range all[sep+1:] {
 		parts := strings.SplitN(record, "\t", 3)
