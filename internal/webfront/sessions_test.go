@@ -627,3 +627,96 @@ func TestUnsentTokenOnly(t *testing.T) {
 	}
 	f.checkOnce(t)
 }
+
+// TestRenewFallsBackWhenOpenedHostsAreDown: when no opened host can be
+// reached, a quiet re-sign-in renews the viewer through the first unopened
+// host under an issuer name the viewer already holds, if that host names
+// the same principal; another principal there is ended and refused.
+func TestRenewFallsBackWhenOpenedHostsAreDown(t *testing.T) {
+	f := newFront(t)
+	_, sess := f.mustSignIn(t, "", 10*time.Minute)
+	f.door.setDown("a", errUnreachable)
+	f.clk.add(11 * time.Minute)
+	tok2, again := f.mustSignIn(t, sess.Session, 10*time.Minute)
+	if again.Session != sess.Session || again.Principal != "accounts:ada" {
+		t.Fatalf("renewed %+v", again)
+	}
+	if status, body, err := f.observe(sess.Session, "c"); err != nil || status != 200 || string(body) != `{"host":"c"}` {
+		t.Fatalf("observe c: %d %s %v", status, body, err)
+	}
+	if p := f.presented(t); p["b"][tok2] != 1 || p["c"][tok2] != 1 {
+		t.Fatalf("presented %v", p)
+	}
+	f.checkOnce(t)
+
+	// Another person's token: b opens a session for Eve, which the front
+	// ends; the renewal is unavailable and the viewer's token is kept.
+	g := newFront(t)
+	_, sess = g.mustSignIn(t, "", 10*time.Minute)
+	g.door.setDown("a", errUnreachable)
+	other := randomText(32)
+	tokE := g.door.mint("eve", other, 10*time.Minute)
+	status, raw, err := g.s.SignIn(context.Background(), viewerSource, sess.Session, login("accounts", tokE, other))
+	var refusal *webproto.APIError
+	if _, perr := webproto.ParseSessionReply(raw); err != nil || status != 503 || !errors.As(perr, &refusal) || refusal.Code != webproto.CodeUnavailable {
+		t.Fatalf("other principal: %d %v %v", status, err, perr)
+	}
+	g.door.mu.Lock()
+	left := len(g.door.sessions["b"])
+	g.door.mu.Unlock()
+	if ended := g.door.requests("DELETE", "/v2/web/sessions"); left != 0 || len(ended) != 1 || ended[0].host != "b" {
+		t.Fatalf("Eve's session on b: %d left, ended %+v", left, ended)
+	}
+	if status, _, err := g.observe(sess.Session, "c"); err != nil || status != 200 || g.presented(t)["c"][tokE] != 0 {
+		t.Fatalf("c after a refused renewal: %d %v", status, err)
+	}
+	// A viewer holding a principal only under c's issuer name ("acme") is
+	// never renewed through a or b ("accounts"): there is nothing to match.
+	h := newFront(t)
+	h.door.setDown("a", errUnreachable)
+	h.door.setDown("b", errUnreachable)
+	_, sess = h.mustSignIn(t, "", 10*time.Minute)
+	h.door.setDown("a", nil)
+	h.door.setDown("b", nil)
+	h.door.setDown("c", errUnreachable)
+	n := len(h.door.requests("POST", "/v2/web/sessions"))
+	if _, got, err := h.signIn(t, sess.Session, 10*time.Minute); got != nil || !errors.As(err, &refusal) || refusal.Code != webproto.CodeUnavailable {
+		t.Fatalf("renewal with no comparable host: %#v %v", got, err)
+	}
+	for _, s := range h.door.requests("POST", "/v2/web/sessions")[n:] {
+		if s.host != "c" {
+			t.Fatalf("renewal reached %s", s.host)
+		}
+	}
+}
+
+// TestSignOutPartialFailure: one host failing to end its session fails the
+// sign-out, yet every other host's session is ended and the front forgets
+// the viewer.
+func TestSignOutPartialFailure(t *testing.T) {
+	f := newFront(t)
+	_, sess := f.mustSignIn(t, "", 10*time.Minute)
+	f.observe(sess.Session, "b")
+	f.observe(sess.Session, "c")
+	f.observe(sess.Session, "a")
+	handles := f.handles()
+	f.door.setDown("b", errUnreachable)
+	if _, _, err := f.s.Do(context.Background(), "DELETE", "/v2/web/sessions", sess.Session, nil); err == nil {
+		t.Fatal("sign-out succeeded with b unreachable")
+	}
+	got := map[string]string{}
+	for _, s := range f.door.requests("DELETE", "/v2/web/sessions") {
+		got[s.host] = s.session
+	}
+	if got["a"] != handles["a"] || got["c"] != handles["c"] {
+		t.Fatalf("DELETEs %v, want a and c with %v", got, handles)
+	}
+	if _, _, err := f.observe(sess.Session, "a"); !errors.Is(err, webserver.ErrSignInAgain) {
+		t.Fatalf("after sign-out: %v", err)
+	}
+	_, raw, _ := f.s.Do(context.Background(), "DELETE", "/v2/web/sessions", sess.Session, nil)
+	var refusal *webproto.APIError
+	if _, err := webproto.ParseSessionReply(raw); !errors.As(err, &refusal) || refusal.Code != webproto.CodeNotFound {
+		t.Fatalf("second end: %v", err)
+	}
+}

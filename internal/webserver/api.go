@@ -23,11 +23,8 @@ import (
 // benches a page).
 const maxInventoryPages = 20
 
-// codeSignIn and statusSignIn: ErrSignInAgain in observe and resolve (never sent).
-const (
-	codeSignIn   = "sign_in_again"
-	statusSignIn = -1
-)
+// statusSignIn is observe's and resolve's status for ErrSignInAgain (never sent).
+const statusSignIn = -1
 
 // fileChunk is the bytes one file or log read asks for (the contract's
 // largest length).
@@ -194,6 +191,10 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 		return
 	}
 	_, reply, status, code := s.observe(r.Context(), v, o, raw)
+	if status == statusSignIn {
+		s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), returnFor(r))
+		return
+	}
 	switch code {
 	case "":
 		writeReply(w, http.StatusOK, reply)
@@ -201,8 +202,6 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 		s.refusal(w, v, http.StatusNotFound)
 	case webproto.CodeForbidden:
 		s.sessionEnded(w, r, v)
-	case codeSignIn:
-		s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), returnFor(r))
 	case webproto.CodeUnavailable:
 		if reply == nil {
 			s.refusal(w, v, http.StatusBadGateway)
@@ -243,12 +242,12 @@ func writeReply(w http.ResponseWriter, status int, reply []byte) {
 // observe makes one observation call and checks the reply against the
 // contract and the request. code is "" for a success, the refusal's code,
 // or unavailable with a nil reply when benchd is unreachable or answered
-// off the contract.
+// off the contract (status statusSignIn for ErrSignInAgain).
 func (s *Server) observe(ctx context.Context, v Viewer, o webproto.Observation, raw []byte) (webproto.Observed, []byte, int, string) {
 	status, reply, err := s.relay.Do(ctx, http.MethodPost, "/v2/web/observe", v.Handle, raw)
 	if errors.Is(err, ErrSignInAgain) {
 		s.signins.lapse(v.Handle, s.now())
-		return webproto.Observed{}, nil, 0, codeSignIn
+		return webproto.Observed{}, nil, statusSignIn, webproto.CodeUnavailable
 	}
 	if err != nil {
 		log.Printf("web: %s: benchd unreachable", o.Operation)
@@ -280,15 +279,16 @@ func (s *Server) resolve(ctx context.Context, v Viewer, key string) (string, int
 		if err != nil {
 			return "", http.StatusBadGateway
 		}
-		got, _, _, code := s.observe(ctx, v, o, raw)
+		got, _, status, code := s.observe(ctx, v, o, raw)
+		if status == statusSignIn {
+			return "", statusSignIn
+		}
 		switch code {
 		case "":
 		case webproto.CodeNotFound:
 			return "", http.StatusNotFound
 		case webproto.CodeForbidden:
 			return "", http.StatusUnauthorized
-		case codeSignIn:
-			return "", statusSignIn
 		default:
 			return "", http.StatusBadGateway
 		}

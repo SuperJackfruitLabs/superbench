@@ -20,17 +20,15 @@ var callTimeout = 10 * time.Second
 // relayPaths are the only routes the relay calls.
 var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": true, "/v2/web/config": true}
 
-// Relayer carries the server's calls to the /v2/web/* routes: Relay to
-// benchd's socket, or in workspace mode the front's sessions on its hosts,
-// which may answer an observation ErrSignInAgain.
+// Relayer carries the calls to /v2/web/*: Relay to benchd's socket, or in
+// workspace mode the front's host sessions (an observation may be ErrSignInAgain).
 type Relayer interface {
 	Do(ctx context.Context, method, path, session string, body []byte) (status int, reply []byte, err error)
 	SignIn(ctx context.Context, source netip.Addr, session string, body []byte) (status int, reply []byte, err error)
 }
 
-// ErrSignInAgain is a Relayer's answer when the viewer needs a fresh sign-in
-// (a host needs an ID token the front no longer holds): the session stays
-// and its quiet re-sign-in is due at once.
+// ErrSignInAgain: a host needs an ID token the front no longer holds. The
+// session stays and its quiet re-sign-in is due at once.
 var ErrSignInAgain = errors.New("web relay: sign in again")
 
 type hostKey struct{}

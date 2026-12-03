@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -216,7 +217,8 @@ func (s *Sessions) open(ctx context.Context, source string, t idToken) (webproto
 // renew presents t to every host v has opened, each with its handle. A host
 // that answers forbidden, or names another principal, makes it forbidden
 // (another person's token) and t is not kept; else one renewed host keeps t
-// as the current token.
+// as the current token. When no opened host could be reached, t may renew
+// the viewer through an unopened host instead (fallback).
 func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, t idToken) (webproto.Session, string) {
 	v.mu.Lock()
 	slots := make(map[string]*slot, len(v.slots))
@@ -229,6 +231,8 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 		until time.Time
 		code  string // "" renewed; a refusal code, or unavailable
 		sent  bool
+		// reached: the host answered (a door error is not an answer).
+		reached bool
 	}
 	out := make(chan outcome, len(slots))
 	var wg sync.WaitGroup
@@ -241,7 +245,7 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 				return
 			}
 			got, code, err := s.present(ctx, s.byName[name], sl.handle, source, t)
-			o := outcome{host: name, code: code, sent: !errors.Is(err, webdoor.ErrHostKey)}
+			o := outcome{host: name, code: code, sent: !errors.Is(err, webdoor.ErrHostKey), reached: err == nil}
 			switch {
 			case err != nil:
 				o.code = webproto.CodeUnavailable
@@ -262,11 +266,12 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 	close(out)
 	var until time.Time
 	code := webproto.CodeInvalidToken
-	renewed, forbidden := false, false
+	renewed, forbidden, reached := false, false, false
 	for o := range out {
 		if o.sent {
 			t.presented[o.host] = true
 		}
+		reached = reached || o.reached
 		switch o.code {
 		case "":
 			renewed = true
@@ -282,6 +287,11 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 	switch {
 	case forbidden:
 		return webproto.Session{}, webproto.CodeForbidden
+	case !renewed && !reached:
+		var ok bool
+		if until, ok = s.fallback(ctx, v, source, t); !ok {
+			return webproto.Session{}, webproto.CodeUnavailable
+		}
 	case !renewed:
 		return webproto.Session{}, code
 	}
@@ -289,6 +299,57 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 	defer v.mu.Unlock()
 	v.token, v.source = t, source
 	return webproto.Session{Session: handle, Principal: v.principal, ExpiresAt: v.expiresAt, GrantsUntil: until}, ""
+}
+
+// fallback renews v with t through the first unopened host, in config
+// order, that opens a session with it, when v already holds a principal
+// under that host's issuer name: that principal must be the one the host
+// names, else the host's session is ended and the renewal fails. It answers
+// the session's grants end.
+func (s *Sessions) fallback(ctx context.Context, v *viewer, source string, t idToken) (time.Time, bool) {
+	v.mu.Lock()
+	slots := maps.Clone(v.slots)
+	v.mu.Unlock()
+	held := map[string]string{}   // issuer name → the viewer's principal there
+	for name, sl := range slots { // slot locks are never taken under v.mu
+		sl.mu.Lock()
+		if sl.principal != "" {
+			held[s.byName[name].IssuerName] = sl.principal
+		}
+		sl.mu.Unlock()
+	}
+	for _, h := range s.hosts {
+		want, ok := held[h.IssuerName]
+		if !ok || t.presented[h.Name] {
+			continue
+		}
+		sl := v.slot(h.Name)
+		if sl == nil {
+			return time.Time{}, false
+		}
+		sl.mu.Lock()
+		if sl.principal != "" {
+			sl.mu.Unlock()
+			continue
+		}
+		t.presented[h.Name] = true
+		got, code, err := s.present(ctx, h, "", source, t)
+		switch {
+		case errors.Is(err, webdoor.ErrHostKey):
+			delete(t.presented, h.Name)
+		case err != nil || code != "":
+		case got.Principal != want:
+			s.endHost(ctx, h.Name, got.Session)
+			sl.mu.Unlock()
+			return time.Time{}, false
+		default:
+			sl.handle, sl.principal = got.Session, got.Principal
+			sl.mu.Unlock()
+			return got.GrantsUntil, true
+		}
+		sl.mu.Unlock()
+	}
+	return time.Time{}, false
 }
 
 // Do answers bench-web's other calls: the front's config (the workspace
@@ -422,9 +483,10 @@ func (s *Sessions) present(ctx context.Context, host Host, handle, source string
 	return *sess, "", nil
 }
 
-// end ends the front session: every host session it opened is ended
-// (DELETE to each), then the front forgets it. A host that does not end
-// its session fails the sign-out; it ends there on its own when idle.
+// end ends the front session: the front forgets it first, then every host
+// session it opened is ended (DELETE to each, all of them even when one
+// fails). A host that does not end its session fails the sign-out; it ends
+// there on its own when idle.
 func (s *Sessions) end(ctx context.Context, handle string) (int, []byte, error) {
 	s.mu.Lock()
 	v := s.viewers[handle]
@@ -439,7 +501,11 @@ func (s *Sessions) end(ctx context.Context, handle string) (int, []byte, error) 
 	v.mu.Unlock()
 	errs := make(chan error, len(slots))
 	var wg sync.WaitGroup
-	for name, sl := range slots {
+	for _, host := range s.hosts {
+		name, sl := host.Name, slots[host.Name]
+		if sl == nil {
+			continue
+		}
 		wg.Go(func() {
 			sl.mu.Lock()
 			h := sl.handle
@@ -488,7 +554,7 @@ func (s *Sessions) get(handle string, now time.Time) *viewer {
 	return v
 }
 
-// put records v; a full table drops ended sessions, then the one ending
+// put records v; a full table drops expired sessions, then the one ending
 // soonest (its host sessions end there on their own).
 func (s *Sessions) put(handle string, v *viewer) {
 	s.mu.Lock()
