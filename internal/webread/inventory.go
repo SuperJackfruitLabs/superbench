@@ -2,7 +2,6 @@ package webread
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"slices"
 	"sort"
@@ -35,11 +34,11 @@ func (r Reader) inventory(s state, v Viewer, o webproto.Observation, now time.Ti
 		}
 	}
 	snapshot := snapshotOf(parts...)
+	if err := sameSnapshot(o.Snapshot, snapshot); err != nil {
+		return nil, "", err
+	}
 	start := 0
 	if o.Cursor != "" {
-		if o.Snapshot != snapshot {
-			return nil, "", ErrStale
-		}
 		after, err := position(snapshot, o.Cursor)
 		if err != nil {
 			return nil, "", err
@@ -176,12 +175,13 @@ func transferState(w *model.Workspace) string {
 	return ""
 }
 
-// storage reports the bench quota; usage and allocation are not measured
-// here, so they are unavailable rather than zero.
+// storage reports the bench's quota, which is also what the host allocated
+// to it, when the record has one; usage is not measured here, so it is
+// unavailable rather than zero.
 func storage(b *model.Bench) webproto.Storage {
 	s := webproto.Storage{}
 	if b.QuotaBytes > 0 {
-		s.Quota = available(b.QuotaBytes)
+		s.Quota, s.Allocated = available(b.QuotaBytes), available(b.QuotaBytes)
 	}
 	return s
 }
@@ -254,25 +254,16 @@ func (s state) confirmedAt(b *model.Bench) (webproto.TimeObservation, error) {
 	if s.db == nil {
 		return webproto.TimeObservation{}, nil
 	}
-	rows, err := s.db.Query(`SELECT at,detail FROM bench_events WHERE key=? AND generation=? AND kind='checkpoint_confirmed' ORDER BY id DESC`,
-		b.Key, b.Workspace.Generation)
+	var at string
+	err := s.db.QueryRow(`SELECT at FROM bench_events WHERE key=? AND generation=? AND kind='checkpoint_confirmed' AND json_valid(detail) AND json_extract(detail,'$.generation_id')=? ORDER BY id DESC LIMIT 1`,
+		b.Key, b.Workspace.Generation, b.Workspace.Checkpoint.GenerationID).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return webproto.TimeObservation{}, nil
+	}
 	if err != nil {
 		return webproto.TimeObservation{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var at, raw string
-		if err = rows.Scan(&at, &raw); err != nil {
-			return webproto.TimeObservation{}, err
-		}
-		var d struct {
-			GenerationID string `json:"generation_id"`
-		}
-		if json.Unmarshal([]byte(raw), &d) == nil && d.GenerationID == b.Workspace.Checkpoint.GenerationID {
-			return known(at), nil
-		}
-	}
-	return webproto.TimeObservation{}, rows.Err()
+	return known(at), nil
 }
 
 // known is a recorded RFC 3339 time, unknown when it does not parse.

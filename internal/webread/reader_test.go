@@ -186,6 +186,13 @@ func TestInventoryOnlyCoveredBenches(t *testing.T) {
 		strings.Join(item.MemberNames, ",") != "api,web" || item.Checkpoint == nil || item.Checkpoint.Members[0].Name != "api" {
 		t.Fatalf("item %+v", item)
 	}
+	if st := item.Storage; st.Used.Available || !st.Quota.Available || st.Quota.Bytes != 4096 || !st.Allocated.Available || st.Allocated.Bytes != 4096 {
+		t.Fatalf("storage %+v", st)
+	}
+	// A first page naming a snapshot it does not have is refused.
+	if _, err = r.Observe(context.Background(), viewer("label:team=x"), webproto.Observation{Operation: webproto.OpInventory, Snapshot: strings.Repeat("0", 64)}); !errors.Is(err, ErrStale) {
+		t.Fatalf("first page, other snapshot: %v", err)
+	}
 
 	got, err = observe(t, r, viewer("bench:"+benchID("b")), webproto.Observation{Operation: webproto.OpInventory})
 	if err != nil {
@@ -314,6 +321,7 @@ func TestNowHeldSinceFromHistory(t *testing.T) {
 	f.event("alpha", "released", t0.Add(2*time.Minute), "lease-prev", "other", "")
 	f.event("alpha", "leased", t0.Add(3*time.Minute), "lease-new", "worker", "")
 	f.event("alpha", "checkpoint_confirmed", t0.Add(4*time.Minute), "lease-new", "worker", `{"generation_id":"`+strings.Repeat("e", 32)+`","members":[]}`)
+	f.event("alpha", "checkpoint_confirmed", t0.Add(4*time.Minute+30*time.Second), "lease-new", "worker", `{"generation_id":"`+strings.Repeat("f", 32)+`","members":[]}`)
 	f.event("alpha", "lease_renewed", t0.Add(5*time.Minute), "lease-new", "worker", "")
 	// beta's current lease has no leased event; an earlier lease's does not count.
 	f.event("beta", "leased", t0, "lease-ancient", "other", "")
@@ -369,6 +377,8 @@ func TestTimelineMergesHistoryRunsAndReceipts(t *testing.T) {
 	f.exec(`INSERT INTO bench_events(key,generation,at,kind,detail,count,last_at) VALUES('alpha',0,?,'archive_refused',?,3,?)`,
 		t0.Add(4*time.Minute).Format(time.RFC3339Nano), `{"reason":"fetch from mirror /srv/data/mirrors/api.git: exit status 128"}`, t0.Add(9*time.Minute).Format(time.RFC3339Nano))
 	f.event("beta", "leased", t0.Add(5*time.Minute), "lease-x", "someone", "")
+	// A phase outside the contract's list leaves out its row, not the page.
+	f.event("alpha", "phase_changed", t0.Add(5*time.Minute), "", "", `{"from":"ready","to":"someday"}`)
 	// Another generation of the key is another bench.
 	f.exec(`INSERT INTO bench_events(key,generation,at,kind) VALUES('alpha',1,?,'ready')`, t0.Add(5*time.Minute).Format(time.RFC3339Nano))
 	f.exec(`INSERT INTO bench_event_trims(key,dropped) VALUES('alpha',7)`)
@@ -456,6 +466,46 @@ func TestTimelineMergesHistoryRunsAndReceipts(t *testing.T) {
 	other := webproto.Observation{Operation: webproto.OpTimeline, Key: "alpha", BenchID: benchID("a"), Snapshot: strings.Repeat("0", 64), Cursor: "x"}
 	if _, err = r.Observe(context.Background(), v, other); !errors.Is(err, ErrStale) {
 		t.Fatalf("other snapshot: %v", err)
+	}
+	other.Cursor = ""
+	if _, err = r.Observe(context.Background(), v, other); !errors.Is(err, ErrStale) {
+		t.Fatalf("first page, other snapshot: %v", err)
+	}
+}
+
+// Runs are matched by key, so a run older than the generation's oldest
+// retained event may be an earlier bench's: it is not shown, and a bench with
+// no retained history shows no runs at all.
+func TestTimelineRunsOnlySinceRetainedHistory(t *testing.T) {
+	f := newFixture(t)
+	f.workspace("alpha", benchID("a"), "x", nil)
+	f.workspace("beta", benchID("b"), "x", nil)
+	f.event("alpha", "history_started", t0, "", "", "")
+	zero := 0
+	f.run("alpha", benchID("1"), t0.Add(-time.Hour), &zero)
+	f.run("alpha", benchID("2"), t0.Add(time.Minute), &zero)
+	f.run("beta", benchID("3"), t0.Add(time.Minute), &zero)
+	r := f.reader()
+	v := viewer("bench:"+benchID("a"), "bench:"+benchID("b"))
+	runs := func(key, id string) []string {
+		t.Helper()
+		got, err := observe(t, r, v, webproto.Observation{Operation: webproto.OpTimeline, Key: key, BenchID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, it := range got.(*webproto.TimelineResult).Items {
+			if it.Source == "run" {
+				out = append(out, it.RunID)
+			}
+		}
+		return out
+	}
+	if got := runs("alpha", benchID("a")); len(got) != 1 || got[0] != benchID("2") {
+		t.Fatalf("alpha runs %v", got)
+	}
+	if got := runs("beta", benchID("b")); len(got) != 0 {
+		t.Fatalf("beta runs with no history %v", got)
 	}
 }
 

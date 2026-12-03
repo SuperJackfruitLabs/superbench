@@ -163,9 +163,9 @@ func TestArchitecture(t *testing.T) {
 				"internal/websession":              {"internal/remotegrant"},                                             // Web sessions and one-time key login codes, in memory.
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
-				"internal/remoteproto":             {"internal/benchlabels"},                                                                                                                                                                              // Wire types for /v2/remote/*; no authority.
-				"internal/webproto":                {"internal/benchlabels"},                                                                                                                                                                              // Wire types for /v2/web/*; no authority.
-				"internal/webread":                 {"internal/bench", "internal/benchhistory", "internal/benchstate", "internal/history", "internal/model", "internal/remotegrant", "internal/remotepolicy", "internal/statestore", "internal/webproto"}, // Web observations; Grant.Covers on every call.
+				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
+				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
+				"internal/webread":                 {"internal/bench", "internal/benchhistory", "internal/benchstate", "internal/history", "internal/model", "internal/remotegrant", "internal/remotepolicy", "internal/statestore", "internal/webproto"},
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
 				"internal/remotecli":               {"internal/client", "internal/remoteproto"},
 				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                                                                                       // Session-mode leaves of the fixed helper.

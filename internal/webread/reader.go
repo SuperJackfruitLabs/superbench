@@ -254,8 +254,10 @@ func sameSnapshot(asked, current string) error {
 	return nil
 }
 
-// cursorFor makes a page cursor: position, prefixed with a check that binds
-// it to the snapshot it was made in.
+// cursorFor makes a page cursor: position, prefixed with a check value tied
+// to the snapshot it was made in. The check is an unkeyed hash, so it only
+// catches a cursor used with another snapshot by mistake; it authenticates
+// nothing. A cursor confers no access: every page re-checks the grants.
 func cursorFor(snapshot, position string) string {
 	sum := sha256.Sum256([]byte("superbench.web.cursor.v1\x00" + snapshot + "\x00" + position))
 	return hex.EncodeToString(sum[:8]) + "_" + position

@@ -80,11 +80,11 @@ func (r Reader) timeline(s state, v Viewer, o webproto.Observation, now time.Tim
 		return nil, "", err
 	}
 	snapshot := benchSnapshot(v.Principal, o.Key, o.BenchID)
+	if err = sameSnapshot(o.Snapshot, snapshot); err != nil {
+		return nil, "", err
+	}
 	var after *entry
 	if o.Cursor != "" {
-		if o.Snapshot != snapshot {
-			return nil, "", ErrStale
-		}
 		pos, err := position(snapshot, o.Cursor)
 		if err != nil {
 			return nil, "", err
@@ -130,7 +130,10 @@ func (s state) entries(b *model.Bench) ([]entry, uint64, error) {
 	w := b.Workspace
 	var out []entry
 	var dropped int64
-	var born time.Time
+	// born is the oldest retained event of this generation: runs before it
+	// may belong to an earlier bench of the key, so they are not shown, and
+	// with no retained event no run is.
+	var born *time.Time
 	for before := int64(0); ; {
 		page, err := benchhistory.List(s.db, b.Key, before, 1000)
 		if err != nil {
@@ -141,12 +144,12 @@ func (s state) entries(b *model.Bench) ([]entry, uint64, error) {
 			if e.Generation != w.Generation {
 				continue
 			}
+			if at := known(e.At); at.Known {
+				born = &at.At
+			}
 			item, ok := historyItem(e)
 			if !ok {
 				continue
-			}
-			if e.Kind == "created" || e.Kind == "recovered" {
-				born = item.At
 			}
 			out = append(out, entry{item: item, rank: rankHistory, id: strconv.FormatInt(e.ID, 10)})
 		}
@@ -160,7 +163,7 @@ func (s state) entries(b *model.Bench) ([]entry, uint64, error) {
 		return nil, 0, err
 	}
 	for _, run := range runs {
-		if item, ok := runItem(run); ok && !item.At.Before(born) {
+		if item, ok := runItem(run); ok && born != nil && !item.At.Before(*born) {
 			out = append(out, entry{item: item, rank: rankRun, id: run.ID})
 		}
 	}
@@ -185,7 +188,10 @@ func (s state) entries(b *model.Bench) ([]entry, uint64, error) {
 // when setup succeeded, so its outcome is known and its exit code 0.
 func (s state) setups(id string) ([]entry, error) {
 	prefix := "workspace:" + id + ":"
-	rows, err := s.db.Query(`SELECT bench,run_id,completed FROM setup_receipts WHERE substr(bench,1,?)=?`, len(prefix), prefix)
+	// Every receipt key with the prefix sorts in [prefix, prefix with its
+	// final ':' raised to ';').
+	end := prefix[:len(prefix)-1] + ";"
+	rows, err := s.db.Query(`SELECT bench,run_id,completed FROM setup_receipts WHERE bench>=? AND bench<?`, prefix, end)
 	if err != nil {
 		return nil, err
 	}
@@ -232,6 +238,9 @@ func runItem(r history.Record) (webproto.TimelineItem, bool) {
 	return item, true
 }
 
+var phases = map[string]bool{"materializing": true, "initializing": true, "prepared": true, "ready": true, "archived": true,
+	"reaping": true, "reaped": true, "reclaiming": true, "reclaimed": true}
+
 var commit = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 var memberName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 
@@ -263,6 +272,11 @@ func historyItem(e benchhistory.Event) (webproto.TimelineItem, bool) {
 			item.LastAt = &item.At
 		}
 	case "phase_changed":
+		// The contract's phases only; a row naming another is left out
+		// rather than refusing the whole page.
+		if !phases[d.From] || !phases[d.To] {
+			return webproto.TimelineItem{}, false
+		}
 		item.Detail = &webproto.HistoryDetail{From: d.From, To: d.To}
 	case "recovered":
 		if commit.MatchString(d.Commit) {
