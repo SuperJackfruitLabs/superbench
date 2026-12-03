@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -32,6 +33,11 @@ const (
 	// most 64 sessions, so neither fills in normal use.
 	maxViewers = 1024
 	maxSpent   = 4096
+	// maxStartsPerSource sign-ins may start from one source (an IPv4
+	// address, an IPv6 /64) in startWindow; maxSources bounds that table.
+	maxStartsPerSource = 32
+	startWindow        = 10 * time.Minute
+	maxSources         = 4096
 )
 
 // quietRefusals are the issuer errors that mean "sign in visibly".
@@ -45,7 +51,11 @@ type login struct {
 	Issuer   string `json:"i"`
 	Return   string `json:"r"`
 	Quiet    bool   `json:"q,omitempty"`
-	At       int64  `json:"t"`
+	// Own: the start came from this origin's page or from outside the
+	// browser (Sec-Fetch-Site same-origin or none), so the callback may
+	// end the browser's session of another principal.
+	Own bool  `json:"o,omitempty"`
+	At  int64 `json:"t"`
 }
 
 // viewer is what bench-web keeps about a session benchd opened: enough to
@@ -73,10 +83,64 @@ type signins struct {
 	viewers map[string]viewer
 	spent   map[string]time.Time
 	order   []string
+	starts  map[netip.Prefix]window
+}
+
+// window counts one source's sign-in starts since from.
+type window struct {
+	from time.Time
+	n    int
 }
 
 func newSignins() *signins {
-	return &signins{viewers: map[string]viewer{}, spent: map[string]time.Time{}}
+	return &signins{viewers: map[string]viewer{}, spent: map[string]time.Time{}, starts: map[netip.Prefix]window{}}
+}
+
+// sourceOf is r's source for the start cap: the connection's IPv4 address,
+// or its IPv6 /64. A request without one shares the zero prefix.
+func sourceOf(r *http.Request) netip.Prefix {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Prefix{}
+	}
+	a := ap.Addr().Unmap().WithZone("")
+	bits := 32
+	if a.Is6() {
+		bits = 64
+	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+// allowStart counts one sign-in start from src unless it already had
+// maxStartsPerSource in its window. A full table drops ended windows, then
+// the oldest one.
+func (t *signins) allowStart(src netip.Prefix, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	w, ok := t.starts[src]
+	if !ok || now.Sub(w.from) >= startWindow {
+		if !ok && len(t.starts) >= maxSources {
+			var oldest netip.Prefix
+			for p, o := range t.starts {
+				if now.Sub(o.from) >= startWindow {
+					delete(t.starts, p)
+				} else if !oldest.IsValid() || o.from.Before(t.starts[oldest].from) {
+					oldest = p
+				}
+			}
+			if len(t.starts) >= maxSources {
+				delete(t.starts, oldest)
+			}
+		}
+		w = window{from: now}
+	}
+	if w.n >= maxStartsPerSource {
+		return false
+	}
+	w.n++
+	t.starts[src] = w
+	return true
 }
 
 // prune forgets states spent more than loginTTL ago; t.mu is held.
@@ -87,23 +151,20 @@ func (t *signins) prune(now time.Time) {
 	}
 }
 
-// full reports whether maxSpent unexpired states are held: no sign-in may
-// start or finish until some expire. Nothing is evicted early, so a spent
-// state can never be spent again.
-func (t *signins) full(now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.prune(now)
-	return len(t.order) >= maxSpent
-}
-
-// spend marks state used; false if it already was or the set is full.
+// spend marks state used; false if it already was. A full set forgets its
+// oldest state: refusing instead would let one loop of sign-ins lock out
+// everyone, and replaying a forgotten state still needs the victim's own
+// sb_login, which the callback cleared. Starts are capped per source.
 func (t *signins) spend(state string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.prune(now)
-	if _, used := t.spent[state]; used || len(t.order) >= maxSpent {
+	if _, used := t.spent[state]; used {
 		return false
+	}
+	if len(t.order) >= maxSpent {
+		delete(t.spent, t.order[0])
+		t.order = t.order[1:]
 	}
 	t.spent[state] = now
 	t.order = append(t.order, state)
@@ -289,8 +350,8 @@ var notes = map[string]string{
 // start begins a sign-in with the named issuer: a fresh state, nonce and
 // PKCE verifier sealed in sb_login, and a redirect to the issuer.
 func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string, quiet bool) {
-	if s.signins.full(s.now()) {
-		s.signinPage(w, r, http.StatusServiceUnavailable, back, "Too many sign-ins are under way. Try again in a few minutes.")
+	if !s.signins.allowStart(sourceOf(r), s.now()) {
+		page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Message: "Too many sign-ins from your address. Try again in a few minutes."})
 		return
 	}
 	i, err := s.issuer(r.Context(), name)
@@ -298,7 +359,8 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string
 		s.signinPage(w, r, http.StatusServiceUnavailable, back, "Sign-in with that issuer is not available.")
 		return
 	}
-	l := login{Issuer: name, Return: back, Quiet: quiet, At: s.now().Unix()}
+	site := r.Header.Get("Sec-Fetch-Site")
+	l := login{Issuer: name, Return: back, Quiet: quiet, Own: site == "same-origin" || site == "none", At: s.now().Unix()}
 	for _, p := range []*string{&l.State, &l.Nonce, &l.Verifier} {
 		if *p, err = random(32); err != nil {
 			plain(w, http.StatusInternalServerError, "sign-in unavailable\n")
@@ -384,7 +446,13 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"`
 		OIDC    oidc   `json:"oidc"`
 	}{webproto.SessionVersion, oidc{l.Issuer, token, l.Nonce}})
-	h, status := s.open(w, r, body, "oidc", l.Issuer, true)
+	// Only a sign-in this origin (or the viewer, from outside the browser)
+	// started may end the browser's session of another principal.
+	h, status := s.open(w, r, body, "oidc", l.Issuer, l.Own)
+	if status == http.StatusForbidden && !l.Own {
+		s.signinPage(w, r, status, l.Return, "You are signed in as someone else. Sign out first to sign in as another person.")
+		return
+	}
 	if status != http.StatusOK {
 		s.signinPage(w, r, status, l.Return, refusedText[status])
 		return
@@ -471,11 +539,11 @@ func (s *Server) end(ctx context.Context, h string) error {
 	return nil
 }
 
-// sameOrigin refuses a request a browser marks as cross-site or
-// cross-origin; a client that sends no Sec-Fetch-Site passes.
-func sameOrigin(r *http.Request) bool {
+// sameOrigin admits a request the browser marks same-origin; without
+// Sec-Fetch-Site, its Origin must be this server's.
+func (s *Server) sameOrigin(r *http.Request) bool {
 	site := r.Header.Get("Sec-Fetch-Site")
-	return site == "" || site == "same-origin"
+	return site == "same-origin" || (site == "" && r.Header.Get("Origin") == s.origin())
 }
 
 // keyLogin is /key-login: GET is the page whose script posts the link's
@@ -483,11 +551,10 @@ func sameOrigin(r *http.Request) bool {
 func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		// Only a link opened from outside the browser (a terminal, xdg-open,
-		// open: Sec-Fetch-Site none or absent) posts at once. Reached from a
-		// page, a link someone else minted would sign the viewer in as them,
-		// so the viewer must press the button.
-		site := r.Header.Get("Sec-Fetch-Site")
-		if site == "" || site == "none" {
+		// open: Sec-Fetch-Site none) posts at once. Reached from a page, or
+		// from a client that does not say, a link someone else minted would
+		// sign the viewer in as them, so the viewer must press the button.
+		if r.Header.Get("Sec-Fetch-Site") == "none" {
 			page(w, http.StatusOK, pageData{Title: "Signing in", Message: "Signing in with your key link…", Script: "/key-login.js"})
 			return
 		}
@@ -498,7 +565,7 @@ func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failed := map[string]string{"reauth": "/signin?note=key_failed"}
-	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" || !sameOrigin(r) {
+	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" || !s.sameOrigin(r) {
 		writeJSON(w, http.StatusForbidden, failed)
 		return
 	}
@@ -568,7 +635,7 @@ func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodPost) {
 		return
 	}
-	if !sameOrigin(r) {
+	if !s.sameOrigin(r) {
 		plain(w, http.StatusForbidden, "forbidden\n")
 		return
 	}

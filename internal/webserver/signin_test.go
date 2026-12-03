@@ -253,16 +253,27 @@ func newRig(t *testing.T) *rig {
 
 // tab is one browser: it keeps the cookies the server sets.
 type tab struct {
-	h   http.Handler
-	jar map[string]*http.Cookie
+	h      http.Handler
+	jar    map[string]*http.Cookie
+	remote string // the connection's address; empty is httptest's 192.0.2.1
 }
 
 func (r *rig) tab() *tab { return &tab{h: r.s.Handler(), jar: map[string]*http.Cookie{}} }
+
+// tabFrom is a browser connecting from remote (host:port).
+func (r *rig) tabFrom(remote string) *tab {
+	b := r.tab()
+	b.remote = remote
+	return b
+}
 
 // do sends a request with the tab's cookies and headers given as name, value
 // pairs, and keeps the cookies the reply sets.
 func (b *tab) do(method, target, body string, headers ...string) (*http.Response, string) {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if b.remote != "" {
+		req.RemoteAddr = b.remote
+	}
 	for _, c := range b.jar {
 		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	}
@@ -293,10 +304,17 @@ func setCookieLine(resp *http.Response, name string) string {
 	return ""
 }
 
-// signInOIDC runs the whole code flow in b and returns the callback reply.
+// signInOIDC runs the whole code flow in b, started from a page of this
+// origin, and returns the callback reply.
 func (r *rig) signInOIDC(t *testing.T, b *tab, back string) (*http.Response, string) {
 	t.Helper()
-	resp, _ := b.do("GET", "/signin?"+url.Values{"issuer": {"accounts"}, "return": {back}}.Encode(), "")
+	return r.signInOIDCFrom(t, b, back, "same-origin")
+}
+
+// signInOIDCFrom is signInOIDC with the start's Sec-Fetch-Site.
+func (r *rig) signInOIDCFrom(t *testing.T, b *tab, back, site string) (*http.Response, string) {
+	t.Helper()
+	resp, _ := b.do("GET", "/signin?"+url.Values{"issuer": {"accounts"}, "return": {back}}.Encode(), "", "Sec-Fetch-Site", site)
 	if resp.StatusCode != 302 {
 		t.Fatalf("signin: %d", resp.StatusCode)
 	}
@@ -589,7 +607,7 @@ func TestQuietResignInAfterTwelveMinutes(t *testing.T) {
 	r.b.codes[strings.Repeat("K", 43)] = true
 	r.b.mu.Unlock()
 	k := r.tab()
-	k.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json")
+	k.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
 	// Its grants last the session: inside their last three minutes.
 	at(36*time.Minute + 8*time.Hour - 2*time.Minute)
 	if resp, _ := k.do("GET", page, ""); resp.StatusCode != 404 {
@@ -604,12 +622,12 @@ func TestKeyLoginOnce(t *testing.T) {
 	r.b.codes[code] = true
 	r.b.mu.Unlock()
 	b := r.tab()
-	// Opened from a terminal (no Sec-Fetch-Site, or "none"): the script
-	// posts at once. Reached from any page: only a button posts it.
+	// Opened from a terminal (Sec-Fetch-Site none): the script posts at
+	// once. Anything else, an absent header included: only a button.
 	button := `<button id="key-login" type="button">Sign in with this key link</button>`
 	for _, site := range []string{"", "none", "cross-site", "same-site", "same-origin"} {
 		resp, body := b.do("GET", "/key-login", "", "Sec-Fetch-Site", site)
-		auto := site == "" || site == "none"
+		auto := site == "none"
 		if resp.StatusCode != 200 || !strings.Contains(body, `<script src="/key-login.js" defer></script>`) || strings.Count(body, "<script") != 1 || strings.Contains(body, button) == auto {
 			t.Fatalf("key-login page from %q: %d %s", site, resp.StatusCode, body)
 		}
@@ -625,12 +643,14 @@ func TestKeyLoginOnce(t *testing.T) {
 		{"Content-Type", "application/x-www-form-urlencoded"},
 		{"Content-Type", "application/json", "Sec-Fetch-Site", "cross-site"},
 		{"Content-Type", "application/json", "Sec-Fetch-Site", "same-site"},
+		{"Content-Type", "application/json"},
+		{"Content-Type", "application/json", "Origin", "https://evil.example"},
 	} {
 		if resp, _ := r.tab().do("POST", "/key-login", post, tc...); resp.StatusCode != 403 {
 			t.Errorf("%v: %d", tc, resp.StatusCode)
 		}
 	}
-	if resp, _ := r.tab().do("POST", "/key-login", `{"code":"short"}`, "Content-Type", "application/json"); resp.StatusCode != 401 {
+	if resp, _ := r.tab().do("POST", "/key-login", `{"code":"short"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin"); resp.StatusCode != 401 {
 		t.Errorf("bad code: %d", resp.StatusCode)
 	}
 	if n := len(r.signIns()); n != 0 {
@@ -643,9 +663,10 @@ func TestKeyLoginOnce(t *testing.T) {
 	if seen := r.signIns(); len(seen) != 1 || seen[0].req.KeyLogin == nil || seen[0].req.KeyLogin.Code != code || seen[0].source != "192.0.2.1" {
 		t.Fatalf("benchd saw %+v", seen)
 	}
-	// The same code again, from another browser: the sign-in page.
+	// The same code again, from another browser (one that sends Origin
+	// but not Sec-Fetch-Site): the sign-in page.
 	again := r.tab()
-	resp, body = again.do("POST", "/key-login", post, "Content-Type", "application/json")
+	resp, body = again.do("POST", "/key-login", post, "Content-Type", "application/json", "Origin", "http://"+r.s.address.String())
 	if resp.StatusCode != 401 || strings.TrimSpace(body) != `{"reauth":"/signin?note=key_failed"}` || again.jar["sb_session"] != nil {
 		t.Fatalf("second use: %d %s", resp.StatusCode, body)
 	}
@@ -781,7 +802,7 @@ func TestIssuerSignInReplacesAnotherPrincipal(t *testing.T) {
 		r.b.codes[strings.Repeat("K", 43)] = true
 		r.b.failDelete = failing
 		r.b.mu.Unlock()
-		b.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json")
+		b.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
 		old := b.jar["sb_session"].Value
 		resp, _ := r.signInOIDC(t, b, "/")
 		if resp.StatusCode != 403 || b.jar["sb_session"] != nil || !strings.Contains(setCookieLine(resp, "sb_session"), "Max-Age=0") {
@@ -815,27 +836,87 @@ func TestIssuerRefusalsShowSignIn(t *testing.T) {
 	}
 }
 
-// TestSpentStatesRefuseWhenFull: a full set of unexpired states refuses new
-// sign-ins rather than forgetting one; expired states make room.
-func TestSpentStatesRefuseWhenFull(t *testing.T) {
+// TestSpentStatesEvictOldest: a full set forgets its oldest state to take
+// a new one (ruling: no global lock-out); a state still held is refused.
+func TestSpentStatesEvictOldest(t *testing.T) {
 	r := newRig(t)
 	for i := 0; i < maxSpent; i++ {
 		if !r.s.signins.spend(fmt.Sprint("state-", i), t0) {
 			t.Fatalf("state %d refused", i)
 		}
 	}
-	if r.s.signins.spend("one-more", t0.Add(time.Minute)) || !r.s.signins.full(t0.Add(time.Minute)) {
-		t.Fatal("a full set took another state")
+	if !r.s.signins.spend("one-more", t0.Add(time.Minute)) {
+		t.Fatal("a full set refused a new state")
 	}
-	if r.s.signins.spend("state-0", t0.Add(time.Minute)) {
-		t.Fatal("a spent state was evicted and reused")
+	if r.s.signins.spend("one-more", t0.Add(time.Minute)) || r.s.signins.spend(fmt.Sprint("state-", maxSpent-1), t0.Add(time.Minute)) {
+		t.Fatal("a held state was spent twice")
 	}
-	b := r.tab()
-	r.clk.set(t0.Add(time.Minute))
-	if resp, _ := b.do("GET", "/signin?issuer=accounts", ""); resp.StatusCode != 503 || b.jar["sb_login"] != nil {
-		t.Fatalf("start while full: %d", resp.StatusCode)
+	// The oldest made room.
+	if !r.s.signins.spend("state-0", t0.Add(time.Minute)) {
+		t.Fatal("the oldest state was not the one forgotten")
 	}
-	if !r.s.signins.spend("later", t0.Add(loginTTL+time.Second)) {
-		t.Fatal("expired states kept the set full")
+	if b := r.tab(); func() int { resp, _ := b.do("GET", "/signin?issuer=accounts", ""); return resp.StatusCode }() != 302 {
+		t.Fatal("a full set blocked a sign-in start")
+	}
+}
+
+// TestSignInStartsCappedPerSource: one source gets at most 32 starts in ten
+// minutes (an IPv6 /64 is one source); others are not held back.
+func TestSignInStartsCappedPerSource(t *testing.T) {
+	r := newRig(t)
+	start := func(b *tab) *http.Response {
+		resp, _ := b.do("GET", "/signin?issuer=accounts", "")
+		return resp
+	}
+	for _, addrs := range [][2]string{{"198.51.100.7:4000", "198.51.100.7:4001"}, {"[2001:db8:1:2::1]:443", "[2001:db8:1:2:ffff::9]:443"}} {
+		for i := 0; i < maxStartsPerSource; i++ {
+			if resp := start(r.tabFrom(addrs[i%2])); resp.StatusCode != 302 {
+				t.Fatalf("%s start %d: %d", addrs[0], i, resp.StatusCode)
+			}
+		}
+		b := r.tabFrom(addrs[1])
+		resp, body := b.do("GET", "/signin?issuer=accounts", "")
+		if resp.StatusCode != 429 || b.jar["sb_login"] != nil || !strings.Contains(body, "Too many sign-ins from your address") {
+			t.Fatalf("%s over the cap: %d %s", addrs[0], resp.StatusCode, body)
+		}
+	}
+	// Another source still starts; the quiet path is capped too.
+	if resp := start(r.tabFrom("203.0.113.8:1")); resp.StatusCode != 302 {
+		t.Fatalf("other source: %d", resp.StatusCode)
+	}
+	if resp := start(r.tabFrom("[2001:db8:1:3::1]:443")); resp.StatusCode != 302 {
+		t.Fatalf("other /64: %d", resp.StatusCode)
+	}
+	r.clk.set(t0.Add(startWindow))
+	if resp := start(r.tabFrom("198.51.100.7:4002")); resp.StatusCode != 302 {
+		t.Fatalf("after the window: %d", resp.StatusCode)
+	}
+}
+
+// TestCrossSiteStartNeverEndsASession: a sign-in another site started (a
+// link to /signin?issuer=…) that comes back as another principal is
+// refused, and the browser's session is left as it was.
+func TestCrossSiteStartNeverEndsASession(t *testing.T) {
+	for _, site := range []string{"cross-site", "same-site", ""} {
+		r := newRig(t)
+		b := r.tab()
+		r.b.mu.Lock()
+		r.b.codes[strings.Repeat("K", 43)] = true
+		r.b.mu.Unlock()
+		b.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
+		old := b.jar["sb_session"].Value
+		resp, body := r.signInOIDCFrom(t, b, "/", site)
+		if resp.StatusCode != 403 || setCookieLine(resp, "sb_session") != "" || b.jar["sb_session"].Value != old || !strings.Contains(body, "Sign out first") {
+			t.Fatalf("%q: %d %q %s", site, resp.StatusCode, setCookieLine(resp, "sb_session"), body)
+		}
+		r.b.mu.Lock()
+		deleted, live := len(r.b.deleted), r.b.sessions[old]
+		r.b.mu.Unlock()
+		if deleted != 0 || live != "kay" {
+			t.Fatalf("%q: %d deletes, live as %q", site, deleted, live)
+		}
+		if resp, _ := b.do("GET", "/k/b1", ""); resp.StatusCode != 404 {
+			t.Fatalf("%q: session after: %d", site, resp.StatusCode)
+		}
 	}
 }

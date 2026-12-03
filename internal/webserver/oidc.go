@@ -98,12 +98,15 @@ func (s *Server) issuer(ctx context.Context, name string) (webproto.ConfigIssuer
 
 // redirectURI is where issuers send the browser back: http only on a
 // loopback address without TLS files, as bench web-login builds its link.
-func (s *Server) redirectURI() string {
+func (s *Server) redirectURI() string { return s.origin() + "/callback" }
+
+// origin is this server's origin as browsers see it at web_address.
+func (s *Server) origin() string {
 	scheme := "https"
 	if s.tls == nil && s.address.Addr().IsLoopback() {
 		scheme = "http"
 	}
-	return scheme + "://" + s.address.String() + "/callback"
+	return scheme + "://" + s.address.String()
 }
 
 // authorizeURL is the authorization request: code flow, PKCE S256, the
