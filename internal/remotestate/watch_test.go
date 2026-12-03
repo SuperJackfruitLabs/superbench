@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -411,5 +412,61 @@ func TestWatcherSessionStartedNamesWho(t *testing.T) {
 	}
 	if _, err := f.m.SessionStarted(a, remoteschema.SessionRecord{Serial: 7, Kind: "shell"}); !errors.Is(err, ErrRevoked) {
 		t.Fatal("a removed grant started a session row", err)
+	}
+}
+
+// A web session's content scope is a watch scope with serial 0 that names
+// the session; FenceWebSession fences only that session's scopes, and a
+// grant change still fences it as any watcher's.
+func TestOpenWebWatchAndFenceWebSession(t *testing.T) {
+	f := newFixture(t)
+	watching(t, f)
+	g := f.add(t, operator, "alice", "", "card", time.Time{})
+	id := f.record(t).Workspace.ID
+	admit := func() Admission {
+		t.Helper()
+		a, err := f.m.Admit(f.watch(t, operator, "alice").Claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if _, err := f.m.OpenWebWatch(admit(), ""); !errors.Is(err, ErrConflict) || len(f.scopes.log()) != 0 {
+		t.Fatal("a web scope without a session", err, f.scopes.log())
+	}
+	web, err := f.m.OpenWebWatch(admit(), "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.m.OpenWebWatch(admit(), "session-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssh := f.opened(t, "alice", 4)
+	want := remoteschema.WatchScope{ID: web.Execution.ID, Key: "card", BenchID: id, GrantID: g.ID, Principal: "alice", Serial: 0, Root: f.m.root(), BootID: "test-boot", HostID: "test-host", CreatedAt: f.m.now(), WebSession: "session-1"}
+	rows := f.watchScopes(t, id)
+	if len(rows) != 3 || rows[0] != want && rows[1] != want && rows[2] != want || web.Execution.Kind != KindWatch || web.Access != "read" {
+		t.Fatal("web scope rows", rows)
+	}
+	if err := f.m.FenceWebSession("session-1"); err != nil {
+		t.Fatal(err)
+	}
+	left := map[string]bool{}
+	for _, r := range f.watchScopes(t, "") {
+		left[r.ID] = true
+	}
+	if len(left) != 2 || !left[other.Execution.ID] || !left[ssh.Execution.ID] || !slices.Contains(f.scopes.log(), "fence:"+web.Execution.ID) {
+		t.Fatal("fence one web session", left, f.scopes.log())
+	}
+	if err := f.m.FenceWebSession("unknown"); err != nil || len(f.watchScopes(t, "")) != 2 {
+		t.Fatal("fence an unknown session", err)
+	}
+	// Removing the grant refuses a new web scope, as it does a watcher's.
+	a := admit()
+	if _, err := f.m.RemoveGrant(operator, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.OpenWebWatch(a, "session-3"); !errors.Is(err, ErrRevoked) {
+		t.Fatal("web scope after the grant was removed", err)
 	}
 }

@@ -51,11 +51,13 @@ func Code(err error) string {
 
 // Viewer is the principal behind a web session with the grants it holds now.
 // HostWide is the caller's statement that the session may see host totals;
-// the host operation still needs a current operator-made host grant.
+// the host operation still needs a current operator-made host grant. Session
+// names the web session: content reads run in its own watch scope per bench.
 type Viewer struct {
 	Principal string
 	Grants    []remotegrant.Grant
 	HostWide  bool
+	Session   string
 }
 
 // ContentReader serves the content operations for a bench the viewer's
