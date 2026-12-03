@@ -6,6 +6,16 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: every bench now has an event log, and `bench events [--limit N] [--before ID] <key>` reads
+  it, newest first: created, setup completed, ready, leased, released, checkpoints, archive,
+  reclaim and reap, and archive refusals (identical consecutive refusals fold into one row). No
+  lease token or file content is recorded. A bench keeps at most 10 000 events.
+- State schema 33 (the bench event log). Activated hosts must run `bench migrate` as the service
+  account, with the unit stopped, before the first start after upgrading; an activated benchd never
+  migrates and refuses schema 32. Each existing bench gets one `history_started` event. To go back
+  to the previous release, the pilot installation guide gives the lossless downgrade SQL: only the
+  event history is lost.
+
 ## v0.0.8 — 2026-12-02
 
 - Fixed: a workspace finished by `bench workspace continue-initialization` kept its repair marker,

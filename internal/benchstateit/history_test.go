@@ -256,3 +256,44 @@ func TestSchema32ReadsBeforeMigration(t *testing.T) {
 		t.Fatal("read created event tables", tables, err)
 	}
 }
+
+// The documented downgrade (docs/pilot-installation.md, Rollback across
+// schema 33) keeps every bench change and loses only the history.
+func TestDowngradeFrom33KeepsBenchChanges(t *testing.T) {
+	db := schema(t, 32, registered("card"))
+	if err := migrateForTest(db, t.TempDir(), nil); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := update(db, func(rows Database, _ *sql.Tx) error {
+		rows["card"].Lease = &model.Lease{ID: strings.Repeat("1", 32), Generation: 1, Token: strings.Repeat("a", 32), Holder: "worker"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TABLE bench_events; DROP TABLE bench_event_trims; PRAGMA user_version=32;"); err != nil {
+		t.Fatal(err)
+	}
+	assertVersion(t, db, 32)
+	state := t.TempDir()
+	rows, err := LoadKinds(db, state)
+	if err != nil || rows["card"] == nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
+		t.Fatal("change lost by the downgrade", rows, err)
+	}
+	if rows, err = Load(db); err != nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
+		t.Fatal("Load lost the change", rows, err)
+	}
+	if err = migrateForTest(db, state, nil); err != nil {
+		t.Fatal("migrating again", err)
+	}
+	assertVersion(t, db, 33)
+	if got := eventKinds(t, db, "card"); strings.Join(got, ",") != "history_started" {
+		t.Fatal(got)
+	}
+	if rows, err = Load(db); err != nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
+		t.Fatal("change lost by the re-migration", rows, err)
+	}
+}
