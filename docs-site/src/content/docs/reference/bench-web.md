@@ -60,7 +60,7 @@ also refuses a relay uid of `0`, its own uid, or one that is an operator or read
 | Key | Meaning |
 | --- | --- |
 | `web` | Turns web on. Requires `remote_access`, `remote_watchers`, and `remote_keys` or `remote_oidc`, plus `web_address`. |
-| `web_address` | The `ip:port` `bench-web` binds: a specific address, never a wildcard, different from the remote listeners' addresses. A loopback address may serve plain HTTP; any other address needs both TLS files. A public address also needs `remote_access_public`. |
+| `web_address` | The `ip:port` `bench-web` binds: a specific address, never a wildcard, different from the remote listeners' addresses. A loopback address may serve plain HTTP; any other address needs `web_public_url` and either both TLS files or `web_acme`. A public address also needs `remote_access_public`. |
 | `web_tls_cert` | Absolute path to the certificate chain (PEM). Set together with `web_tls_key`. |
 | `web_tls_key` | Absolute path to the private key (PEM). Set together with `web_tls_cert`. |
 | `web_public_url` | The address browsers use: `https://<hostname>` or `https://<hostname>:<port>`, a lower-case DNS name (never an IP address) with no path, query or fragment. Required whenever `web_address` is off loopback. It is the origin of the sign-in return address (`<web_public_url>/callback`), the same-origin checks and the link `bench web-login` prints. |
@@ -91,7 +91,7 @@ and the account key are kept in `/var/lib/superbench-web/acme`. Allow inbound 44
 ```json
 "web": true,
 "web_address": "<public address>:443",
-"web_public_url": "https://bench-1.example.org",
+"web_public_url": "https://bench.example.org",
 "web_acme": true,
 "web_acme_email": "ops@example.org"
 ```
@@ -111,6 +111,16 @@ for a listed key; it is accepted only when the viewer's address (after the proxy
 loopback, private (RFC 1918 or unique local), link-local or tailnet (`100.64/10`). From any other
 address `/key-login` shows the sign-in page with the issuers alone, and that page leaves out the
 key-login hint. Viewers on public addresses sign in with an issuer.
+
+**What each setup trusts.** In proxy mode the loopback port must be reachable by the proxy alone:
+any local process can connect to it and claim any `X-Forwarded-For` address (a key code is still
+required to sign in with a key link). A port forward or load balancer that rewrites source
+addresses makes every viewer appear to come from its own private address, so key links are
+allowed for all of them and they share one sign-in cap. On a public hostname with its own certificate, tailnet
+viewers arrive from public addresses, so key links refuse them unless split DNS gives them a
+private route to the host. Turning `web_acme` on accepts Let's Encrypt's subscriber agreement.
+The session cookie is `Secure`, so Safari keeps no session over plain `http://` on a loopback
+address: for local use, use https or another browser.
 
 ## The TLS files
 

@@ -542,7 +542,9 @@ sudo -u superbench /usr/local/bin/bench migrate \
 # {"migration":"complete"}
 ```
 
-5. Start the unit: `systemctl start superbench.service`.
+5. Start the unit: `systemctl start superbench.service`. If web is on, start it again too:
+   `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
+   `superbench.service` in step 1 stopped it as well).
 
 The step is additive (it adds the grant and watch scope tables, and the mode, access, grant and principal
 columns on the certificate and session audit tables) and opens no socket. Workspace labels live in
@@ -621,7 +623,9 @@ sudo -u superbench /usr/local/bin/bench migrate \
 # {"migration":"complete"}
 ```
 
-5. Start the unit: `systemctl start superbench.service`.
+5. Start the unit: `systemctl start superbench.service`. If web is on, start it again too:
+   `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
+   `superbench.service` in step 1 stopped it as well).
 
 The step is additive (a web session table, one watch-scope column, and the session table rebuilt
 to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
@@ -644,8 +648,10 @@ sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
 The downgrade is lossless for every bench change; only the web session audit rows are lost. The
 rebuilt session table, which also allows `attach`, stays. Then reinstall the v0.0.9 executables as
 under **Rollback** above and start the unit. The rollback keeps this revision's `bench-web`, its
-unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9 ignores all four, and a
-later roll forward finds them in place. To go on to v0.0.8, follow **Rollback across schema 33**
+unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's benchd ignores all four,
+and a later roll forward finds them in place. v0.0.9's `install.py`, however, refuses
+`BENCHD_WEB_RELAY_UID` in `benchd.env` as an unknown setting: before rerunning the v0.0.9
+installer, remove that line (a later roll forward writes it again). To go on to v0.0.8, follow **Rollback across schema 33**
 above as well.
 
 ### Indexed storage
@@ -1262,8 +1268,8 @@ started, with `web` off `bench-web` logs `web is off` and exits 0.
 
 - **Private network or tailnet, your own certificate.** `web_address` is the private or tailnet
   address, with `web_tls_cert` and `web_tls_key` for the name in `web_public_url`.
-- **Public hostname, its own certificate (fleet default).** Point an `A`/`AAAA` record at the host
-  (fleet hosts use names under `hosts.superbench.dev`), allow inbound 443, and set `web_acme` with
+- **Public hostname, its own certificate.** Point an `A`/`AAAA` record at the host (for example
+  `<host>.example.org`), allow inbound 443, and set `web_acme` with
   `web_address` on port 443. `bench-web` gets a Let's Encrypt certificate for that one name through
   the TLS-ALPN-01 challenge on port 443 (no port 80 listener) and keeps it in
   `/var/lib/superbench-web/acme`. No TLS files. A public `web_address` also needs
@@ -1300,7 +1306,7 @@ viewers on public addresses sign in with an issuer.
    ```json
    "web": true,
    "web_address": "100.64.0.7:8443",
-   "web_public_url": "https://bench-1.example.org:8443",
+   "web_public_url": "https://bench.example.org:8443",
    "web_tls_cert": "/etc/superbench/web/tls.crt",
    "web_tls_key": "/etc/superbench/web/tls.key"
    ```
@@ -1310,13 +1316,13 @@ viewers on public addresses sign in with an issuer.
    ```json
    "web": true,
    "web_address": "203.0.113.5:443",
-   "web_public_url": "https://b1.hosts.superbench.dev",
+   "web_public_url": "https://<host>.example.org",
    "web_acme": true,
    "web_acme_email": "ops@example.org"
    ```
 
    Behind a proxy: `"web_address": "127.0.0.1:8080"` and `"web_public_url":
-   "https://bench-1.example.org"`.
+   "https://bench.example.org"`.
 
    Then set the `web` block of `/etc/superbench/remote-policy.json` and, for OIDC sign-in, each
    issuer's `web_client_id`, `authorization_endpoint` and `token_endpoint`.
