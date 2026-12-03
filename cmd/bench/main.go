@@ -48,7 +48,9 @@ func run(args []string) error {
 		return mirrorclonescli.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "web-login" {
-		return remotecli.Run(context.Background(), "web-login", args[1:], os.Stdout, os.Stderr)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return remotecli.Run(ctx, "web-login", args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "workspace" {
 		return workspaceCLI(args[1:], os.Stdout, os.Stderr)

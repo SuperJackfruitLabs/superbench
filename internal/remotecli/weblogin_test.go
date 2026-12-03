@@ -86,8 +86,9 @@ func TestWebLoginCLIRefusals(t *testing.T) {
 		"extra-arg":      {"--door", "h:22", "--identity", id, "--known-hosts", kh, "card"},
 	} {
 		var stdout, stderr bytes.Buffer
-		if err := Run(context.Background(), "web-login", args, &stdout, &stderr); err == nil {
-			t.Errorf("%s: accepted", name)
+		err := Run(context.Background(), "web-login", args, &stdout, &stderr)
+		if err == nil || name != "no-port" && !strings.HasPrefix(err.Error(), "usage: bench web-login") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if _, err := os.Stat(argv); !os.IsNotExist(err) {

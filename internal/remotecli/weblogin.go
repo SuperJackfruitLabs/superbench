@@ -30,20 +30,17 @@ func webLogin(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	f.SetOutput(stderr)
 	door := f.String("door", "", "the SSH door at HOST:PORT (required)")
 	identity := f.String("identity", "", "the listed key's private key file (required)")
-	knownHosts := f.String("known-hosts", "", "known_hosts file naming the door's host key (required)")
+	knownHosts := f.String("known-hosts", "", "known_hosts file naming the door's host key (required: ssh checks it)")
 	open := f.Bool("open", false, "open the link in the browser")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if *door == "" || f.NArg() != 0 {
+	if *door == "" || *identity == "" || *knownHosts == "" || f.NArg() != 0 {
 		return errors.New("usage: bench web-login --door HOST:PORT --identity FILE --known-hosts FILE [--open]")
 	}
 	host, port, err := doorAddress(*door)
 	if err != nil {
 		return errors.New("--door must be HOST:PORT")
-	}
-	if *knownHosts == "" {
-		return errors.New("--known-hosts is required: ssh must check the door's host key")
 	}
 	if err := checkPrivateKey(*identity); err != nil {
 		return err
