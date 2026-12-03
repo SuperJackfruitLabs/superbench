@@ -1,4 +1,4 @@
-package main
+package mirrorclonescli
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ func TestMirrorCloneCLIRejectsNonlocalOrInvalidInputBeforeStateEffects(t *testin
 			state := filepath.Join(root, "state")
 			args := append([]string{tail[0], "--state", state, "--data", filepath.Join(root, "data")}, tail[1:]...)
 			var out, diag bytes.Buffer
-			if e := mirrorClonesContext(context.Background(), args, &out, &diag); e == nil {
+			if e := Run(context.Background(), args, &out, &diag); e == nil {
 				t.Fatal("invalid input accepted")
 			}
 			if _, e := os.Lstat(state); !os.IsNotExist(e) {
@@ -71,7 +71,7 @@ func TestMirrorCloneCLIReportsControlFailureWithoutDeletingApprovedData(t *testi
 		t.Fatal(e)
 	}
 	var out, diag bytes.Buffer
-	e = mirrorClonesContext(context.Background(), []string{"collect", "--state", state, "--data", data, "--plan", path, "--approve", plan.Digest, p.ID}, &out, &diag)
+	e = Run(context.Background(), []string{"collect", "--state", state, "--data", data, "--plan", path, "--approve", plan.Digest, p.ID}, &out, &diag)
 	if e == nil {
 		t.Fatal("unavailable managed control reported success", out.String())
 	}

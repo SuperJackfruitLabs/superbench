@@ -1,7 +1,8 @@
-package benchstate
+package benchstateit
 
 import (
 	"errors"
+	. "forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"strings"

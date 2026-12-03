@@ -1,7 +1,8 @@
-package benchstate
+package benchstateit
 
 import (
 	"database/sql"
+	. "forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"testing"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"

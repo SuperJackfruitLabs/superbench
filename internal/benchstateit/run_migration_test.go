@@ -1,6 +1,7 @@
-package benchstate
+package benchstateit
 
 import (
+	. "forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"strconv"
 	"strings"
 	"testing"

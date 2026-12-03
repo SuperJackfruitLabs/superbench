@@ -1,4 +1,4 @@
-package main
+package mirrorclonescli
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"syscall"
 
@@ -18,13 +17,8 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/mirrorstage"
 )
 
-func mirrorClonesCLI(args []string, stdout, stderr io.Writer) error {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	return mirrorClonesContext(ctx, args, stdout, stderr)
-}
-
-func mirrorClonesContext(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+// Run executes one mirror-clones operation; the caller owns signal handling.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("usage: bench mirror-clones <inspect|collect|inspect-root-removal|reconcile-root-removal|forget> [flags] clone-id; flags precede id")
 	}
@@ -115,7 +109,7 @@ func mirrorClonesContext(ctx context.Context, args []string, stdout, stderr io.W
 	if op == "reconcile-root-removal" {
 		limit = mirrorstage.MaxRootRemovalReview
 	}
-	raw, e := workspaceReadFile(*path, limit)
+	raw, e := readFile(*path, limit)
 	if e != nil {
 		return e
 	}
@@ -143,4 +137,27 @@ func mirrorClonesContext(ctx context.Context, args []string, stdout, stderr io.W
 		return e
 	}
 	return json.NewEncoder(stdout).Encode(result)
+}
+
+func readFile(path string, limit int) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > int64(limit) {
+		return nil, errors.New("workspace input must be a bounded regular file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > limit {
+		return nil, errors.New("workspace input exceeds limit")
+	}
+	return raw, nil
 }

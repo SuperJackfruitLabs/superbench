@@ -1,8 +1,9 @@
-package benchstate
+package benchstateit
 
 import (
 	"database/sql"
 	"encoding/json"
+	. "forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
 	"os"
 	"path/filepath"
 	"strconv"

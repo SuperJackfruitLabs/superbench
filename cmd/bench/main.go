@@ -10,6 +10,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/buildinfo"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/maintenance"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/mirrorclonescli"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocol"
 	"os"
 	"os/signal"
@@ -41,7 +42,9 @@ func run(args []string) error {
 		return handoffCLI(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "mirror-clones" {
-		return mirrorClonesCLI(args[1:], os.Stdout, os.Stderr)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return mirrorclonescli.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "workspace" {
 		return workspaceCLI(args[1:], os.Stdout, os.Stderr)
