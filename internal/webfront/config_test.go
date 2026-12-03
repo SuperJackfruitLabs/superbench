@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -66,6 +67,26 @@ func TestParseValid(t *testing.T) {
 	}
 }
 
+func TestIssuerNameBoundary(t *testing.T) {
+	key := keyFile(t)
+	n32 := "a" + strings.Repeat("b", 31)
+	if _, err := webfront.Parse([]byte(config(key, `"name":"main"`, `"name":"`+n32+`"`, `"other"`, `"`+n32+`"`))); err != nil {
+		t.Fatalf("32-character issuer names: %v", err)
+	}
+}
+
+// The issuer-name rule is the hosts' (remotepolicy's namePattern).
+func TestIssuerNameParity(t *testing.T) {
+	src, err := os.ReadFile("../remotepolicy/policy.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile("namePattern = regexp.MustCompile\\(`([^`]+)`\\)").FindSubmatch(src)
+	if m == nil || string(m[1]) != webfront.IssuerNamePattern {
+		t.Fatalf("remotepolicy namePattern %q, webfront %q", m, webfront.IssuerNamePattern)
+	}
+}
+
 func TestParseRefusals(t *testing.T) {
 	key := keyFile(t)
 	many := `"hosts":[`
@@ -99,7 +120,11 @@ func TestParseRefusals(t *testing.T) {
 		{"listen port 0", config(key, `"127.0.0.1:8080"`, `"127.0.0.1:0"`), "listen must be a loopback"},
 		{"listen name", config(key, `"127.0.0.1:8080"`, `"localhost:8080"`), "listen must be a loopback"},
 		{"issuer missing", `{"workspace":"acme","public_url":"https://bench.example.com","listen":"127.0.0.1:8080","relay_key":"` + key + `","hosts":[]}`, "workspace config: issuer is required"},
-		{"issuer name", config(key, `"name":"main"`, `"name":"Main"`), "workspace config: issuer.name must be 1 to 40 characters of a-z, 0-9 and '-'"},
+		{"issuer name", config(key, `"name":"main"`, `"name":"Main"`), "workspace config: issuer.name must be 1 to 32 characters of a-z, 0-9 and '-', starting with a letter"},
+		{"issuer name digit first", config(key, `"name":"main"`, `"name":"1main"`), "issuer.name must be 1 to 32"},
+		{"issuer name 33", config(key, `"name":"main"`, `"name":"a`+strings.Repeat("b", 32)+`"`), "issuer.name must be 1 to 32"},
+		{"issuer_name digit first", config(key, `"other"`, `"1other"`), "host beta: issuer_name must be 1 to 32"},
+		{"issuer_name 33", config(key, `"other"`, `"a`+strings.Repeat("b", 32)+`"`), "host beta: issuer_name must be 1 to 32"},
 		{"client id empty", config(key, `"client-1"`, `""`), "workspace config: issuer.client_id must be 1 to 256 printable characters"},
 		{"issuer http", config(key, `"issuer":"https://id.example.com"`, `"issuer":"http://id.example.com"`), "workspace config: issuer.issuer must be an https URL without credentials or fragment"},
 		{"authorization http", config(key, `"https://id.example.com/authorize"`, `"http://id.example.com/authorize"`), "workspace config: issuer.authorization_endpoint must be an https URL without credentials or fragment"},
@@ -120,7 +145,7 @@ func TestParseRefusals(t *testing.T) {
 		{"pin padded", config(key, pin, pin[:len(pin)-1]+"="), "host alpha: host_key must be a SHA256:"},
 		{"pin empty", config(key, `"host_key":"`+pin+`"`, `"host_key":""`), "host alpha: host_key must be a SHA256:"},
 		{"pin newline", config(key, pin, pin+`\n`), "host alpha: host_key must be a SHA256:"},
-		{"issuer name bad", config(key, `"other"`, `"Other!"`), "workspace config: host beta: issuer_name must be 1 to 40 characters of a-z, 0-9 and '-'"},
+		{"issuer name bad", config(key, `"other"`, `"Other!"`), "workspace config: host beta: issuer_name must be 1 to 32 characters of a-z, 0-9 and '-', starting with a letter"},
 	} {
 		_, err := webfront.Parse([]byte(tc.text))
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !errors.Is(err, webfront.ErrConfig) {

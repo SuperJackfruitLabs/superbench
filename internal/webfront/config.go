@@ -25,6 +25,9 @@ import (
 // FixedPath is the config file whose presence selects workspace mode.
 const FixedPath = "/etc/superbench-web/workspace.json"
 
+// IssuerNamePattern is remotepolicy's namePattern.
+const IssuerNamePattern = `^[a-z][a-z0-9-]{0,31}$`
+
 // Group is the group that may read FixedPath.
 const Group = "superbench-web"
 
@@ -37,8 +40,11 @@ var ErrConfig = errors.New("workspace config")
 
 var (
 	workspaceName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	hostName      = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
-	hostKeyPin    = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+	// issuerName is remotepolicy's namePattern, the hosts' rule for issuer
+	// names (a parity test holds the two equal).
+	issuerName = regexp.MustCompile(IssuerNamePattern)
+	hostName   = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	hostKeyPin = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 )
 
 // Issuer is the one OpenID provider the front signs viewers in with.
@@ -185,8 +191,8 @@ func issuer(r *rawIssuer) (Issuer, error) {
 	if r == nil {
 		return Issuer{}, refuse("issuer is required")
 	}
-	if !hostName.MatchString(r.Name) {
-		return Issuer{}, refuse("issuer.name must be 1 to 40 characters of a-z, 0-9 and '-'")
+	if !issuerName.MatchString(r.Name) {
+		return Issuer{}, refuse("issuer.name must be 1 to 32 characters of a-z, 0-9 and '-', starting with a letter")
 	}
 	if r.ClientID == "" || len(r.ClientID) > 256 || !printable(r.ClientID) {
 		return Issuer{}, refuse("issuer.client_id must be 1 to 256 printable characters")
@@ -226,8 +232,8 @@ func hosts(in []rawHost, defaultIssuer string) ([]Host, error) {
 		name := h.IssuerName
 		if name == "" {
 			name = defaultIssuer
-		} else if !hostName.MatchString(name) {
-			return nil, refuse("host %s: issuer_name must be 1 to 40 characters of a-z, 0-9 and '-'", h.Name)
+		} else if !issuerName.MatchString(name) {
+			return nil, refuse("host %s: issuer_name must be 1 to 32 characters of a-z, 0-9 and '-', starting with a letter", h.Name)
 		}
 		out = append(out, Host{webdoor.Host{Name: h.Name, Door: h.Door, HostKey: h.HostKey}, name})
 	}

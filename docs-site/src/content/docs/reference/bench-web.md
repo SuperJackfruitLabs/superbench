@@ -173,9 +173,9 @@ exits 1; nothing is served.
 | `workspace` | The workspace's name: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter. It is the name the front's relay key is known by on each host. |
 | `public_url` | The address browsers use, exactly as `web_public_url`: `https://<hostname>` or `https://<hostname>:<port>`, a lower-case DNS name with no path, query or fragment. |
 | `listen` | The `ip:port` the front binds: a loopback address with a nonzero port. It serves plain HTTP behind a tunnel or proxy, and proxy mode is always on. |
-| `issuer` | The one OpenID provider viewers sign in with: `name` (1 to 40 characters of `a-z`, `0-9`, `-`), `issuer`, `authorization_endpoint` and `token_endpoint` (`https` URLs without credentials or fragment) and `client_id`. |
+| `issuer` | The one OpenID provider viewers sign in with: `name` (1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter, as on the hosts), `issuer`, `authorization_endpoint` and `token_endpoint` (`https` URLs without credentials or fragment) and `client_id`. |
 | `relay_key` | An absolute path to an unencrypted ed25519 private key, mode exactly 0600 and owned by the user running `bench-web`. The front's keypair for the hosts' relay doors; never logged. |
-| `hosts` | 1 to 64 hosts, each with a unique `name` (1 to 40 characters of `a-z`, `0-9`, `-`), the host's relay `door` (`ip:port`), its pinned `host_key` (`SHA256:` and 43 base64 characters, as `ssh-keygen -lf` prints) and an optional `issuer_name`, the name the host knows the issuer by (default `issuer.name`). |
+| `hosts` | 1 to 64 hosts, each with a unique `name` (1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter, as on the hosts), the host's relay `door` (`ip:port`), its pinned `host_key` (`SHA256:` and 43 base64 characters, as `ssh-keygen -lf` prints) and an optional `issuer_name`, the name the host knows the issuer by, with the same rule as `issuer.name` (default `issuer.name`). |
 
 Host keys are pinned: a host presenting any other key is refused before the front sends it a
 request or a token, and the key is never trusted on first use.
