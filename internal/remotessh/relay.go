@@ -25,9 +25,10 @@ type Relay interface {
 type relayIdentityKey struct{}
 
 // relayKey authenticates a relay key on the credential user, or reports
-// that the key is no relay's.
+// that the key is no relay's. The public listener never takes one, whatever
+// its Relay holds.
 func (c Config) relayKey(fingerprint string) (*ssh.Permissions, bool) {
-	if c.Relay == nil {
+	if c.Relay == nil || c.Public {
 		return nil, false
 	}
 	r, ok := c.Relay.Lookup(fingerprint)

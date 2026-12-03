@@ -109,7 +109,7 @@ func TestServeRelayMatchesSocket(t *testing.T) {
 		}
 	}
 
-	// carol and bob (no grant) sign in on each path.
+	// carol and dave (no grant) sign in on each path.
 	var logged bytes.Buffer
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&logged)
@@ -124,12 +124,8 @@ func TestServeRelayMatchesSocket(t *testing.T) {
 	if rows := f.audit(t); len(rows) != 2 || rows[1].Via != "socket" {
 		t.Fatalf("audit %+v", rows)
 	}
-	bobS := f.keySession(t, "bob", nil)
-	code, err := f.h.sessions.MintKeyCode("bob", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bobR := f.relaySession(t, "front", keyBody(code), "203.0.113.9")
+	daveS := f.session(t, oidcBody(f.token("dave", nonce), nonce))
+	daveR := f.relaySession(t, "front", oidcBody(f.token("dave", nonce), nonce), "203.0.113.9")
 
 	other := strings.Repeat("0", 32)
 	if other == f.benchID {
@@ -141,13 +137,13 @@ func TestServeRelayMatchesSocket(t *testing.T) {
 	}
 	var notFound []string
 	missing := observeBody(`"operation":"now","key":"card","bench_id":"` + other + `"`)
-	// bob's grants do not cover card; the other two benches do not exist.
+	// dave's grants do not cover card; the other two benches do not exist.
 	for _, c := range []struct {
 		body              string
 		onSocket, onRelay string
 	}{
-		{granted, bobS.Session, bobR.Session},
-		{missing, bobS.Session, bobR.Session},
+		{granted, daveS.Session, daveR.Session},
+		{missing, daveS.Session, daveR.Session},
 		{missing, carolS.Session, carolR.Session},
 		{observeBody(`"operation":"now","key":"nope","bench_id":"` + f.benchID + `"`), carolS.Session, carolR.Session},
 	} {
@@ -320,5 +316,27 @@ func TestOpenerTablesBounded(t *testing.T) {
 	}
 	if status := f.signInFrom(t, from, oidcBody(f.token("carol", nonce), nonce)); status != 503 {
 		t.Fatal("the socket's table was dropped", status)
+	}
+}
+
+// A workspace front signs in with the issuer only: a key code it relays is
+// refused before it is redeemed, with the reply an unusable code gets, so the
+// code still signs in on the socket afterwards.
+func TestRelayKeyLoginRefusedUnspent(t *testing.T) {
+	f := newFixture(t)
+	_, unusable := f.relayCall(t, "POST", "/v2/web/sessions", keyBody(strings.Repeat("A", 43)), webproto.HeaderSource, "203.0.113.9")
+	code, err := f.h.sessions.MintKeyCode("bob", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, raw := f.relayCall(t, "POST", "/v2/web/sessions", keyBody(code), webproto.HeaderSource, "203.0.113.9")
+	if status != 401 || !bytes.Equal(raw, unusable) {
+		t.Fatal("relay key sign-in", status, string(raw))
+	}
+	if rows := f.audit(t); len(rows) != 0 {
+		t.Fatalf("audit %+v", rows)
+	}
+	if s := f.session(t, keyBody(code)); s.Principal != "bob" {
+		t.Fatal("code spent by the front", s.Principal)
 	}
 }

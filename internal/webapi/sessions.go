@@ -64,9 +64,14 @@ func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, via string, adm
 	}
 	var id identity
 	code := ""
-	if req.OIDC != nil {
+	switch {
+	case req.OIDC != nil:
 		id, code = h.oidc(r.Context(), m, *req.OIDC)
-	} else {
+	case via != viaSocket:
+		// A workspace front signs in with the issuer only. Its key code is
+		// refused unredeemed, with the reply an unusable code gets.
+		code = webproto.CodeInvalidToken
+	default:
 		id, code = h.keyLogin(m, req.KeyLogin.Code)
 	}
 	if code == webproto.CodeInvalidToken {
@@ -308,7 +313,7 @@ func (h *Handler) track(m remotestate.Manager, s websession.Session, grants []re
 func (h *Handler) Sessions() []remoteproto.WebSession {
 	out := []remoteproto.WebSession{}
 	for _, s := range h.sessions.List() {
-		out = append(out, remoteproto.WebSession{Principal: s.Principal, Method: s.Method, Source: s.Source, StartedAt: webproto.Stamp(s.StartedAt)})
+		out = append(out, remoteproto.WebSession{Principal: s.Principal, Method: s.Method, Source: s.Source, Via: s.Via, StartedAt: webproto.Stamp(s.StartedAt)})
 	}
 	return out
 }
