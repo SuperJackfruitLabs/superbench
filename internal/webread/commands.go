@@ -25,7 +25,8 @@ import (
 // directory is the bench root; the first field is the member, whose checkout
 // is the directory of that name. git diff runs with --literal-pathspecs, so a
 // path is never a pattern or magic, and without external diff or textconv
-// helpers. git check-ignore refuses --literal-pathspecs and reads its stdin
+// helpers. Every git runs with core.fsmonitor=false: a member's own repo config
+// must not start a program in the viewer's scope. git check-ignore refuses --literal-pathspecs and reads its stdin
 // as pathspecs, so every name it is given starts with "./": no magic (":(…)",
 // ":!", ":/") can begin it.
 //
@@ -52,7 +53,7 @@ if [ -n "$p" ]; then
   nolink "$p"
   d=./$p
   ancestors() { local a= c IFS=/; for c in $1; do a=${a:+$a/}$c; printf './%s/\0' "$a"; done; }
-  ancestors "$p" | git -c core.quotePath=false check-ignore -q -z --stdin
+  ancestors "$p" | git -c core.fsmonitor=false -c core.quotePath=false check-ignore -q -z --stdin
   case $? in 0) exit 5;; 1) ;; *) exit 6;; esac
 fi
 [ -d "$d" ] || exit 4
@@ -60,7 +61,7 @@ find "$d" -mindepth 1 -maxdepth 1 -printf '%y %s %f\0' || exit 6
 printf '#\0'
 find "$d" -mindepth 1 -maxdepth 1 -type d -printf '%f\0' | while IFS= read -r -d '' n; do
   [ "${n,,}" = .git ] || printf './%s/\0' "${p:+$p/}$n"
-done | git -c core.quotePath=false check-ignore -z --stdin
+done | git -c core.fsmonitor=false -c core.quotePath=false check-ignore -z --stdin
 [ $? -le 1 ] || exit 6
 `
 
@@ -81,7 +82,7 @@ commit "$b"
 IFS= read -r -d '' h || exit 2
 set -- "$b"
 if [ -n "$h" ]; then commit "$h"; set -- "$b" "$h"; fi
-g() { git -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --no-textconv --no-color --no-renames "$@" --; }
+g() { git -c core.fsmonitor=false -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --no-textconv --no-color --no-renames "$@" --; }
 g --name-status -z "$@" | head -z -n 4002
 case ${PIPESTATUS[0]} in 0|141) ;; *) exit 6;; esac
 printf '#\0'
@@ -99,7 +100,7 @@ IFS= read -r -d '' h || exit 2
 IFS= read -r -d '' p || exit 2
 set -- "$b"
 if [ -n "$h" ]; then commit "$h"; set -- "$b" "$h"; else nolink "$p"; fi
-g() { git -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --no-textconv --no-color --no-renames "$@" -- "$p"; }
+g() { git -c core.fsmonitor=false -c core.quotePath=false --literal-pathspecs diff --no-ext-diff --no-textconv --no-color --no-renames "$@" -- "$p"; }
 g --name-only -z "$@" | { IFS= read -r -d '' a && [ "$a" = "$p" ] && ! IFS= read -r -d '' a; } || exit 4
 g -U3 "$@" || exit 6
 `

@@ -458,3 +458,30 @@ func TestDiffLimitsInGit(t *testing.T) {
 	}
 	p.unavailable(ask(webproto.OpFile, "api", "over"))
 }
+
+// A core.fsmonitor command in the member's own .git/config must never run in
+// the viewer's scope: every git the commands start turns it off.
+func TestRepoConfigFsmonitorNotRun(t *testing.T) {
+	p := newRepo(t)
+	p.write("dir/f", "v1\n")
+	base := p.commit()
+	p.write("dir/f", "v2\n")
+	marker := filepath.Join(t.TempDir(), "ran")
+	hook := filepath.Join(t.TempDir(), "hook.sh")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n: > "+marker+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	p.git("config", "core.fsmonitor", hook)
+	p.open(base, base)
+	if got := p.diff(webproto.CompareWorktreeBase, "dir/f"); got == nil {
+		t.Fatal("no diff")
+	}
+	if f := p.diff(webproto.CompareWorktreeBase, "").Files; f == nil || len(*f) == 0 {
+		t.Fatal("no changes listed")
+	}
+	p.tree("dir")
+	p.tree("")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("core.fsmonitor ran in the viewer's scope")
+	}
+}
