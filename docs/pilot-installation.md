@@ -942,6 +942,7 @@ the socket, and refuses a file that breaks one:
 | `remote_keys` | `remote_access` | The credential user is on the remote listener. The file is refused with `remote_keys requires remote_access`. |
 | `remote_oidc` | `remote_access` | OIDC runs on the remote listener. The file is refused with `remote_oidc requires remote_access`. |
 | `remote_access_public` | `remote_access` and `remote_public_address` | The public listener shares the fleet listener's CA and host key. The file is refused without `remote_access`, or without the address. The address is refused without `remote_access_public`, and when it equals `remote_fleet_address`. |
+| `web_relay` | `remote_access`, `remote_watchers`, `remote_keys` and `remote_oidc` | The workspace front's relay keys use the remote listener and need both sign-in sources. Each missing one is refused with `web_relay requires <switch>`. It needs no `web_address` or relay uid and may be on with or without `web`. |
 | `receipt_lookup`, `cancellation` | nothing | |
 
 So the registered launch, which needs all five, sets every switch to `true`, and

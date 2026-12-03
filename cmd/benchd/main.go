@@ -115,7 +115,8 @@ func run(args []string, load func() (activation.Switches, error), serve func(con
 
 // webRelay is the relay uid web needs: set, and neither an operator nor a
 // reader, nor root nor benchd's own uid, so the relay holds no authority of
-// its own. With web off it is unused and not checked beyond being a uid.
+// its own. With web off (even with web_relay on) it is unused and not checked
+// beyond being a uid: remote access ignores it unless web is on.
 func webRelay(text string, web bool, operators, readers map[uint32]bool) (uint32, error) {
 	if text == "" {
 		if web {

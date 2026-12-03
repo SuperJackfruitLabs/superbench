@@ -20,7 +20,7 @@ func TestParseAcceptsExplicitSwitchesAndDefaultsOmittedOnesToFalse(t *testing.T)
 	if err != nil || got != (Switches{}) || got.Any() {
 		t.Fatal(got, err)
 	}
-	if got.String() != "fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false remote_oidc=false remote_access_public=false remote_public_address=- web=false web_address=- web_tls_cert=- web_tls_key=- web_public_url=- web_acme=false web_acme_email=-" {
+	if got.String() != "fresh_payload=false finite_io=false receipt_lookup=false cancellation=false registration_observation=false fresh_reclaim_idle=0s remote_access=false remote_fleet_address=- remote_watchers=false remote_keys=false remote_oidc=false remote_access_public=false remote_public_address=- web_relay=false web=false web_address=- web_tls_cert=- web_tls_key=- web_public_url=- web_acme=false web_acme_email=-" {
 		t.Fatal(got.String())
 	}
 }

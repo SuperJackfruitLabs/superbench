@@ -22,6 +22,14 @@ func (s Switches) checkWeb() error {
 	addr := s.WebAddress
 	loopback := addr.Addr().Unmap().IsLoopback()
 	switch {
+	case s.WebRelay && !s.RemoteAccess:
+		return refuse("web_relay requires remote_access")
+	case s.WebRelay && !s.RemoteWatchers:
+		return refuse("web_relay requires remote_watchers")
+	case s.WebRelay && !s.RemoteKeys:
+		return refuse("web_relay requires remote_keys")
+	case s.WebRelay && !s.RemoteOIDC:
+		return refuse("web_relay requires remote_oidc")
 	case s.Web && !s.RemoteAccess:
 		return refuse("web requires remote_access")
 	case s.Web && !s.RemoteWatchers:

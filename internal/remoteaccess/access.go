@@ -74,7 +74,8 @@ type Access struct {
 	// process's life, so a reload keeps the replay set and the fetched keys.
 	verifier *remoteoidc.Verifier
 	jwks     *remoteoidc.Source
-	web      *webapi.Handler // nil unless web is on
+	web      *webapi.Handler // nil unless web or web_relay is on
+	webOn    bool            // web (the socket relay and its sign-in link) is on
 
 	mu        sync.Mutex
 	serving   bool
@@ -89,7 +90,8 @@ type Access struct {
 // policy, and refuses one that does not load or whose inline key set does not
 // parse; otherwise it opens no file, and never a key or socket. With
 // remote_oidc on it makes the token verifier, which fetches nothing yet. With
-// web on it builds the /v2/web/ routes for the relay uid alone.
+// web on it builds the /v2/web/ routes for the relay uid alone; with only
+// web_relay on it builds them for relay keys, and no socket uid is the relay.
 func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool, relay uint32) (*Access, error) {
 	switch {
 	case !s.RemoteAccess:
@@ -115,8 +117,9 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		a.jwks.Retain(a.policy)
 		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
 	}
-	if s.Web {
-		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
+	if s.Web || s.WebRelay {
+		a.webOn = s.Web
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
 	}
 	return a, nil
 }
@@ -380,7 +383,7 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 func (a *Access) handler() remoteapi.Handler {
 	h := remoteapi.Handler{Address: a.address.String(), PublicAddress: a.public, Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
 	h.Reload = readPolicy
-	if a.web != nil {
+	if a.webOn {
 		h.WebSessions, h.WebLogin = a.web.Sessions, a.web.WebLogin
 	}
 	if a.jwks != nil {

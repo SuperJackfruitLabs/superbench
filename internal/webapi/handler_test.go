@@ -700,3 +700,18 @@ func (r reloading) Keys(ctx context.Context, iss remotepolicy.Issuer, kid string
 	r.reload()
 	return r.keys.Keys(ctx, iss, kid)
 }
+
+// With web off and web_relay on there is no socket relay: not even the uid
+// the config names gets past the routes.
+func TestNoSocketRelayRefusesEveryUID(t *testing.T) {
+	h := New(Config{RelayUID: relay, NoSocketRelay: true})
+	for _, uid := range []uint32{relay, 0, stranger} {
+		for _, path := range []string{"/v2/web/sessions", "/v2/web/observe", "/v2/web/config"} {
+			w := httptest.NewRecorder()
+			h.Route(w, httptest.NewRequest("POST", path, strings.NewReader("{}")), uid, true, func(*http.Request) error { t.Fatal("admitted"); return nil })
+			if w.Code != 403 {
+				t.Fatal(uid, path, w.Code)
+			}
+		}
+	}
+}

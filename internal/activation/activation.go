@@ -74,6 +74,10 @@ type Switches struct {
 	// RemotePublicAddress is remote_public_address, the one public listener
 	// address. Zero (invalid) unless the file names it.
 	RemotePublicAddress netip.AddrPort
+	// WebRelay builds the web handler for relay keys alone, with no web
+	// address and no socket relay uid; it needs remote_access, remote_watchers,
+	// remote_keys and remote_oidc. It may be on with or without Web.
+	WebRelay bool
 	// Web turns on the web reader's read path; it needs remote_access,
 	// remote_watchers, a way to sign in (remote_keys or remote_oidc) and
 	// WebAddress. Zero WebAddress (invalid) unless the file names it.
@@ -93,7 +97,7 @@ type Switches struct {
 // Any reports whether at least one default-off path is enabled. The idle
 // grace is not a path: Check refuses it without fresh_payload.
 func (s Switches) Any() bool {
-	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC || s.RemotePublic || s.Web
+	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC || s.RemotePublic || s.Web || s.WebRelay
 }
 
 // ReclaimIdle is the effective idle grace of a released Fresh bench before the
@@ -111,10 +115,10 @@ func (s Switches) ReclaimIdle() time.Duration {
 }
 
 func (s Switches) String() string {
-	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s web=%t web_address=%s web_tls_cert=%s web_tls_key=%s web_public_url=%s web_acme=%t web_acme_email=%s",
+	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s web_relay=%t web=%t web_address=%s web_tls_cert=%s web_tls_key=%s web_public_url=%s web_acme=%t web_acme_email=%s",
 		s.FreshPayload, s.FiniteIO, s.ReceiptLookup, s.Cancellation, s.RegistrationObservation, s.ReclaimIdle(),
 		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC,
-		s.RemotePublic, fleetAddressText(s.RemotePublicAddress), s.Web, fleetAddressText(s.WebAddress),
+		s.RemotePublic, fleetAddressText(s.RemotePublicAddress), s.WebRelay, s.Web, fleetAddressText(s.WebAddress),
 		dash(s.WebTLSCert), dash(s.WebTLSKey), dash(s.WebPublicURL), s.WebACME, dash(s.WebACMEEmail))
 }
 
@@ -146,6 +150,8 @@ func (s *Switches) field(name string) *bool {
 		return &s.RemotePublic
 	case "web":
 		return &s.Web
+	case "web_relay":
+		return &s.WebRelay
 	case "web_acme":
 		return &s.WebACME
 	}
@@ -175,6 +181,8 @@ func (s *Switches) field(name string) *bool {
 //     web_tls_key or web_acme; a public one (neither loopback nor private)
 //     also needs remote_access_public. web_acme needs web_public_url, no TLS
 //     files and web_address off loopback on port 443.
+//   - web_relay needs remote_access, remote_watchers, remote_keys and
+//     remote_oidc; it needs no web_address and may be on with or without web.
 //   - finite_io and registration_observation act only on Fresh payload trees,
 //     so they need fresh_payload. So does fresh_reclaim_idle_hours, which only
 //     Fresh benches use, and it must be 0 or 1 to 8760 hours.

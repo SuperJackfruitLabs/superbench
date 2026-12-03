@@ -42,6 +42,9 @@ type Config struct {
 	Store bench.Store
 	// RelayUID is the only peer uid the routes answer.
 	RelayUID uint32
+	// NoSocketRelay (web off, web_relay on) makes the socket routes refuse
+	// every uid: RelayUID is ignored and nothing may act as the socket relay.
+	NoSocketRelay bool
 	// Verifier verifies web ID tokens; nil (remote_oidc off) refuses OIDC
 	// sign-ins.
 	Verifier *remoteoidc.Verifier
@@ -59,6 +62,7 @@ type Config struct {
 // stop, every relay call is unavailable.
 type Handler struct {
 	relay    uint32
+	noSocket bool // no uid is the socket relay
 	store    bench.Store
 	verifier *remoteoidc.Verifier
 	now      func() time.Time
@@ -84,7 +88,7 @@ func New(c Config) *Handler {
 		now = time.Now
 	}
 	clock := func() time.Time { return now().UTC() }
-	return &Handler{relay: c.RelayUID, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), sources: remotelimit.New(clock),
+	return &Handler{relay: c.RelayUID, noSocket: c.NoSocketRelay, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), sources: remotelimit.New(clock),
 		address: c.Address, tls: c.TLS, public: c.PublicURL, held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
 }
 
@@ -178,7 +182,7 @@ func (h *Handler) Route(w http.ResponseWriter, r *http.Request, uid uint32, peer
 		write(w, status, offBody[status])
 		return
 	}
-	if uid != h.relay {
+	if h.noSocket || uid != h.relay {
 		h.forbid(w, r)
 		return
 	}

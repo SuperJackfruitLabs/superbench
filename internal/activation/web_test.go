@@ -174,3 +174,46 @@ func TestPrivateAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestWebRelayRules(t *testing.T) {
+	base := func() Switches {
+		return Switches{FreshPayload: true, Cancellation: true, RemoteAccess: true, RemoteFleetAddress: netip.MustParseAddrPort("100.64.0.7:2222"),
+			RemoteWatchers: true, RemoteKeys: true, RemoteOIDC: true, WebRelay: true}
+	}
+	cases := []struct {
+		name string
+		edit func(*Switches)
+		want string
+	}{
+		{"valid", nil, ""},
+		{"with web", func(s *Switches) { s.Web, s.WebAddress = true, netip.MustParseAddrPort("127.0.0.1:8443") }, ""},
+		{"no remote_access", func(s *Switches) {
+			s.RemoteAccess, s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC = false, false, false, false
+			s.RemoteFleetAddress = netip.AddrPort{}
+		}, "web_relay requires remote_access"},
+		{"no watchers", func(s *Switches) { s.RemoteWatchers = false }, "web_relay requires remote_watchers"},
+		{"no keys", func(s *Switches) { s.RemoteKeys = false }, "web_relay requires remote_keys"},
+		{"no oidc", func(s *Switches) { s.RemoteOIDC = false }, "web_relay requires remote_oidc"},
+	}
+	for _, tc := range cases {
+		s := base()
+		if tc.edit != nil {
+			tc.edit(&s)
+		}
+		err := s.Check(okCheck, okCheck)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), ": "+tc.want)):
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	head := remoteHead + `,"remote_access":true,"remote_fleet_address":"100.64.0.7:2222","remote_watchers":true,"remote_keys":true,"remote_oidc":true`
+	s, err := Parse([]byte(head + `,"web_relay":true}`))
+	if err != nil || !s.WebRelay || !s.Any() || !strings.Contains(s.String(), " web_relay=true web=false ") {
+		t.Fatal(s, err)
+	}
+	if only, err := Parse([]byte(`{"version":"superbench.activation.v1","web_relay":true}`)); err != nil || !only.Any() {
+		t.Fatal(only, err)
+	}
+}
