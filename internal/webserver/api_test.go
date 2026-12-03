@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +25,10 @@ type observer struct {
 	benches map[string]string
 	refuse  map[string]string
 	broken  bool // replies off the contract
-	seen    []webproto.Observation
+	dead    bool // benchd no longer has the session: every call is forbidden
+	// pageSize > 0 splits the inventory into pages of that many items.
+	pageSize int
+	seen     []webproto.Observation
 }
 
 func snapshotFor(parts ...string) string {
@@ -49,7 +54,7 @@ func (o *observer) serve(w http.ResponseWriter, raw []byte, principal string) {
 		return
 	}
 	o.seen = append(o.seen, req)
-	if principal == "" {
+	if principal == "" || o.dead {
 		refuse(webproto.CodeForbidden)
 		return
 	}
@@ -69,11 +74,29 @@ func (o *observer) serve(w http.ResponseWriter, raw []byte, principal string) {
 				MemberNames: []string{"api"}, History: "retained", Host: webproto.HostRef{ID: "host-1", Label: "bench-host-01"}})
 		}
 		slices.SortFunc(items, func(a, b webproto.InventoryItem) int { return strings.Compare(a.Key, b.Key) })
-		ok(snapshotFor(principal, "inventory"), &webproto.InventoryResult{Items: items, Complete: true})
+		snap := snapshotFor(principal, "inventory")
+		if o.pageSize == 0 {
+			ok(snap, &webproto.InventoryResult{Items: items, Complete: true})
+			return
+		}
+		start := 0
+		if req.Cursor != "" {
+			if req.Snapshot != snap {
+				refuse(webproto.CodeStaleSnapshot)
+				return
+			}
+			start, _ = strconv.Atoi(strings.TrimPrefix(req.Cursor, "p"))
+		}
+		end := min(start+o.pageSize, len(items))
+		page := &webproto.InventoryResult{Items: items[start:end], Complete: end == len(items)}
+		if !page.Complete {
+			page.NextCursor = "p" + strconv.Itoa(end)
+		}
+		ok(snap, page)
 		return
 	}
 	if req.Operation == webproto.OpHost {
-		refuse(webproto.CodeForbidden)
+		refuse(webproto.CodeNotFound) // no host grant: benchd's not_found
 		return
 	}
 	if code := o.refuse[req.Key]; code != "" {
@@ -160,8 +183,9 @@ func TestLapsedGrantShowsNoAccess(t *testing.T) {
 }
 
 // TestNoAccessSameForMissingAndForbidden: a bench that does not exist, one
-// outside the grants and a malformed key give the same status and bytes,
-// for pages and for data calls.
+// outside the grants (benchd's not_found) and a malformed key give the same
+// status and bytes, for pages and for data calls. benchd's forbidden is a
+// dead session, not a bench: TestForbiddenMeansSignIn.
 func TestNoAccessSameForMissingAndForbidden(t *testing.T) {
 	o := &observer{benches: map[string]string{"b1": benchB1, "b2": strings.Repeat("2", 32), "b3": strings.Repeat("3", 32)},
 		refuse: map[string]string{"b2": webproto.CodeForbidden, "b3": webproto.CodeNotFound}}
@@ -183,8 +207,8 @@ func TestNoAccessSameForMissingAndForbidden(t *testing.T) {
 		}
 	}
 	compare("pages", []string{"/k/missing/changes", "/k/gone/timeline", "/k/-bad/changes", "/k/" + strings.Repeat("x", 81) + "/files"})
-	compare("api", []string{"/api/k/missing/now", "/api/k/b2/now", "/api/k/b3/now", "/api/k/-bad/now",
-		"/api/k/b2/timeline", "/api/k/missing/tree?member=api&path=&snapshot=" + strings.Repeat("a", 64)})
+	compare("api", []string{"/api/k/missing/now", "/api/k/b3/now", "/api/k/-bad/now",
+		"/api/k/b3/timeline", "/api/k/missing/tree?member=api&path=&snapshot=" + strings.Repeat("a", 64)})
 }
 
 // TestAPIRelaysOneObservation: each route sends exactly its observation,
@@ -223,7 +247,7 @@ func TestAPIRelaysOneObservation(t *testing.T) {
 			t.Errorf("%s:\n got %+v\nwant %+v", tc.target, got, tc.want)
 		}
 	}
-	// The host route is the viewer's: forbidden for one without a host grant.
+	// The host route is the viewer's: not_found for one without a host grant.
 	if resp, body := b.do("GET", "/api/host", ""); resp.StatusCode != 404 || !strings.Contains(body, `"principal":"ada"`) {
 		t.Fatalf("host: %d %s", resp.StatusCode, body)
 	}
@@ -300,5 +324,95 @@ func TestHashedFontsServed(t *testing.T) {
 		if hashedAsset.MatchString(name) != ok {
 			t.Errorf("%s: %v", name, !ok)
 		}
+	}
+}
+
+// TestForbiddenMeansSignIn (ruling R9): benchd's forbidden means the session
+// is not live there. The page goes to sign-in, the data call gets its reauth
+// reply, the cookie is cleared and the handle no longer admits anything.
+func TestForbiddenMeansSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		target, status, where string
+		refuseRead            bool
+	}{
+		{"/api/k/b1/now", "401", `{"reauth":"/signin?return=%2Fk%2Fb1"}`, true},  // the read is forbidden
+		{"/api/k/b1/now", "401", `{"reauth":"/signin?return=%2Fk%2Fb1"}`, false}, // the key's inventory is
+		{"/api/benches", "401", `{"reauth":"/signin?return=%2F"}`, false},
+		{"/k/b1/changes", "302", "/signin?return=%2Fk%2Fb1%2Fchanges", false},
+	} {
+		o := &observer{benches: map[string]string{"b1": benchB1}, refuse: map[string]string{}}
+		_, b := pageRig(t, o)
+		stale := *b.jar["sb_session"]
+		o.mu.Lock()
+		if tc.refuseRead {
+			o.refuse["b1"] = webproto.CodeForbidden
+		} else {
+			o.dead = true
+		}
+		o.mu.Unlock()
+		resp, body := b.do("GET", tc.target, "")
+		got := strings.TrimSpace(body)
+		if resp.StatusCode == 302 {
+			got = resp.Header.Get("Location")
+		}
+		if strconv.Itoa(resp.StatusCode) != tc.status || got != tc.where {
+			t.Fatalf("%s: %d %q", tc.target, resp.StatusCode, got)
+		}
+		if line := setCookieLine(resp, "sb_session"); !strings.Contains(line, "Max-Age=0") {
+			t.Fatalf("%s: cookie not cleared: %q", tc.target, line)
+		}
+		// The old handle, sent again, is a stranger now: no call reaches benchd.
+		b.jar["sb_session"] = &stale
+		before := o.count()
+		if resp, _ := b.do("GET", "/api/me", ""); resp.StatusCode != 401 {
+			t.Fatalf("%s: old handle still admitted: %d", tc.target, resp.StatusCode)
+		}
+		if o.count() != before {
+			t.Fatalf("%s: a forgotten session reached benchd", tc.target)
+		}
+	}
+}
+
+// TestResolvePagesTheInventory: a key on a later page resolves with each
+// page's cursor and snapshot carried; past 20 pages the key is not found.
+func TestResolvePagesTheInventory(t *testing.T) {
+	benches := map[string]string{}
+	for i := range 25 {
+		benches[fmt.Sprintf("k%02d", i)] = fmt.Sprintf("%032x", i+1)
+	}
+	o := &observer{benches: benches, pageSize: 2}
+	_, b := pageRig(t, o)
+	if resp, body := b.do("GET", "/api/k/k05/now", ""); resp.StatusCode != 200 {
+		t.Fatalf("k05: %d %s", resp.StatusCode, body)
+	}
+	o.mu.Lock()
+	var pages []webproto.Observation
+	for _, seen := range o.seen {
+		if seen.Operation == "inventory" {
+			pages = append(pages, seen)
+		}
+	}
+	o.mu.Unlock()
+	snap := snapshotFor("ada", "inventory")
+	want := []webproto.Observation{{Operation: "inventory"}, {Operation: "inventory", Cursor: "p2", Snapshot: snap}, {Operation: "inventory", Cursor: "p4", Snapshot: snap}}
+	if !slices.Equal(pages, want) {
+		t.Fatalf("pages %+v", pages)
+	}
+
+	// One bench a page: k20 is on page 21, past the cap.
+	o.mu.Lock()
+	o.pageSize, o.seen = 1, nil
+	o.mu.Unlock()
+	if resp, body := b.do("GET", "/api/k/k19/now", ""); resp.StatusCode != 200 {
+		t.Fatalf("k19 (page 20): %d %s", resp.StatusCode, body)
+	}
+	o.mu.Lock()
+	o.seen = nil
+	o.mu.Unlock()
+	if resp, body := b.do("GET", "/api/k/k20/now", ""); resp.StatusCode != 404 || !strings.Contains(body, `"not_found"`) {
+		t.Fatalf("k20 (page 21): %d %s", resp.StatusCode, body)
+	}
+	if n := o.count(); n != maxInventoryPages {
+		t.Fatalf("%d inventory pages read, want %d", n, maxInventoryPages)
 	}
 }

@@ -55,6 +55,8 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch _, status := s.resolve(r.Context(), v, m[1]); {
+	case status == http.StatusUnauthorized:
+		s.sessionEnded(w, r, v)
 	case status != http.StatusOK:
 		s.index(w, status)
 	case m[2] == "":
@@ -107,7 +109,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, v Viewer) {
 		return
 	}
 	id, status := s.resolve(r.Context(), v, m[1])
-	if status != http.StatusOK {
+	switch status {
+	case http.StatusOK:
+	case http.StatusUnauthorized:
+		s.sessionEnded(w, r, v)
+		return
+	default:
 		s.refusal(w, v, status)
 		return
 	}
@@ -164,7 +171,8 @@ func benchRead(route, id string, q url.Values) (webproto.Observation, bool) {
 }
 
 // relayObservation sends o and answers with benchd's reply as it came, once
-// it holds to the contract. Not found and forbidden are the no-access reply.
+// it holds to the contract. Not found is the no-access reply; forbidden (a
+// session benchd no longer has) is sign-in.
 func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v Viewer, o webproto.Observation) {
 	raw, err := json.Marshal(o)
 	if err == nil {
@@ -178,8 +186,10 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 	switch code {
 	case "":
 		writeReply(w, http.StatusOK, reply)
-	case webproto.CodeNotFound, webproto.CodeForbidden:
+	case webproto.CodeNotFound:
 		s.refusal(w, v, http.StatusNotFound)
+	case webproto.CodeForbidden:
+		s.sessionEnded(w, r, v)
 	case webproto.CodeUnavailable:
 		if reply == nil {
 			s.refusal(w, v, http.StatusBadGateway)
@@ -189,6 +199,16 @@ func (s *Server) relayObservation(w http.ResponseWriter, r *http.Request, v View
 	default:
 		writeReply(w, status, reply)
 	}
+}
+
+// sessionEnded answers benchd's forbidden, which means the session itself
+// is not live there (ruling R9): the cookie is cleared, this process forgets
+// the handle, and the viewer goes to sign-in as requireSession sends one
+// without a session (a page 302, an /api/ call 401 with its reauth path).
+func (s *Server) sessionEnded(w http.ResponseWriter, r *http.Request, v Viewer) {
+	s.signins.forget(v.Handle)
+	setCookie(w, sessionCookie, "", -1, http.SameSiteLaxMode)
+	s.reauth(w, r, strings.HasPrefix(r.URL.Path, "/api/"), returnFor(r))
 }
 
 // refusal is the no-access reply (404), the same bytes for a bench that
@@ -231,7 +251,8 @@ func (s *Server) observe(ctx context.Context, v Viewer, o webproto.Observation, 
 
 // resolve finds key's bench ID in the viewer's inventory: 200 and the ID,
 // 404 when the viewer sees no bench of that key (or the key is malformed),
-// or 502 when benchd cannot answer.
+// 401 when benchd says the session is not live, or 502 when benchd cannot
+// answer.
 func (s *Server) resolve(ctx context.Context, v Viewer, key string) (string, int) {
 	if !benchKeyShape.MatchString(key) {
 		return "", http.StatusNotFound
@@ -245,8 +266,10 @@ func (s *Server) resolve(ctx context.Context, v Viewer, key string) (string, int
 		got, _, _, code := s.observe(ctx, v, o, raw)
 		switch code {
 		case "":
-		case webproto.CodeNotFound, webproto.CodeForbidden:
+		case webproto.CodeNotFound:
 			return "", http.StatusNotFound
+		case webproto.CodeForbidden:
+			return "", http.StatusUnauthorized
 		default:
 			return "", http.StatusBadGateway
 		}
