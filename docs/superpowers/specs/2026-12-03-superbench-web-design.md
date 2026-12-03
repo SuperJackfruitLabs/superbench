@@ -365,7 +365,7 @@ in `internal/output/capture.go`).
   only issuer sign-in from public addresses (key links from private/tailnet addresses only). Alternative:
   behind an operator's reverse proxy or tunnel via `web_public_url`, trusting `X-Forwarded-For` only from a
   loopback peer. The strongest setup puts a sign-in gate at the edge in front of it.
-- **Cookies:** `sb_session` and `sb_login` are `SameSite=Lax` (cross-site card links and the issuer's
+- **Cookies:** `__Host-sb_session` and `__Host-sb_login` are `SameSite=Lax` (cross-site card links and the issuer's
   redirect must carry them); every state-changing route is a same-origin POST.
 - **Paging:** the observation contract's limits (1 MiB, 100 entries per response, snapshot and
   cursor) stay; long change lists arrive in pages. My call.
