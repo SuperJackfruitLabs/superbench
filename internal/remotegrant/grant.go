@@ -84,7 +84,7 @@ func (g Grant) Active(now time.Time) bool {
 // coordinator's grant also needs that coordinator still in the policy and b
 // within its ceiling, which includes b's labels having been set by its uid. An
 // operator's, key list's or issuer's label grant covers any bench carrying the
-// label.
+// label. An operator's host grant covers any bench in read mode, never write.
 func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepolicy.Policy) bool {
 	if !g.Active(now) || g.Mode != mode || g.Principal != principal || principal == "" {
 		return false
@@ -92,6 +92,11 @@ func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepo
 	scope, err := ParseScope(g.Scope)
 	if err != nil {
 		return false
+	}
+	if scope.Host {
+		// The host scope covers every bench, read only, and only as an
+		// operator made it: no coordinator, key list or issuer reaches it.
+		return mode == ModeRead && ByOperator(g)
 	}
 	if scope.BenchID != "" {
 		if b.ID != scope.BenchID {

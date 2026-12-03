@@ -26,3 +26,18 @@ func TestParseScopeMoved(t *testing.T) {
 		}
 	}
 }
+
+func TestHostScope(t *testing.T) {
+	s, err := ParseScope("host")
+	if err != nil || !s.Host || s.String() != "host" || s.BenchID != "" || s.Label != (Selector{}) {
+		t.Fatal(s, err)
+	}
+	for _, bad := range []string{"host:", "Host", "host ", "label:host=x", "bench:host"} {
+		if bad == "label:host=x" {
+			continue // an ordinary label named host
+		}
+		if _, err := ParseScope(bad); !errors.Is(err, ErrScope) {
+			t.Errorf("%q accepted: %v", bad, err)
+		}
+	}
+}

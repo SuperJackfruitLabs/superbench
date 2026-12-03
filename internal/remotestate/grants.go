@@ -133,6 +133,9 @@ func (m Manager) AddGrant(c Caller, principal, scope, key string, expires time.T
 		if err != nil {
 			return err
 		}
+		if parsed.Host && c.Coordinator != "" {
+			return ErrForbidden // the host scope is an operator's alone
+		}
 		if c.Coordinator != "" {
 			if err := m.coordinatorMay(c, rows, parsed, expires); err != nil {
 				return err

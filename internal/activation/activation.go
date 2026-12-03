@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -73,12 +74,19 @@ type Switches struct {
 	// RemotePublicAddress is remote_public_address, the one public listener
 	// address. Zero (invalid) unless the file names it.
 	RemotePublicAddress netip.AddrPort
+	// Web turns on the web reader's read path; it needs remote_access,
+	// remote_watchers, a way to sign in (remote_keys or remote_oidc) and
+	// WebAddress. Zero WebAddress (invalid) unless the file names it.
+	Web        bool
+	WebAddress netip.AddrPort
+	// WebTLSCert and WebTLSKey are absolute paths, both set or both empty.
+	WebTLSCert, WebTLSKey string
 }
 
 // Any reports whether at least one default-off path is enabled. The idle
 // grace is not a path: Check refuses it without fresh_payload.
 func (s Switches) Any() bool {
-	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC || s.RemotePublic
+	return s.FreshPayload || s.FiniteIO || s.ReceiptLookup || s.Cancellation || s.RegistrationObservation || s.RemoteAccess || s.RemoteWatchers || s.RemoteKeys || s.RemoteOIDC || s.RemotePublic || s.Web
 }
 
 // ReclaimIdle is the effective idle grace of a released Fresh bench before the
@@ -96,10 +104,11 @@ func (s Switches) ReclaimIdle() time.Duration {
 }
 
 func (s Switches) String() string {
-	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s",
+	return fmt.Sprintf("fresh_payload=%t finite_io=%t receipt_lookup=%t cancellation=%t registration_observation=%t fresh_reclaim_idle=%s remote_access=%t remote_fleet_address=%s remote_watchers=%t remote_keys=%t remote_oidc=%t remote_access_public=%t remote_public_address=%s web=%t web_address=%s web_tls_cert=%s web_tls_key=%s",
 		s.FreshPayload, s.FiniteIO, s.ReceiptLookup, s.Cancellation, s.RegistrationObservation, s.ReclaimIdle(),
 		s.RemoteAccess, fleetAddressText(s.RemoteFleetAddress), s.RemoteWatchers, s.RemoteKeys, s.RemoteOIDC,
-		s.RemotePublic, fleetAddressText(s.RemotePublicAddress))
+		s.RemotePublic, fleetAddressText(s.RemotePublicAddress), s.Web, fleetAddressText(s.WebAddress),
+		dash(s.WebTLSCert), dash(s.WebTLSKey))
 }
 
 // validIdleHours is the accepted range of fresh_reclaim_idle_hours: 0 turns the
@@ -128,6 +137,8 @@ func (s *Switches) field(name string) *bool {
 		return &s.RemoteOIDC
 	case "remote_access_public":
 		return &s.RemotePublic
+	case "web":
+		return &s.Web
 	}
 	return nil
 }
@@ -149,12 +160,19 @@ func (s *Switches) field(name string) *bool {
 //   - remote_access_public needs remote_access and remote_public_address, the
 //     address is meaningless without it, and it must differ from the fleet
 //     address.
+//   - web needs remote_access, remote_watchers, remote_keys or remote_oidc and
+//     web_address; web_address needs web and is never a wildcard; an address
+//     off loopback needs web_tls_cert and web_tls_key; a public one (neither
+//     loopback nor private) also needs remote_access_public.
 //   - finite_io and registration_observation act only on Fresh payload trees,
 //     so they need fresh_payload. So does fresh_reclaim_idle_hours, which only
 //     Fresh benches use, and it must be 0 or 1 to 8760 hours.
 //
 // receipt_lookup and cancellation have no prerequisite.
 func (s Switches) Check(identity, storage func() error) error {
+	if err := s.checkWeb(); err != nil {
+		return err
+	}
 	switch {
 	case s.RemoteOIDC && !s.RemoteAccess:
 		return refuse("remote_oidc requires remote_access")
@@ -248,6 +266,27 @@ func Parse(raw []byte) (Switches, error) {
 			s.ReclaimIdleHours, s.ReclaimIdleSet = hours, true
 			continue
 		}
+		if key == "web_address" {
+			text, ok := value.(string)
+			addr, err := netip.ParseAddrPort(text)
+			if !ok || err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" {
+				return Switches{}, refuse("web_address must be an ip:port string with a nonzero port and no zone")
+			}
+			s.WebAddress = addr
+			continue
+		}
+		if key == "web_tls_cert" || key == "web_tls_key" {
+			text, ok := value.(string)
+			if !ok || !absolutePath(text) {
+				return Switches{}, refuse(key + " must be an absolute path")
+			}
+			if key == "web_tls_cert" {
+				s.WebTLSCert = text
+			} else {
+				s.WebTLSKey = text
+			}
+			continue
+		}
 		if key == "remote_fleet_address" || key == "remote_public_address" {
 			addr, ok := listenAddress(value)
 			if !ok {
@@ -318,4 +357,30 @@ func fleetAddressText(a netip.AddrPort) string {
 		return "-"
 	}
 	return a.String()
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// absolutePath accepts a printable ASCII path that starts with "/" and holds
+// no "." or ".." element, no empty element and no trailing slash.
+func absolutePath(p string) bool {
+	if len(p) < 2 || len(p) > 1024 || p[0] != '/' || p[len(p)-1] == '/' {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] > 0x7e {
+			return false
+		}
+	}
+	for _, el := range strings.Split(p[1:], "/") {
+		if el == "" || el == "." || el == ".." {
+			return false
+		}
+	}
+	return true
 }

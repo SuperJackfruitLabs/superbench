@@ -51,6 +51,7 @@ type Policy struct {
 	Coordinators []Coordinator
 	Keys         []Key
 	Issuers      []Issuer
+	Web          WebPolicy
 }
 
 // InCeiling is the only ceiling check in SuperBench. It reports whether labels
@@ -165,6 +166,10 @@ func Parse(raw []byte) (Policy, error) {
 				p.Keys = append(p.Keys, k)
 				return nil
 			})
+		case "web":
+			var err error
+			p.Web, err = d.web()
+			return err
 		case "issuers":
 			p.Issuers = []Issuer{}
 			return d.array(key, func() error {

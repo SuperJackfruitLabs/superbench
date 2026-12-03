@@ -343,3 +343,19 @@ func TestRemovedGrantNeverStaysCached(t *testing.T) {
 		t.Fatal("not_found left the grant cached")
 	}
 }
+
+func TestCoordinatorCannotGrantHost(t *testing.T) {
+	f := newFixture(t)
+	watching(t, f, "board=a")
+	f.record(t)
+	if _, err := f.m.AddGrant(suite, "alice", "host", "", f.hours(1)); !errors.Is(err, ErrForbidden) {
+		t.Fatal("coordinator host grant", err)
+	}
+	if n := len(f.stored(t)); n != 0 {
+		t.Fatal("refused host grant wrote a row", n)
+	}
+	g := f.add(t, Caller{UID: 1000}, "alice", "host", "", f.hours(1))
+	if g.Scope != "host" || g.CreatedBy != remotegrant.OperatorCreator(1000) || g.Mode != remotegrant.ModeRead {
+		t.Fatal("operator host grant", g)
+	}
+}

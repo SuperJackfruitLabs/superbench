@@ -148,3 +148,36 @@ func TestCache(t *testing.T) {
 		t.Fatal("dropped grant still cached")
 	}
 }
+
+func TestHostScopeParseAndCovers(t *testing.T) {
+	if s, err := ParseScope("host"); err != nil || !s.Host {
+		t.Fatal(s, err)
+	}
+	a := Bench{ID: benchA, Labels: map[string]string{"card": "c1"}, LabelsBy: 997}
+	b := Bench{ID: benchB}
+	p := policy("card=*")
+	host := Grant{ID: "h", Principal: "agentpod:usr_1", Scope: "host", Mode: ModeRead, CreatedBy: OperatorCreator(0), CreatedAt: t0}
+	for _, bench := range []Bench{a, b, {}} {
+		if !host.Covers(bench, "agentpod:usr_1", ModeRead, t0, p) {
+			t.Fatal("operator host grant does not cover", bench)
+		}
+	}
+	if host.Covers(a, "agentpod:usr_1", ModeWrite, t0, p) {
+		t.Fatal("host grant covers write")
+	}
+	write := host
+	write.Mode = ModeWrite
+	if write.Covers(a, "agentpod:usr_1", ModeWrite, t0, p) || write.Covers(a, "agentpod:usr_1", ModeRead, t0, p) {
+		t.Fatal("a write host grant covers")
+	}
+	if host.Covers(a, "agentpod:usr_2", ModeRead, t0, p) {
+		t.Fatal("principal mismatch covered")
+	}
+	for _, by := range []string{CoordinatorCreator("hub"), KeyListCreator("k1"), "issuer:acme/0123456789abcdef"} {
+		g := host
+		g.CreatedBy = by
+		if g.Covers(a, "agentpod:usr_1", ModeRead, t0, p) {
+			t.Errorf("host grant by %s covers", by)
+		}
+	}
+}

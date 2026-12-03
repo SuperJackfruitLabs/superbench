@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -49,8 +50,9 @@ type Verifier struct {
 	Keys Keys
 	Now  func() time.Time
 
-	mu   sync.Mutex
-	seen map[[32]byte]entry
+	mu     sync.Mutex
+	seen   map[[32]byte]entry
+	warned map[string]bool // rules skipped for naming the host scope, logged once
 }
 
 func NewVerifier(keys Keys, now func() time.Time) *Verifier {
@@ -127,6 +129,9 @@ func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t com
 		ExpiresAt: time.Unix(exp, 0).UTC(),
 	}
 	for _, r := range issuer.Rules {
+		if v.hostRule(issuer.Name, r) {
+			continue
+		}
 		if matches(r.Match, t.claims) {
 			for _, g := range r.Grants {
 				id.Grants = append(id.Grants, RuleGrant{issuerCreator(issuer.Name, r.ID), g.Mode, g.Scope})
@@ -137,6 +142,28 @@ func (v *Verifier) verify(ctx context.Context, issuer remotepolicy.Issuer, t com
 		return Identity{}, err
 	}
 	return id, nil
+}
+
+// hostRule reports whether r names the host scope, which only an operator may
+// grant: such a rule is skipped, and logged once per rule.
+func (v *Verifier) hostRule(issuer string, r remotepolicy.Rule) bool {
+	for _, g := range r.Grants {
+		if !g.Scope.Host {
+			continue
+		}
+		v.mu.Lock()
+		first := !v.warned[r.ID]
+		if v.warned == nil {
+			v.warned = map[string]bool{}
+		}
+		v.warned[r.ID] = true
+		v.mu.Unlock()
+		if first {
+			log.Printf("remote oidc: issuer %s rule %s names the host scope, which only an operator may grant; the rule is skipped", issuer, r.ID)
+		}
+		return true
+	}
+	return false
 }
 
 func (v *Verifier) now() time.Time {
