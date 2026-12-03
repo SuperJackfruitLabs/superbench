@@ -149,7 +149,7 @@ func treeEntries(raw []byte, dir string, patterns []string) ([]webproto.TreeEntr
 	}
 	ignored := map[string]bool{}
 	for _, p := range all[sep+1:] {
-		if name, ok := strings.CutPrefix(strings.TrimSuffix(p, "/"), prefix); ok {
+		if name, ok := strings.CutPrefix(strings.TrimSuffix(strings.TrimPrefix(p, "./"), "/"), prefix); ok {
 			ignored[name] = true
 		}
 	}
@@ -362,7 +362,7 @@ func (c PayloadContent) changes(ctx context.Context, v Viewer, b model.Bench, o 
 		members = []model.WorkspaceMember{m}
 	}
 	files := []webproto.DiffFile{}
-	truncated := false
+	truncated, used := false, 0
 	for _, m := range members {
 		if _, err := member(b, m.Name); err != nil {
 			return nil, err
@@ -375,17 +375,11 @@ func (c PayloadContent) changes(ctx context.Context, v Viewer, b model.Bench, o 
 		if err != nil {
 			return nil, err
 		}
-		if out.Cut {
-			return nil, ErrContentUnavailable
-		}
-		got, err := changedFiles(out.Stdout, m.Name, c.patterns())
+		got, consumed, more, err := changedFiles(out.Stdout, out.Cut, m.Name, c.patterns(), maxFiles-used)
 		if err != nil {
 			return nil, err
 		}
-		if room := maxFiles - len(files); len(got) > room {
-			got, truncated = got[:room], true
-		}
-		files = append(files, got...)
+		files, used, truncated = append(files, got...), used+consumed, more
 		if truncated {
 			break
 		}
@@ -415,8 +409,16 @@ var statuses = map[string]string{"A": "added", "D": "deleted"}
 
 // changedFiles reads diffListCommand's output. A path that cannot be named
 // on the wire is left out; a hidden one carries no counts.
-func changedFiles(raw []byte, repository string, patterns []string) ([]webproto.DiffFile, error) {
+//
+// The 2 000-file limit counts the records git wrote, not the files kept, so
+// a cut is never lost to names left out: at most room records are read, and
+// more says there were others. Output cut at the listing bound keeps its
+// whole name-status records (without counts past the cut) and says more.
+func changedFiles(raw []byte, cut bool, repository string, patterns []string, room int) (files []webproto.DiffFile, consumed int, more bool, err error) {
 	all := fields(raw)
+	if cut && len(all) > 0 {
+		all = all[:len(all)-1] // the last field may be partial
+	}
 	sep := -1
 	for i := 0; i < len(all); i += 2 {
 		if all[i] == "#" {
@@ -424,19 +426,26 @@ func changedFiles(raw []byte, repository string, patterns []string) ([]webproto.
 			break
 		}
 	}
-	if sep < 0 {
-		return nil, errors.New("webread: changes output without its separator")
+	if sep < 0 && !cut {
+		return nil, 0, false, errors.New("webread: changes output without its separator")
 	}
+	if sep < 0 {
+		sep, all = len(all)/2*2, append(all[:len(all)/2*2], "#")
+		more = true
+	}
+	records := sep / 2
+	consumed = min(records, room)
+	more = more || records > room
 	counts := map[string][2]string{}
 	for _, record := range all[sep+1:] {
 		parts := strings.SplitN(record, "\t", 3)
 		if len(parts) != 3 {
-			return nil, errors.New("webread: malformed numstat record")
+			return nil, 0, false, errors.New("webread: malformed numstat record")
 		}
 		counts[parts[2]] = [2]string{parts[0], parts[1]}
 	}
-	files := []webproto.DiffFile{}
-	for i := 0; i+1 < sep; i += 2 {
+	files = []webproto.DiffFile{}
+	for i := 0; i < 2*consumed; i += 2 {
 		path := all[i+1]
 		if !nameable(path, false) {
 			continue
@@ -461,7 +470,7 @@ func changedFiles(raw []byte, repository string, patterns []string) ([]webproto.
 		}
 		files = append(files, f)
 	}
-	return files, nil
+	return files, consumed, more, nil
 }
 
 // Log serves a range of the last 1 MiB of one of the bench's runs' logs,

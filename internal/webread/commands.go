@@ -23,8 +23,11 @@ import (
 // NUL-terminated fields, read by the shell's read builtin into variables that
 // are only ever expanded quoted, after `set -f`. The session's working
 // directory is the bench root; the first field is the member, whose checkout
-// is the directory of that name. Git runs with --literal-pathspecs, so a path
-// is never a pattern or magic, and without external diff or textconv helpers.
+// is the directory of that name. git diff runs with --literal-pathspecs, so a
+// path is never a pattern or magic, and without external diff or textconv
+// helpers. git check-ignore refuses --literal-pathspecs and reads its stdin
+// as pathspecs, so every name it is given starts with "./": no magic (":(…)",
+// ":!", ":/") can begin it.
 //
 // Exit codes: 2 malformed input, 3 a symlink on the path, 4 no such file or
 // directory (or not exactly the one path asked), 5 inside a git-ignored
@@ -41,14 +44,14 @@ cd -- "./$m" || exit 4
 
 // treeCommand lists one directory (input: member, path; "" is the member
 // root): "<type> <size> <name>" per entry from find (%y), then "#", then
-// those child directories git ignores. A path through a symlink or inside an
+// those child directories git ignores (as "./<path>/"). A path through a symlink or inside an
 // ignored directory is refused: an ignored directory is never walked.
 const treeCommand = prelude + `IFS= read -r -d '' p || exit 2
 d=.
 if [ -n "$p" ]; then
   nolink "$p"
   d=./$p
-  ancestors() { local a= c IFS=/; for c in $1; do a=${a:+$a/}$c; printf '%s/\0' "$a"; done; }
+  ancestors() { local a= c IFS=/; for c in $1; do a=${a:+$a/}$c; printf './%s/\0' "$a"; done; }
   ancestors "$p" | git -c core.quotePath=false check-ignore -q -z --stdin
   case $? in 0) exit 5;; 1) ;; *) exit 6;; esac
 fi
@@ -56,7 +59,7 @@ fi
 find "$d" -mindepth 1 -maxdepth 1 -printf '%y %s %f\0' || exit 6
 printf '#\0'
 find "$d" -mindepth 1 -maxdepth 1 -type d -printf '%f\0' | while IFS= read -r -d '' n; do
-  [ "${n,,}" = .git ] || printf '%s/\0' "${p:+$p/}$n"
+  [ "${n,,}" = .git ] || printf './%s/\0' "${p:+$p/}$n"
 done | git -c core.quotePath=false check-ignore -z --stdin
 [ $? -le 1 ] || exit 6
 `

@@ -461,12 +461,20 @@ func TestOpenWebWatchAndFenceWebSession(t *testing.T) {
 	if err := f.m.FenceWebSession("unknown"); err != nil || len(f.watchScopes(t, "")) != 2 {
 		t.Fatal("fence an unknown session", err)
 	}
-	// Removing the grant refuses a new web scope, as it does a watcher's.
+	// Removing the grant refuses a new web scope, as it does a watcher's,
+	// and the bench's fence after a grant change (FenceWatchers, as the
+	// service runs it) fences the open web scope with the watcher's.
 	a := admit()
 	if _, err := f.m.RemoveGrant(operator, g.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.m.OpenWebWatch(a, "session-3"); !errors.Is(err, ErrRevoked) {
 		t.Fatal("web scope after the grant was removed", err)
+	}
+	if err := f.m.FenceWatchers(id); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(f.scopes.log(), "fence:"+other.Execution.ID) || !slices.Contains(f.scopes.log(), "fence:"+ssh.Execution.ID) || len(f.watchScopes(t, "")) != 0 {
+		t.Fatal("web scope not fenced with the grant", f.scopes.log())
 	}
 }

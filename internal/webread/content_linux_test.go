@@ -271,6 +271,9 @@ func TestSymlinkComponentRefused(t *testing.T) {
 			t.Fatalf("%q: exit %d %v", c.path, out.Code, err)
 		}
 	}
+	if out, err := p.runner.Run(context.Background(), contentViewer(), p.b, diffPathCommand, stdin("api", base, "", "dirlink/ok"), maxDiff); err != nil || out.Code != 3 {
+		t.Fatalf("worktree diff through dirlink: exit %d %v", out.Code, err)
+	}
 	o := ask(webproto.OpDiff, "api", "notes")
 	o.Compare = webproto.CompareCheckpointBase
 	p.unavailable(o)
@@ -351,6 +354,40 @@ func TestHostilePathNamesAreData(t *testing.T) {
 	}
 	if _, err := os.Lstat("x"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("x created in the test directory", err)
+	}
+}
+
+// TestPathspecMagicNamesAreData: names that would be pathspec magic to git
+// check-ignore (":(exclude)", ":!", ":/") are classified as the plain names
+// they are. "/build/" ignores only the top-level build, never ":/build".
+func TestPathspecMagicNamesAreData(t *testing.T) {
+	p := newRepo(t)
+	p.write(".gitignore", "/build/\n")
+	for _, name := range []string{"build/f", ":/build/f", ":(exclude)y/f", ":!x/f", ":(glob)*/f", ":(exclude)node_modules/f"} {
+		p.write(name, "data\n")
+	}
+	c := p.commit()
+	p.open(c, c)
+	root := p.tree("")
+	for _, name := range []string{":", ":(exclude)y", ":!x", ":(glob)*", ":(exclude)node_modules"} {
+		if e := named(root, name); e == nil || e.Kind != "directory" || e.Ignored || !e.Readable {
+			t.Fatalf("%q: %+v", name, root)
+		}
+		if got := p.tree(name); len(got) != 1 {
+			t.Fatalf("tree %q: %+v", name, got)
+		}
+	}
+	if e := named(root, "build"); e == nil || !e.Ignored {
+		t.Fatalf("build: %+v", root)
+	}
+	if e := named(p.tree(":"), "build"); e == nil || e.Ignored || !e.Readable {
+		t.Fatalf(":/build taken as the top-level build: %+v", e)
+	}
+	if got := p.tree(":/build"); len(got) != 1 || got[0].Name != "f" {
+		t.Fatalf("tree :/build: %+v", got)
+	}
+	if got := p.file(":(exclude)y/f"); got != "data\n" {
+		t.Fatal(got)
 	}
 }
 

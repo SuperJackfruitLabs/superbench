@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -415,5 +416,35 @@ func TestLogTailOneMiB(t *testing.T) {
 	o.RunID = small
 	if _, err = r.Observe(context.Background(), v, o); !errors.Is(err, ErrStale) {
 		t.Fatal("replaced log", err)
+	}
+}
+
+// The 2 000-file cut counts git's records, so names left out cannot hide it,
+// and output cut at the listing bound keeps its whole records and says more.
+func TestChangesCutCountsRecords(t *testing.T) {
+	var raw []byte
+	raw = append(raw, "M\x00a\nb\x00"...)
+	for i := 1; i <= maxFiles; i++ {
+		raw = append(raw, fmt.Sprintf("M\x00f%04d\x00", i)...)
+	}
+	raw = append(raw, "#\x00"...)
+	files, consumed, more, err := changedFiles(raw, false, "api", nil, maxFiles)
+	if err != nil || consumed != maxFiles || !more || len(files) != maxFiles-1 || files[0].Path != "f0001" {
+		t.Fatal("dropped name hid the cut", err, consumed, more, len(files))
+	}
+	files, consumed, more, err = changedFiles([]byte("M\x00a\x00A\x00b\x00M\x00par"), true, "api", nil, maxFiles)
+	if err != nil || consumed != 2 || !more || len(files) != 2 || files[1].Status != "added" || files[1].Additions != nil {
+		t.Fatal("cut listing", err, consumed, more, files)
+	}
+	if _, _, _, err = changedFiles([]byte("M\x00a\x00"), false, "api", nil, maxFiles); err == nil {
+		t.Fatal("whole output without its separator")
+	}
+	// Through the reader: a dropped name before the cut still says truncated.
+	f := newFixture(t)
+	f.contentBench("/srv/data/card", strings.Repeat("1", 40), strings.Repeat("2", 40))
+	r := f.contentReader(&cannedRunner{reply: map[string]Output{diffListCommand: {Stdout: raw}}})
+	got, err := observe(t, r, contentViewer(), ask(webproto.OpDiff, "", ""))
+	if err != nil || !got.(*webproto.DiffResult).Truncated {
+		t.Fatal("truncated lost", err)
 	}
 }
