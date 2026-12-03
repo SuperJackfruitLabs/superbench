@@ -55,4 +55,4 @@
 
 ### Task 5: Production
 
-- [ ] **[operator]** go-ahead for: production Accounts env `SUPERBENCH_WEB_FRONTS`; `provision/321-prod-bench-web.sh` on the control plane; the production DNS route; bench-1 upgrade to the release (stop, backup, install, `bench migrate`, start) and its relay entry + `web_relay`. Then the Task 3 checks on production.
+- [ ] **[operator]** go-ahead for: production Accounts env `SUPERBENCH_WEB_FRONTS`; `provision/321-prod-bench-web.sh` on the control plane; the production DNS route; the production bench host's upgrade to the release (stop, backup, install, `bench migrate`, start) and its relay entry + `web_relay`. Then the Task 3 checks on production.
