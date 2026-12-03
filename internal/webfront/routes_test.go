@@ -1,6 +1,7 @@
 package webfront_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -566,4 +568,111 @@ func TestProxyAlwaysOn(t *testing.T) {
 	if !strings.Contains(s.logs.String(), "proxy mode: request has no usable X-Forwarded-For") {
 		t.Fatalf("not in proxy mode: %q", s.logs.String())
 	}
+}
+
+// gatedHosts holds every observation until open is closed, counting those
+// held.
+type gatedHosts struct {
+	*hosts
+	open chan struct{}
+	mu   sync.Mutex
+	held int
+}
+
+func (g *gatedHosts) Do(ctx context.Context, host string, r webproto.RelayRequest) (webproto.RelayReply, error) {
+	if r.Path == "/v2/web/observe" {
+		g.mu.Lock()
+		g.held++
+		g.mu.Unlock()
+		<-g.open
+	}
+	return g.hosts.Do(ctx, host, r)
+}
+
+func (g *gatedHosts) holding() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.held
+}
+
+// steady waits for n observations held at the door, then checks no more
+// arrive.
+func (g *gatedHosts) steady(t *testing.T, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); g.holding() < n; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d observations held, want %d", g.holding(), n)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := g.holding(); got != n {
+		t.Fatalf("%d observations held, want %d", got, n)
+	}
+}
+
+// gatedFront is a workspace's sessions over gated hosts a, b and c.
+func gatedFront(t *testing.T) (*webfront.Sessions, *gatedHosts) {
+	g := &gatedHosts{hosts: newHosts(), open: make(chan struct{})}
+	g.set(func(h *hosts) {
+		for _, name := range []string{"a", "b", "c"} {
+			h.benches[name] = []bench{{key: name + "1", granted: true}}
+		}
+	})
+	return webfront.NewSessions(workspace(), g, time.Now), g
+}
+
+// viewerOn signs one viewer in through s, its token minted by d.
+func viewerOn(t *testing.T, s *webfront.Sessions, d *hosts) string {
+	t.Helper()
+	nonce := randomText(32)
+	_, raw, err := s.SignIn(context.Background(), viewerSource, "", login("accounts", d.mint("ada", nonce, time.Hour), nonce))
+	got, perr := webproto.ParseSessionReply(raw)
+	sess, ok := got.(*webproto.Session)
+	if err != nil || perr != nil || !ok {
+		t.Fatalf("sign-in: %v %v", err, perr)
+	}
+	return sess.Session
+}
+
+// listsAll: each merged list of the viewers holds every host's bench.
+func listsAll(t *testing.T, s *webfront.Sessions, viewers []string) {
+	t.Helper()
+	var wg sync.WaitGroup
+	for _, h := range viewers {
+		wg.Go(func() {
+			raw, err := s.Benches(context.Background(), h)
+			var m webfront.Merged
+			if err != nil || json.Unmarshal(raw, &m) != nil || len(m.Benches) != 3 || len(m.Unreachable) != 0 {
+				t.Errorf("list: %v %s", err, raw)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestMergedReadOncePerViewer: many lists at once for one viewer share one
+// read of the hosts.
+func TestMergedReadOncePerViewer(t *testing.T) {
+	s, g := gatedFront(t)
+	h := viewerOn(t, s, g.hosts)
+	done := make(chan struct{})
+	go func() { listsAll(t, s, slices.Repeat([]string{h}, 20)); close(done) }()
+	g.steady(t, 3) // one read: a, b and c once
+	close(g.open)
+	<-done
+}
+
+// TestMergedReadsBounded: viewers' merged reads in flight across the front
+// are at most 8; the others wait their turn.
+func TestMergedReadsBounded(t *testing.T) {
+	s, g := gatedFront(t)
+	var viewers []string
+	for range 10 {
+		viewers = append(viewers, viewerOn(t, s, g.hosts))
+	}
+	done := make(chan struct{})
+	go func() { listsAll(t, s, viewers); close(done) }()
+	g.steady(t, 8*3)
+	close(g.open)
+	<-done
 }

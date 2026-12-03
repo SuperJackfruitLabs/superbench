@@ -29,6 +29,22 @@ import (
 // a standalone host's (100 benches a page).
 const maxInventoryPages = 20
 
+// maxMergedReads bounds the merged reads (a list or a search, each reading
+// every host at once) in flight across the front. A viewer has at most one
+// in flight, which its concurrent requests share, so no viewer can fill
+// the hosts' doors for the others.
+const maxMergedReads = 8
+
+// flight is one merged read for a viewer, shared by every request waiting
+// for it; the last to leave cancels it.
+type flight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	lists   []hostList
+	err     error
+}
+
 var _ webserver.Front = (*Sessions)(nil)
 
 // Server is bench-web's config for c: the workspace's listener and public
@@ -58,11 +74,57 @@ type hostList struct {
 	observedAt time.Time
 }
 
-// inventories reads every host's inventory for the viewer at once, in
+// inventories is the viewer's merged read in flight, else a new one that
+// waits for a free slot among maxMergedReads.
+func (s *Sessions) inventories(ctx context.Context, handle string) ([]hostList, error) {
+	s.flightMu.Lock()
+	f := s.flights[handle]
+	if f == nil {
+		fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		f = &flight{done: make(chan struct{}), cancel: cancel}
+		s.flights[handle] = f
+		go s.fly(fctx, handle, f)
+	}
+	f.waiters++
+	s.flightMu.Unlock()
+	select {
+	case <-f.done:
+		return f.lists, f.err
+	case <-ctx.Done():
+		s.flightMu.Lock()
+		if f.waiters--; f.waiters == 0 && s.flights[handle] == f {
+			delete(s.flights, handle)
+			f.cancel()
+		}
+		s.flightMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// fly runs f once a merged read may start, then hands its result to every
+// request waiting for it.
+func (s *Sessions) fly(ctx context.Context, handle string, f *flight) {
+	defer f.cancel()
+	select {
+	case s.reads <- struct{}{}:
+		f.lists, f.err = s.readAll(ctx, handle)
+		<-s.reads
+	case <-ctx.Done():
+		f.err = ctx.Err()
+	}
+	s.flightMu.Lock()
+	if s.flights[handle] == f {
+		delete(s.flights, handle)
+	}
+	s.flightMu.Unlock()
+	close(f.done)
+}
+
+// readAll reads every host's inventory for the viewer at once, in
 // config order. A host needing a token the front cannot give is listed
 // unreadable with webserver.ErrSomeSignInAgain when another host was read,
 // else the read is webserver.ErrSignInAgain.
-func (s *Sessions) inventories(ctx context.Context, handle string) ([]hostList, error) {
+func (s *Sessions) readAll(ctx context.Context, handle string) ([]hostList, error) {
 	out := make([]hostList, len(s.hosts))
 	errs := make([]error, len(s.hosts))
 	var wg sync.WaitGroup

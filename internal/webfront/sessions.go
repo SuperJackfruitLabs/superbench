@@ -67,13 +67,18 @@ type Sessions struct {
 
 	healthMu sync.Mutex
 	health   map[string]string // host → why it was last unreadable ("" readable)
+
+	flightMu sync.Mutex
+	flights  map[string]*flight // front handle → its merged read in flight
+	reads    chan struct{}      // a slot per merged read in flight (maxMergedReads)
 }
 
 var _ webserver.Relayer = (*Sessions)(nil)
 
 // NewSessions is the front's sessions for c's hosts, reached through door.
 func NewSessions(c Config, door Door, now func() time.Time) *Sessions {
-	s := &Sessions{door: door, issuer: c.Issuer, hosts: c.Hosts, byName: map[string]Host{}, now: now, viewers: map[string]*viewer{}, health: map[string]string{}}
+	s := &Sessions{door: door, issuer: c.Issuer, hosts: c.Hosts, byName: map[string]Host{}, now: now, viewers: map[string]*viewer{}, health: map[string]string{},
+		flights: map[string]*flight{}, reads: make(chan struct{}, maxMergedReads)}
 	for _, h := range c.Hosts {
 		s.byName[h.Name] = h
 	}

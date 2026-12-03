@@ -204,6 +204,10 @@ A host name that is not in the config gets the no-access page (or a 404 `not_fou
 each host and appear only to viewers with that host's `host` grant. A bench read without a host,
 such as `/api/k/<key>/now` or `/api/host`, is `not_found`.
 
+The list and `/k/<key>` read every host for the viewer. A viewer's concurrent lists and searches
+share one such read, and the front runs at most 8 at once across all viewers; the others wait their
+turn, so no viewer can fill the hosts' doors for the rest.
+
 ### Unreachable hosts
 
 A host whose door cannot be reached, whose key does not match its pin, or that refuses the viewer's
