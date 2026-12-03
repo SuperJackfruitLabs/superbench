@@ -18,6 +18,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
@@ -52,6 +53,10 @@ type Handler struct {
 	Caller func(uid uint32) (remotestate.Caller, bool)
 	// WebSessions, set only while web is on, lists the open web sessions.
 	WebSessions func() []remoteproto.WebSession
+	// WebLogin, set only while web is on, mints a one-time web sign-in link
+	// for principal carrying grants, the listed key's read grants; nil is web
+	// off for the door's web-login.
+	WebLogin func(principal string, grants []remotegrant.Grant) (url string, err error)
 }
 
 // Serve routes one request. admit, when set, reserves the connection's normal

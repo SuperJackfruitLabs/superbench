@@ -12,6 +12,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/maintenance"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/mirrorclonescli"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocol"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotecli"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,11 +47,14 @@ func run(args []string) error {
 		defer cancel()
 		return mirrorclonescli.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	}
+	if len(args) > 0 && args[0] == "web-login" {
+		return remotecli.Run(context.Background(), "web-login", args[1:], os.Stdout, os.Stderr)
+	}
 	if len(args) > 0 && args[0] == "workspace" {
 		return workspaceCLI(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: bench <archive-run|retention-preview|retention-enable|retention-disable|retention-status|retention-run|retention-ack-pending|inspect-log|adopt-log|history|events|reconcile-log|plan-collect|collect|resume-collect|cancel-collect|collections|lease-repair|create-cold|recover-cold|archive|plan-reap|reap|create|recover|lease|checkpoint|release|status|run|stop|migrate|configure-host|host-status|setup> [flags] [key]; flags precede key")
+		return fmt.Errorf("usage: bench <web-login|archive-run|retention-preview|retention-enable|retention-disable|retention-status|retention-run|retention-ack-pending|inspect-log|adopt-log|history|events|reconcile-log|plan-collect|collect|resume-collect|cancel-collect|collections|lease-repair|create-cold|recover-cold|archive|plan-reap|reap|create|recover|lease|checkpoint|release|status|run|stop|migrate|configure-host|host-status|setup> [flags] [key]; flags precede key")
 	}
 	config, err := os.UserConfigDir()
 	if err != nil {

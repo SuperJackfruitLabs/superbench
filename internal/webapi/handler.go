@@ -16,6 +16,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -46,6 +47,10 @@ type Config struct {
 	Verifier *remoteoidc.Verifier
 	// Now is the clock of sessions, grants and audit rows; nil is time.Now.
 	Now func() time.Time
+	// Address is web_address, and TLS whether web_tls_cert is set: the
+	// listener a key sign-in link names (WebLogin).
+	Address netip.AddrPort
+	TLS     bool
 }
 
 // Handler is the web routes. Use it by pointer; until Start, and after its
@@ -57,6 +62,8 @@ type Handler struct {
 	now      func() time.Time
 	sessions *websession.Store
 	sources  *remotelimit.Sources // failed sign-ins per source
+	address  netip.AddrPort
+	tls      bool
 
 	mu     sync.Mutex
 	state  *remotestate.Manager
@@ -64,6 +71,7 @@ type Handler struct {
 	reader webread.Reader
 	held   map[string]map[string]bool // handle → grant IDs its last call held
 	bytes  map[string]int64           // handle → reply bytes sent
+	minted map[string][]time.Time     // principal → its key sign-in links in the last minute
 }
 
 // New builds the routes; it opens nothing.
@@ -74,7 +82,7 @@ func New(c Config) *Handler {
 	}
 	clock := func() time.Time { return now().UTC() }
 	return &Handler{relay: c.RelayUID, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), sources: remotelimit.New(clock),
-		held: map[string]map[string]bool{}, bytes: map[string]int64{}}
+		address: c.Address, tls: c.TLS, held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
 }
 
 // Start serves the routes with m, the state manager remote access serves
