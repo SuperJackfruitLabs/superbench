@@ -207,3 +207,24 @@ func TestReloadPolicyUnavailable(t *testing.T) {
 		t.Fatal("reload without a live policy", err)
 	}
 }
+
+func TestReadGrantsAreTheKeysWatchGrants(t *testing.T) {
+	f := newFixture(t)
+	gs := withKeys(t, f)
+	op := f.add(t, operator, "alice", "", "card", time.Time{})
+	// A coordinator's grant for alice and an operator's for bob are not alice's key's.
+	f.add(t, suite, "alice", "label:board=a", "", f.hours(1))
+	f.add(t, operator, "bob", "", "card", time.Time{})
+	got, err := f.m.ReadGrants(alice)
+	ids := map[string]bool{}
+	for _, g := range got {
+		ids[g.ID] = alice.owns(g) && g.Mode == remotegrant.ModeRead
+	}
+	if err != nil || len(got) != 2 || !ids[gs[0].ID] || !ids[op.ID] {
+		t.Fatal("alice's read grants", got, err)
+	}
+	f.m.Grants = nil
+	if _, err := f.m.ReadGrants(alice); err == nil {
+		t.Fatal("read grants without a cache")
+	}
+}

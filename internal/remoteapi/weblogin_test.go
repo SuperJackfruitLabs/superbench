@@ -43,6 +43,18 @@ func TestDoorWebLoginMintsCode(t *testing.T) {
 		t.Fatal("minted for a key without read grants", asked)
 	}
 
+	// Same principal, same grants as the SSH door: an operator's read grant
+	// for eve's principal, which eve watches with, also gets her a link.
+	g := f.added(t, operator, "principal", "eve", "key", "card")
+	if c, _ := f.door(t, lines["eve"], "read card"); c.GrantID != g.GrantID {
+		t.Fatal("eve watches under", c.GrantID)
+	}
+	body, exit = f.ask(t, lines["eve"], "web-login")
+	decoded(t, int(200+exit), body, "web_login", &got)
+	if len(asked) != 2 || asked[1] != "eve" || len(carried[1]) != 1 || carried[1][0].ID != g.GrantID || carried[1][0].Mode != remotegrant.ModeRead {
+		t.Fatal("eve's link", asked, carried)
+	}
+
 	// The per-principal limit is the door's refusal, not a URL.
 	f.h.WebLogin = func(string, []remotegrant.Grant) (string, error) { return "", remoteproto.ErrWebLoginLimited }
 	body, _ = f.ask(t, lines["bob"], "web-login")

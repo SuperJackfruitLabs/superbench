@@ -80,6 +80,25 @@ func (c Caller) owns(g remotegrant.Grant) bool {
 	return c.Coordinator == "" && !g.FromKeyList() && !g.FromIssuer() || c.creator() != "" && g.CreatedBy == c.creator()
 }
 
+// ReadGrants is the active read grants c may use, as the SSH door's watcher
+// certificates choose among them: for a listed key, its own entry's and the
+// operator's socket grants for its principal. The web sign-in link of a key
+// carries these, so a key signs in to the web with the grants it watches
+// with.
+func (m Manager) ReadGrants(c Caller) ([]remotegrant.Grant, error) {
+	if err := m.grants(); err != nil {
+		return nil, err
+	}
+	now := m.now()
+	var out []remotegrant.Grant
+	for _, g := range m.Grants.All() {
+		if c.owns(g) && g.Mode == remotegrant.ModeRead && g.Active(now) {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
 func (m Manager) grants() error {
 	if err := m.valid(); err != nil {
 		return err
