@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webui"
 )
 
 // ErrOff is New's answer while the activation file leaves web off.
@@ -37,7 +38,7 @@ type Server struct {
 	tls    *tls.Config
 	relay  Relay
 	now    func() time.Time
-	static fs.FS // hashed page assets; nil serves none
+	static fs.FS // the page app: index.html and hashed assets; nil serves none
 
 	address netip.AddrPort // web_address as configured, for redirect_uri
 	keys    bool           // listed keys are on: the sign-in page says how
@@ -63,7 +64,7 @@ func New(c Config) (*Server, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now, address: c.Switches.WebAddress,
+	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now, static: webui.Dist(), address: c.Switches.WebAddress,
 		keys: c.Switches.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }
 

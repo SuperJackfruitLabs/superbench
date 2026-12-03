@@ -164,7 +164,8 @@ func TestArchitecture(t *testing.T) {
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"cmd/bench-web":                    {"internal/activation", "internal/webserver"},
-				"internal/webserver":               {"internal/activation", "internal/webproto"},
+				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webui"},
+				"internal/webui":                   {},                       // The built page app, embedded; no code.
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
 				"internal/webapi":                  {"internal/bench", "internal/benchstate", "internal/remoteca", "internal/remotegrant", "internal/remotelimit", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotestate", "internal/webproto", "internal/webread", "internal/websession"},
