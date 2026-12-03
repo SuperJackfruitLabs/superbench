@@ -183,6 +183,8 @@ request or a token, and the key is never trusted on first use.
 On start a workspace front prints `bench-web: workspace <name>: <n> hosts` and
 `bench-web: serving on <listen>`. It binds `listen` only, serves plain HTTP there and always takes
 the viewer's address from the proxy's `X-Forwarded-For`, as in proxy mode above.
+When it stops (`SIGTERM` or `SIGINT`) it ends every viewer's sessions on the hosts, all at once and
+for 3 s at most; a session a host did not end in time ends there on its own when idle.
 
 ### Pages across hosts
 

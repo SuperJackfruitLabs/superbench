@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -779,5 +780,80 @@ func TestSignOutDuringFallback(t *testing.T) {
 		if n := len(f.door.sessions[host]); n != 0 {
 			t.Fatalf("%d sessions left on %s", n, host)
 		}
+	}
+}
+
+// stuckDoor never answers a DELETE to host: the call waits for its end.
+type stuckDoor struct {
+	*fakeDoor
+	host string
+}
+
+func (d stuckDoor) Do(ctx context.Context, host string, r webproto.RelayRequest) (webproto.RelayReply, error) {
+	if host == d.host && r.Method == "DELETE" {
+		<-ctx.Done()
+		return webproto.RelayReply{}, fmt.Errorf("%w: %v", webdoor.ErrUnreachable, ctx.Err())
+	}
+	return d.fakeDoor.Do(ctx, host, r)
+}
+
+// TestEndAllOnStop: as bench-web stops, every viewer's host sessions are
+// ended at once, within the deadline even when a host does not answer,
+// and the viewers are forgotten.
+func TestEndAllOnStop(t *testing.T) {
+	f := newFront(t)
+	f.s = webfront.NewSessions(workspace(), stuckDoor{f.door, "c"}, f.clk.now)
+	var viewers []string
+	for range 2 {
+		_, sess := f.mustSignIn(t, "", 10*time.Minute)
+		for _, host := range []string{"a", "b", "c"} {
+			if status, _, err := f.observe(sess.Session, host); err != nil || status != 200 {
+				t.Fatalf("observe %s: %d %v", host, status, err)
+			}
+		}
+		viewers = append(viewers, sess.Session)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	f.s.EndAll(ctx)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("EndAll took %v", took)
+	}
+	f.door.mu.Lock()
+	left := map[string]int{"a": len(f.door.sessions["a"]), "b": len(f.door.sessions["b"]), "c": len(f.door.sessions["c"])}
+	f.door.mu.Unlock()
+	if left["a"] != 0 || left["b"] != 0 || left["c"] != 2 {
+		t.Fatalf("host sessions left: %v", left)
+	}
+	for _, h := range viewers {
+		if _, _, err := f.observe(h, "a"); !errors.Is(err, webserver.ErrSignInAgain) {
+			t.Fatalf("a viewer after the stop: %v", err)
+		}
+	}
+}
+
+// TestEvictedViewerEnded: a full table drops the session ending soonest
+// and ends its host sessions.
+func TestEvictedViewerEnded(t *testing.T) {
+	f := newFront(t)
+	_, first := f.mustSignIn(t, "", 10*time.Minute)
+	f.observe(first.Session, "a")
+	handle := f.handles()["a"]
+	for range 1024 {
+		f.clk.add(time.Second)
+		f.mustSignIn(t, "", 10*time.Minute)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		ended := slices.ContainsFunc(f.door.requests("DELETE", "/v2/web/sessions"), func(s seen) bool { return s.host == "a" && s.session == handle })
+		if ended {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the evicted viewer's host session was not ended")
+		}
+	}
+	if _, _, err := f.observe(first.Session, "a"); !errors.Is(err, webserver.ErrSignInAgain) {
+		t.Fatalf("the evicted viewer: %v", err)
 	}
 }

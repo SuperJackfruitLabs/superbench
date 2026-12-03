@@ -82,13 +82,21 @@ func run(args []string, e env) int {
 }
 
 // serveWorkspace serves workspace mode: plain HTTP on the config's loopback
-// listen address in proxy mode, every host reached through its door.
+// listen address in proxy mode, every host reached through its door. On
+// stopping it ends the viewers' host sessions, within webfront.EndWithin.
 func serveWorkspace(cfg webfront.Config, e env) int {
-	s, err := webserver.New(cfg.Server())
+	wc := cfg.Server()
+	s, err := webserver.New(wc)
 	if err == nil {
 		fmt.Fprintf(e.stderr, "bench-web: workspace %s: %d hosts\n", cfg.Workspace, len(cfg.Hosts))
 	}
-	return serve(s, err, e)
+	code := serve(s, err, e)
+	if front, ok := wc.Relay.(*webfront.Sessions); ok && err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), webfront.EndWithin)
+		front.EndAll(ctx)
+		cancel()
+	}
+	return code
 }
 
 // serve answers until SIGINT or SIGTERM; err is New's.

@@ -548,6 +548,15 @@ func (s *Sessions) end(ctx context.Context, handle string) (int, []byte, error) 
 	if v == nil {
 		return reply(webproto.OperationSessionEnd, nil, webproto.CodeNotFound)
 	}
+	if err := s.endViewer(context.WithoutCancel(ctx), v); err != nil {
+		return 0, nil, err
+	}
+	return reply(webproto.OperationSessionEnd, struct{}{}, "")
+}
+
+// endViewer marks v ended and ends every host session it opened, all at
+// once; the first host that did not end its session is the error.
+func (s *Sessions) endViewer(ctx context.Context, v *viewer) error {
 	v.mu.Lock()
 	v.ended = true
 	slots := v.slots
@@ -565,7 +574,7 @@ func (s *Sessions) end(ctx context.Context, handle string) (int, []byte, error) 
 			sl.handle = ""
 			sl.mu.Unlock()
 			if h != "" {
-				errs <- s.endHost(context.WithoutCancel(ctx), name, h)
+				errs <- s.endHost(ctx, name, h)
 			}
 		})
 	}
@@ -573,10 +582,33 @@ func (s *Sessions) end(ctx context.Context, handle string) (int, []byte, error) 
 	close(errs)
 	for err := range errs {
 		if err != nil {
-			return 0, nil, err
+			return err
 		}
 	}
-	return reply(webproto.OperationSessionEnd, struct{}{}, "")
+	return nil
+}
+
+// EndWithin bounds EndAll at bench-web's shutdown.
+const EndWithin = 3 * time.Second
+
+// EndAll ends every viewer's host sessions at once, as bench-web stops, so
+// the hosts do not hold them until they idle out. It returns when all are
+// ended or ctx is done, whichever is first.
+func (s *Sessions) EndAll(ctx context.Context) {
+	s.mu.Lock()
+	viewers := s.viewers
+	s.viewers = map[string]*viewer{}
+	s.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, v := range viewers {
+		wg.Go(func() { s.endViewer(ctx, v) })
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // endHost ends one host session; one the host no longer has is ended.
@@ -608,7 +640,8 @@ func (s *Sessions) get(handle string, now time.Time) *viewer {
 }
 
 // put records v; a full table drops expired sessions, then the one ending
-// soonest (its host sessions end there on their own).
+// soonest, whose host sessions are ended in the background (an expired
+// one's end there on their own).
 func (s *Sessions) put(handle string, v *viewer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -622,7 +655,9 @@ func (s *Sessions) put(handle string, v *viewer) {
 			}
 		}
 		if len(s.viewers) >= maxViewers {
+			old := s.viewers[soonest]
 			delete(s.viewers, soonest)
+			go s.endViewer(context.Background(), old)
 		}
 	}
 	s.viewers[handle] = v
