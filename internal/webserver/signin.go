@@ -79,15 +79,30 @@ func newSignins() *signins {
 	return &signins{viewers: map[string]viewer{}, spent: map[string]time.Time{}}
 }
 
-// spend marks state used; false if it already was.
-func (t *signins) spend(state string, now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for len(t.order) > 0 && (now.Sub(t.spent[t.order[0]]) > loginTTL || len(t.order) >= maxSpent) {
+// prune forgets states spent more than loginTTL ago; t.mu is held.
+func (t *signins) prune(now time.Time) {
+	for len(t.order) > 0 && now.Sub(t.spent[t.order[0]]) > loginTTL {
 		delete(t.spent, t.order[0])
 		t.order = t.order[1:]
 	}
-	if _, used := t.spent[state]; used {
+}
+
+// full reports whether maxSpent unexpired states are held: no sign-in may
+// start or finish until some expire. Nothing is evicted early, so a spent
+// state can never be spent again.
+func (t *signins) full(now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.prune(now)
+	return len(t.order) >= maxSpent
+}
+
+// spend marks state used; false if it already was or the set is full.
+func (t *signins) spend(state string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.prune(now)
+	if _, used := t.spent[state]; used || len(t.order) >= maxSpent {
 		return false
 	}
 	t.spent[state] = now
@@ -218,7 +233,9 @@ func returnFor(r *http.Request) string {
 
 // safeReturn keeps p only when it is a same-origin path: one leading '/'
 // (not "//" or "/\"), no backslash, no scheme or host, only printable
-// ASCII, and not a sign-in route. Anything else is "/".
+// ASCII, and not a sign-in route. The decoded path is held to the same
+// rules (no "//" start, backslash or control character), so an encoded
+// %2F%2F, %5C, %09 or %0D%0A is refused too. Anything else is "/".
 func safeReturn(p string) string {
 	if len(p) == 0 || len(p) > 2048 || p[0] != '/' || strings.HasPrefix(p, "//") || strings.Contains(p, `\`) {
 		return "/"
@@ -231,6 +248,11 @@ func safeReturn(p string) string {
 	u, err := url.Parse(p)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
 		return "/"
+	}
+	for i := 0; i < len(u.Path); i++ {
+		if c := u.Path[i]; c < 0x20 || c == 0x7f || c == '\\' {
+			return "/"
+		}
 	}
 	switch u.Path {
 	case "/signin", "/callback", "/key-login", "/signout":
@@ -267,6 +289,10 @@ var notes = map[string]string{
 // start begins a sign-in with the named issuer: a fresh state, nonce and
 // PKCE verifier sealed in sb_login, and a redirect to the issuer.
 func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string, quiet bool) {
+	if s.signins.full(s.now()) {
+		s.signinPage(w, r, http.StatusServiceUnavailable, back, "Too many sign-ins are under way. Try again in a few minutes.")
+		return
+	}
 	i, err := s.issuer(r.Context(), name)
 	if err != nil {
 		s.signinPage(w, r, http.StatusServiceUnavailable, back, "Sign-in with that issuer is not available.")
@@ -286,9 +312,9 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string
 		s.signinPage(w, r, http.StatusServiceUnavailable, back, "Sign-in with that issuer is not available.")
 		return
 	}
-	// Lax, not Strict: the issuer's redirect to /callback is a cross-site
-	// navigation, which never carries a Strict cookie. state still binds
-	// the callback to this browser.
+	// Lax: the issuer's redirect to /callback is a cross-site top-level
+	// navigation, which carries Lax cookies but never Strict ones. state
+	// binds the callback to this browser.
 	setCookie(w, loginCookie, sealed, int(loginTTL/time.Second), http.SameSiteLaxMode)
 	w.Header().Set("Location", to)
 	w.WriteHeader(http.StatusFound)
@@ -320,7 +346,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	l, ok := s.started(r)
 	state := q.Get("state")
-	if !ok || len(state) != len(l.State) || subtle.ConstantTimeCompare([]byte(state), []byte(l.State)) != 1 || !s.signins.spend(l.State, s.now()) {
+	if !ok || subtle.ConstantTimeCompare([]byte(state), []byte(l.State)) != 1 || !s.signins.spend(l.State, s.now()) {
 		s.signinPage(w, r, http.StatusBadRequest, "/", "That sign-in was not started in this browser, was already used or has expired. Sign in again.")
 		return
 	}
@@ -358,15 +384,21 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"`
 		OIDC    oidc   `json:"oidc"`
 	}{webproto.SessionVersion, oidc{l.Issuer, token, l.Nonce}})
-	h, status := s.open(r, body, "oidc", l.Issuer)
+	h, status := s.open(w, r, body, "oidc", l.Issuer, true)
 	if status != http.StatusOK {
 		s.signinPage(w, r, status, l.Return, refusedText[status])
 		return
 	}
-	setCookie(w, sessionCookie, h, 0, http.SameSiteStrictMode)
-	// A page, not a redirect: the issuer's redirect chain is cross-site, so
-	// the Strict session cookie only travels on a navigation from here.
-	page(w, http.StatusOK, pageData{Title: "Signed in", Refresh: l.Return})
+	setSession(w, h)
+	w.Header().Set("Location", l.Return)
+	w.WriteHeader(http.StatusFound)
+}
+
+// setSession sets sb_session: a session cookie (no Max-Age), Lax so a link
+// from another site (a card in SuperPipeline) arrives signed in (ruling
+// R5). Every route that changes state is a POST with a same-origin check.
+func setSession(w http.ResponseWriter, h string) {
+	setCookie(w, sessionCookie, h, 0, http.SameSiteLaxMode)
 }
 
 // refusedText is the sign-in page's message for open's statuses.
@@ -379,9 +411,10 @@ var refusedText = map[int]string{
 
 // open asks benchd for a session (renewing the current one when its
 // principal is the same) and records it. The status is 200 or the class
-// of the refusal: 401, 403 (another principal: the old session is ended),
-// 503, or 502 for anything else.
-func (s *Server) open(r *http.Request, body []byte, method, issuer string) (string, int) {
+// of the refusal: 401, 403, 503, or 502 for anything else. On 403 (the
+// browser's session is another principal's) the old session is ended and
+// its cookie cleared only with replace; without it nothing changes.
+func (s *Server) open(w http.ResponseWriter, r *http.Request, body []byte, method, issuer string, replace bool) (string, int) {
 	old := handle(r)
 	_, reply, err := s.relay.SignIn(r.Context(), r, old, body)
 	if err != nil {
@@ -392,7 +425,12 @@ func (s *Server) open(r *http.Request, body []byte, method, issuer string) (stri
 	var refusal *webproto.APIError
 	switch {
 	case errors.As(err, &refusal) && refusal.Code == webproto.CodeForbidden && old != "":
-		s.end(r.Context(), old)
+		if replace {
+			setCookie(w, sessionCookie, "", -1, http.SameSiteLaxMode)
+			if err := s.end(r.Context(), old); err != nil {
+				log.Printf("bench-web: ending the replaced session: %s", errClass(err))
+			}
+		}
 		return "", http.StatusForbidden
 	case errors.As(err, &refusal) && (refusal.Code == webproto.CodeInvalidToken || refusal.Code == webproto.CodeUnavailable):
 		return "", webproto.SessionStatus(refusal.Code)
@@ -408,6 +446,15 @@ func (s *Server) open(r *http.Request, body []byte, method, issuer string) (stri
 	}
 	s.signins.put(viewer{handle: sess.Session, principal: sess.Principal, method: method, issuer: issuer, grantsUntil: sess.GrantsUntil, expiresAt: sess.ExpiresAt}, s.now())
 	return sess.Session, http.StatusOK
+}
+
+// errClass names a failure without anything a reply carried beyond its code.
+func errClass(err error) string {
+	var refusal *webproto.APIError
+	if errors.As(err, &refusal) {
+		return refusal.Code
+	}
+	return "relay failed"
 }
 
 // end ends a session at benchd and forgets it here.
@@ -435,7 +482,16 @@ func sameOrigin(r *http.Request) bool {
 // fragment; POST {"code": …} (JSON, same origin) redeems it once at benchd.
 func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		page(w, http.StatusOK, pageData{Title: "Signing in", Message: "Signing in with your key link…", Script: "/key-login.js"})
+		// Only a link opened from outside the browser (a terminal, xdg-open,
+		// open: Sec-Fetch-Site none or absent) posts at once. Reached from a
+		// page, a link someone else minted would sign the viewer in as them,
+		// so the viewer must press the button.
+		site := r.Header.Get("Sec-Fetch-Site")
+		if site == "" || site == "none" {
+			page(w, http.StatusOK, pageData{Title: "Signing in", Message: "Signing in with your key link…", Script: "/key-login.js"})
+			return
+		}
+		page(w, http.StatusOK, pageData{Title: "Sign in", Message: "Sign in only with a link you made with bench web-login.", Script: "/key-login.js", KeyButton: true})
 		return
 	}
 	if !allow(w, r, http.MethodPost) {
@@ -458,25 +514,36 @@ func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 		Version  string            `json:"version"`
 		KeyLogin map[string]string `json:"key_login"`
 	}{webproto.SessionVersion, map[string]string{"code": in.Code}})
-	h, status := s.open(r, body, "key", "")
+	// A key link never ends the browser's session: another principal's
+	// code is refused and the session stays (no replace).
+	h, status := s.open(w, r, body, "key", "", false)
 	if status != http.StatusOK {
 		writeJSON(w, status, failed)
 		return
 	}
-	setCookie(w, sessionCookie, h, 0, http.SameSiteStrictMode)
+	setSession(w, h)
 	writeJSON(w, http.StatusOK, map[string]string{"next": "/"})
 }
 
-// keyLoginScript reads the fragment, drops it from the address bar and
-// history, posts it once and follows the reply.
+// keyLoginScript reads the fragment and drops it from the address bar and
+// history; it posts it once, at once or when the button (if the page has
+// one) is pressed, and follows the reply.
 const keyLoginScript = `"use strict";
 (function () {
   var code = location.hash.slice(1);
   history.replaceState(null, "", "/key-login");
   var done = function (to) { location.replace(to || "/signin?note=key_failed"); };
-  fetch("/key-login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }) })
-    .then(function (r) { return r.json(); })
-    .then(function (j) { done(j.next || j.reauth); }, function () { done(); });
+  var post = function () {
+    fetch("/key-login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { done(j.next || j.reauth); }, function () { done(); });
+  };
+  var button = document.getElementById("key-login");
+  if (button) {
+    button.addEventListener("click", function () { button.disabled = true; post(); }, { once: true });
+  } else {
+    post();
+  }
 })();
 `
 
@@ -505,10 +572,10 @@ func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusForbidden, "forbidden\n")
 		return
 	}
-	setCookie(w, sessionCookie, "", -1, http.SameSiteStrictMode)
+	setCookie(w, sessionCookie, "", -1, http.SameSiteLaxMode)
 	if h := handle(r); h != "" {
 		if err := s.end(r.Context(), h); err != nil {
-			log.Printf("bench-web: sign-out: %v", err)
+			log.Printf("bench-web: sign-out: %s", errClass(err))
 			page(w, http.StatusBadGateway, pageData{Title: "Sign out", Message: "This browser is signed out; the session ends on its own after 30 idle minutes."})
 			return
 		}
@@ -540,23 +607,24 @@ type link struct{ Href, Name string }
 
 // pageData fills the small server pages; the page app replaces them.
 type pageData struct {
-	Title, Message  string
-	Links           []link
-	Keys, Choices   bool
-	Refresh, Script string
-	SignOut         bool
+	Title, Message string
+	Links          []link
+	Keys, Choices  bool
+	Script         string
+	SignOut        bool
+	KeyButton      bool
 }
 
 var pages = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-{{if .Refresh}}<meta http-equiv="refresh" content="0;url={{.Refresh}}">{{end}}<title>{{.Title}} · SuperBench</title>
+<title>{{.Title}} · SuperBench</title>
 {{if .Script}}<script src="{{.Script}}" defer></script>{{end}}</head>
 <body><main><h1>{{.Title}}</h1>
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{range .Links}}<p><a href="{{.Href}}">Sign in with {{.Name}}</a></p>{{end}}
 {{if .Keys}}<p>With a listed key: run <code>bench web-login</code> on your machine and open the link it prints.</p>{{end}}
 {{if and .Choices (not .Links) (not .Keys)}}<p>No way to sign in is set up on this host.</p>{{end}}
-{{if .Refresh}}<p><a href="{{.Refresh}}">Continue</a></p>{{end}}
+{{if .KeyButton}}<p><button id="key-login" type="button">Sign in with this key link</button></p>{{end}}
 {{if .SignOut}}<form method="post" action="/signout"><button type="submit">Sign out</button></form>{{end}}
 </main></body></html>
 `))

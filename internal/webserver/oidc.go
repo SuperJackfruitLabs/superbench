@@ -20,8 +20,8 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 )
 
-// tokenTimeout bounds one token endpoint call; tests shorten it.
-var tokenTimeout = 10 * time.Second
+// tokenTimeout bounds one token endpoint call.
+const tokenTimeout = 10 * time.Second
 
 // maxTokenReply bounds a token endpoint reply. An ID token is at most 16384
 // characters (the web session contract); the rest of the reply is ignored.

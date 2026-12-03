@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -66,6 +67,8 @@ type sessionsBenchd struct {
 	sessions map[string]string
 	signIns  []signInSeen
 	deleted  []string
+	// failDelete answers every DELETE unavailable.
+	failDelete bool
 }
 
 func (b *sessionsBenchd) reply(w http.ResponseWriter, op string, result any, code string) {
@@ -94,6 +97,10 @@ func (b *sessionsBenchd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v2/web/sessions" && r.Method == "DELETE":
 		h := r.Header.Get(webproto.HeaderSession)
 		b.deleted = append(b.deleted, h)
+		if b.failDelete {
+			b.reply(w, webproto.OperationSessionEnd, nil, webproto.CodeUnavailable)
+			return
+		}
 		if _, ok := b.sessions[h]; !ok {
 			b.reply(w, webproto.OperationSessionEnd, nil, webproto.CodeNotFound)
 			return
@@ -321,11 +328,11 @@ func TestCodeFlowWithPKCEAndNonce(t *testing.T) {
 		t.Fatal("sb_login is not sealed")
 	}
 	resp, body := b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
-	if resp.StatusCode != 200 || !strings.Contains(body, `content="0;url=/k/b1/changes?compare=base"`) {
-		t.Fatalf("callback: %d %s", resp.StatusCode, body)
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/k/b1/changes?compare=base" {
+		t.Fatalf("callback: %d %q %s", resp.StatusCode, resp.Header.Get("Location"), body)
 	}
 	session := setCookieLine(resp, "sb_session")
-	for _, attr := range []string{"Path=/", "HttpOnly", "Secure", "SameSite=Strict"} {
+	for _, attr := range []string{"Path=/", "HttpOnly", "Secure", "SameSite=Lax"} {
 		if !strings.Contains(session, "; "+attr) {
 			t.Errorf("sb_session %q lacks %s", session, attr)
 		}
@@ -391,7 +398,7 @@ func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
 	r := newRig(t)
 	noSession := func(what string, b *tab, resp *http.Response) {
 		t.Helper()
-		if resp.StatusCode == 200 || b.jar["sb_session"] != nil || setCookieLine(resp, "sb_session") != "" {
+		if resp.StatusCode == 302 || b.jar["sb_session"] != nil || setCookieLine(resp, "sb_session") != "" {
 			t.Errorf("%s: %d opened a session", what, resp.StatusCode)
 		}
 	}
@@ -432,7 +439,7 @@ func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
 
 	// A's own callback works once; a replay with a copied sb_login does not.
 	copied := *a.jar["sb_login"]
-	if resp, _ := a.do("GET", cb, ""); resp.StatusCode != 200 || a.jar["sb_session"] == nil {
+	if resp, _ := a.do("GET", cb, ""); resp.StatusCode != 302 || a.jar["sb_session"] == nil {
 		t.Fatalf("own callback: %d", resp.StatusCode)
 	}
 	replay := r.tab()
@@ -489,6 +496,13 @@ func TestReturnPathSameOriginOnly(t *testing.T) {
 		"/k/b1\r\nSet-Cookie: x=1":      "/",
 		"/k/\x7f":                       "/",
 		"/k/é":                          "/",
+		"/%2F%2Fevil.example":           "/",
+		"/%2f/evil.example":             "/",
+		"/%5Cevil.example":              "/",
+		"/k/%5c..%5cx":                  "/",
+		"/k/b1%0d%0aSet-Cookie:%20x=1":  "/",
+		"/%09/evil.example":             "/",
+		"/k/%7f":                        "/",
 		"javascript:alert(1)":           "/",
 		"evil.example":                  "/",
 		"https:/evil.example":           "/",
@@ -511,8 +525,8 @@ func TestReturnPathSameOriginOnly(t *testing.T) {
 			t.Errorf("%q: sign-in page %s", evil, page)
 		}
 		resp, body := r.signInOIDC(t, b, evil)
-		if resp.StatusCode != 200 || !strings.Contains(body, `content="0;url=/"`) || strings.Contains(body, "evil") {
-			t.Errorf("%q: callback %d %s", evil, resp.StatusCode, body)
+		if resp.StatusCode != 302 || resp.Header.Get("Location") != "/" || strings.Contains(body, "evil") {
+			t.Errorf("%q: callback %d %q", evil, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 }
@@ -520,7 +534,7 @@ func TestReturnPathSameOriginOnly(t *testing.T) {
 func TestQuietResignInAfterTwelveMinutes(t *testing.T) {
 	r := newRig(t)
 	b := r.tab()
-	if resp, _ := r.signInOIDC(t, b, "/"); resp.StatusCode != 200 {
+	if resp, _ := r.signInOIDC(t, b, "/"); resp.StatusCode != 302 {
 		t.Fatalf("sign-in: %d", resp.StatusCode)
 	}
 	handle := b.jar["sb_session"].Value
@@ -560,7 +574,7 @@ func TestQuietResignInAfterTwelveMinutes(t *testing.T) {
 	}
 	code, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), true)
 	resp, body = b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
-	if resp.StatusCode != 200 || !strings.Contains(body, `content="0;url=/k/b1/changes?compare=base"`) || b.jar["sb_session"].Value != handle {
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/k/b1/changes?compare=base" || b.jar["sb_session"].Value != handle {
 		t.Fatalf("quiet callback: %d %s", resp.StatusCode, body)
 	}
 	if seen := r.signIns(); len(seen) != 2 || seen[1].session != handle {
@@ -590,12 +604,19 @@ func TestKeyLoginOnce(t *testing.T) {
 	r.b.codes[code] = true
 	r.b.mu.Unlock()
 	b := r.tab()
-	resp, body := b.do("GET", "/key-login", "")
-	if resp.StatusCode != 200 || !strings.Contains(body, `<script src="/key-login.js" defer></script>`) || strings.Count(body, "<script") != 1 {
-		t.Fatalf("key-login page: %d %s", resp.StatusCode, body)
+	// Opened from a terminal (no Sec-Fetch-Site, or "none"): the script
+	// posts at once. Reached from any page: only a button posts it.
+	button := `<button id="key-login" type="button">Sign in with this key link</button>`
+	for _, site := range []string{"", "none", "cross-site", "same-site", "same-origin"} {
+		resp, body := b.do("GET", "/key-login", "", "Sec-Fetch-Site", site)
+		auto := site == "" || site == "none"
+		if resp.StatusCode != 200 || !strings.Contains(body, `<script src="/key-login.js" defer></script>`) || strings.Count(body, "<script") != 1 || strings.Contains(body, button) == auto {
+			t.Fatalf("key-login page from %q: %d %s", site, resp.StatusCode, body)
+		}
 	}
+	resp, body := b.do("GET", "/key-login", "")
 	checkHeaders(t, "key-login", resp.Header, "no-store")
-	if resp, js := b.do("GET", "/key-login.js", ""); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") || !strings.Contains(js, "location.hash") {
+	if resp, js := b.do("GET", "/key-login.js", ""); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") || !strings.Contains(js, "location.hash") || !strings.Contains(js, `getElementById("key-login")`) {
 		t.Fatalf("script: %d", resp.StatusCode)
 	}
 	post := `{"code":"` + code + `"}`
@@ -616,7 +637,7 @@ func TestKeyLoginOnce(t *testing.T) {
 		t.Fatalf("%d refused posts reached benchd", n)
 	}
 	resp, body = b.do("POST", "/key-login", post, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
-	if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"next":"/"}` || b.jar["sb_session"] == nil || !strings.Contains(setCookieLine(resp, "sb_session"), "SameSite=Strict") {
+	if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"next":"/"}` || b.jar["sb_session"] == nil || !strings.Contains(setCookieLine(resp, "sb_session"), "SameSite=Lax") {
 		t.Fatalf("key login: %d %s", resp.StatusCode, body)
 	}
 	if seen := r.signIns(); len(seen) != 1 || seen[0].req.KeyLogin == nil || seen[0].req.KeyLogin.Code != code || seen[0].source != "192.0.2.1" {
@@ -696,6 +717,7 @@ func TestTokenEndpointRefusals(t *testing.T) {
 		}),
 		"status":    reply(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(400) }),
 		"too big":   reply(jsonReply(`{"id_token":"a.b.c","pad":"` + strings.Repeat("x", maxTokenReply) + `"}`)),
+		"too long":  reply(jsonReply(`{"id_token":"a.b.c"}` + strings.Repeat(" ", maxTokenReply))), // valid JSON once cut
 		"no token":  reply(jsonReply(`{"access_token":"x"}`)),
 		"bad token": reply(jsonReply(`{"id_token":"a b"}`)),
 		"not json":  reply(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"id_token":"a.b.c"}`)) }),
@@ -719,5 +741,101 @@ func TestTokenEndpointRefusals(t *testing.T) {
 	ok := reply(jsonReply(`{"id_token":"a.b.c","refresh_token":"r"}`))
 	if tok, err := r.s.exchange(t.Context(), webproto.ConfigIssuer{TokenEndpoint: ok, ClientID: "c"}, "code", "v"); err != nil || tok != "a.b.c" {
 		t.Fatalf("good reply: %q %v", tok, err)
+	}
+}
+
+// TestKeyLoginLeavesASignedInViewer: a key link minted by someone else,
+// posted in a signed-in browser, is refused and ends nothing.
+func TestKeyLoginLeavesASignedInViewer(t *testing.T) {
+	r := newRig(t)
+	victim := r.tab()
+	r.signInOIDC(t, victim, "/")
+	handle := victim.jar["sb_session"].Value
+	foreign := strings.Repeat("F", 43)
+	r.b.mu.Lock()
+	r.b.codes[foreign] = true
+	r.b.mu.Unlock()
+	resp, body := victim.do("POST", "/key-login", `{"code":"`+foreign+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
+	if resp.StatusCode != 403 || setCookieLine(resp, "sb_session") != "" || victim.jar["sb_session"].Value != handle {
+		t.Fatalf("foreign code: %d %s %q", resp.StatusCode, body, setCookieLine(resp, "sb_session"))
+	}
+	r.b.mu.Lock()
+	deleted, live := len(r.b.deleted), r.b.sessions[handle]
+	r.b.mu.Unlock()
+	if deleted != 0 || live != "ada" {
+		t.Fatalf("victim's session: %d deletes, live as %q", deleted, live)
+	}
+	if resp, _ := victim.do("GET", "/k/b1", ""); resp.StatusCode != 404 {
+		t.Fatalf("victim after: %d", resp.StatusCode)
+	}
+}
+
+// TestIssuerSignInReplacesAnotherPrincipal: an issuer sign-in for another
+// principal than the browser's session ends that session at benchd, clears
+// the cookie, and a failed end is logged by class.
+func TestIssuerSignInReplacesAnotherPrincipal(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		r := newRig(t)
+		b := r.tab()
+		r.b.mu.Lock()
+		r.b.codes[strings.Repeat("K", 43)] = true
+		r.b.failDelete = failing
+		r.b.mu.Unlock()
+		b.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json")
+		old := b.jar["sb_session"].Value
+		resp, _ := r.signInOIDC(t, b, "/")
+		if resp.StatusCode != 403 || b.jar["sb_session"] != nil || !strings.Contains(setCookieLine(resp, "sb_session"), "Max-Age=0") {
+			t.Fatalf("failing %v: %d, cookie %q", failing, resp.StatusCode, setCookieLine(resp, "sb_session"))
+		}
+		r.b.mu.Lock()
+		deleted := r.b.deleted
+		r.b.mu.Unlock()
+		if len(deleted) != 1 || deleted[0] != old {
+			t.Fatalf("failing %v: deleted %q", failing, deleted)
+		}
+		if logged := strings.Contains(r.logs.String(), "unavailable"); logged != failing || strings.Contains(r.logs.String(), old) {
+			t.Fatalf("failing %v: logs %q", failing, r.logs.String())
+		}
+	}
+}
+
+// TestIssuerRefusalsShowSignIn: every issuer refusal at the callback is the
+// sign-in page with the return path kept; only the three "sign in visibly"
+// ones are 200.
+func TestIssuerRefusalsShowSignIn(t *testing.T) {
+	r := newRig(t)
+	for e, status := range map[string]int{"login_required": 200, "consent_required": 200, "interaction_required": 200, "access_denied": 403} {
+		b := r.tab()
+		resp, _ := b.do("GET", "/signin?issuer=accounts&return=%2Fk%2Fb2", "")
+		_, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
+		resp, body := b.do("GET", "/callback?"+url.Values{"error": {e}, "state": {state}}.Encode(), "")
+		if resp.StatusCode != status || b.jar["sb_session"] != nil || !strings.Contains(body, `return=%2Fk%2Fb2"`) {
+			t.Errorf("%s: %d %s", e, resp.StatusCode, body)
+		}
+	}
+}
+
+// TestSpentStatesRefuseWhenFull: a full set of unexpired states refuses new
+// sign-ins rather than forgetting one; expired states make room.
+func TestSpentStatesRefuseWhenFull(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < maxSpent; i++ {
+		if !r.s.signins.spend(fmt.Sprint("state-", i), t0) {
+			t.Fatalf("state %d refused", i)
+		}
+	}
+	if r.s.signins.spend("one-more", t0.Add(time.Minute)) || !r.s.signins.full(t0.Add(time.Minute)) {
+		t.Fatal("a full set took another state")
+	}
+	if r.s.signins.spend("state-0", t0.Add(time.Minute)) {
+		t.Fatal("a spent state was evicted and reused")
+	}
+	b := r.tab()
+	r.clk.set(t0.Add(time.Minute))
+	if resp, _ := b.do("GET", "/signin?issuer=accounts", ""); resp.StatusCode != 503 || b.jar["sb_login"] != nil {
+		t.Fatalf("start while full: %d", resp.StatusCode)
+	}
+	if !r.s.signins.spend("later", t0.Add(loginTTL+time.Second)) {
+		t.Fatal("expired states kept the set full")
 	}
 }
