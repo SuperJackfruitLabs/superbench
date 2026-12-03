@@ -354,31 +354,31 @@ func TestCodeFlowWithPKCEAndNonce(t *testing.T) {
 	if resp.StatusCode != 302 {
 		t.Fatalf("signin: %d", resp.StatusCode)
 	}
-	line := setCookieLine(resp, "sb_login")
+	line := setCookieLine(resp, "__Host-sb_login")
 	for _, attr := range []string{"Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Lax"} {
 		if !strings.Contains(line, "; "+attr) {
-			t.Errorf("sb_login %q lacks %s", line, attr)
+			t.Errorf("__Host-sb_login %q lacks %s", line, attr)
 		}
 	}
 	code, state, nonce := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
 	if strings.Contains(line, state) || strings.Contains(line, nonce) {
-		t.Fatal("sb_login is not sealed")
+		t.Fatal("__Host-sb_login is not sealed")
 	}
 	resp, body := b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
 	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/k/b1/changes?compare=base" {
 		t.Fatalf("callback: %d %q %s", resp.StatusCode, resp.Header.Get("Location"), body)
 	}
-	session := setCookieLine(resp, "sb_session")
+	session := setCookieLine(resp, "__Host-sb_session")
 	for _, attr := range []string{"Path=/", "HttpOnly", "Secure", "SameSite=Lax"} {
 		if !strings.Contains(session, "; "+attr) {
-			t.Errorf("sb_session %q lacks %s", session, attr)
+			t.Errorf("__Host-sb_session %q lacks %s", session, attr)
 		}
 	}
-	if strings.Contains(session, "Max-Age") || strings.Contains(session, "Expires") {
-		t.Errorf("sb_session is not a session cookie: %q", session)
+	if strings.Contains(session, "Max-Age") || strings.Contains(session, "Expires") || strings.Contains(session+line, "Domain") {
+		t.Errorf("__Host-sb_session is not a session cookie: %q", session)
 	}
-	if _, ok := b.jar["sb_login"]; ok || !strings.Contains(setCookieLine(resp, "sb_login"), "Max-Age=0") {
-		t.Fatal("sb_login not cleared at the callback")
+	if _, ok := b.jar["__Host-sb_login"]; ok || !strings.Contains(setCookieLine(resp, "__Host-sb_login"), "Max-Age=0") {
+		t.Fatal("__Host-sb_login not cleared at the callback")
 	}
 
 	// The token endpoint: form POST, the verifier, no secret.
@@ -401,10 +401,10 @@ func TestCodeFlowWithPKCEAndNonce(t *testing.T) {
 		t.Fatalf("benchd saw %+v", seen)
 	}
 	tok := seen[0].req.OIDC.IDToken
-	if !strings.HasPrefix(tok, "eyJhbGciOiJFUzI1NiJ9.") || b.jar["sb_session"].Value == tok {
+	if !strings.HasPrefix(tok, "eyJhbGciOiJFUzI1NiJ9.") || b.jar["__Host-sb_session"].Value == tok {
 		t.Fatalf("token %q", tok)
 	}
-	for _, secret := range []string{tok, code, form.Get("code_verifier"), b.jar["sb_session"].Value} {
+	for _, secret := range []string{tok, code, form.Get("code_verifier"), b.jar["__Host-sb_session"].Value} {
 		if strings.Contains(r.logs.String(), secret) || strings.Contains(body, secret) {
 			t.Errorf("a secret reached the logs or the page")
 		}
@@ -416,10 +416,19 @@ func TestCodeFlowWithPKCEAndNonce(t *testing.T) {
 	// requireSession hands the viewer to the handler.
 	var got Viewer
 	req := httptest.NewRequest("GET", "/k/b1", nil)
-	req.AddCookie(&http.Cookie{Name: "sb_session", Value: b.jar["sb_session"].Value})
+	req.AddCookie(&http.Cookie{Name: "__Host-sb_session", Value: b.jar["__Host-sb_session"].Value})
 	r.s.requireSession(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got, _ = viewerFrom(r.Context()) })).ServeHTTP(httptest.NewRecorder(), req)
-	if got.Principal != "ada" || got.Handle != b.jar["sb_session"].Value {
+	if got.Principal != "ada" || got.Handle != b.jar["__Host-sb_session"].Value {
 		t.Fatalf("viewer %+v", got)
+	}
+	// A cookie without the __Host- prefix (one a sibling subdomain could
+	// set) is not a session.
+	bare := httptest.NewRequest("GET", "/k/b1", nil)
+	bare.AddCookie(&http.Cookie{Name: "sb_session", Value: b.jar["__Host-sb_session"].Value})
+	rec := httptest.NewRecorder()
+	r.s.requireSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("an unprefixed cookie admitted") })).ServeHTTP(rec, bare)
+	if rec.Code != 302 {
+		t.Fatalf("unprefixed cookie: %d", rec.Code)
 	}
 	// Without a session: pages go to sign-in, /api/ gets the reauth reply.
 	anon := r.tab()
@@ -435,11 +444,11 @@ func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
 	r := newRig(t)
 	noSession := func(what string, b *tab, resp *http.Response) {
 		t.Helper()
-		if resp.StatusCode == 302 || b.jar["sb_session"] != nil || setCookieLine(resp, "sb_session") != "" {
+		if resp.StatusCode == 302 || b.jar["__Host-sb_session"] != nil || setCookieLine(resp, "__Host-sb_session") != "" {
 			t.Errorf("%s: %d opened a session", what, resp.StatusCode)
 		}
 	}
-	// A state from another browser: B finishes A's sign-in with B's sb_login.
+	// A state from another browser: B finishes A's sign-in with B's __Host-sb_login.
 	a, victim := r.tab(), r.tab()
 	resp, _ := a.do("GET", "/signin?issuer=accounts", "")
 	code, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
@@ -447,23 +456,28 @@ func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
 	cb := "/callback?" + url.Values{"code": {code}, "state": {state}}.Encode()
 	resp, _ = victim.do("GET", cb, "")
 	noSession("foreign state", victim, resp)
-	// No sb_login at all, and one sealed by another process.
+	// No __Host-sb_login at all, and one sealed by another process.
 	bare := r.tab()
 	resp, _ = bare.do("GET", cb, "")
-	noSession("no sb_login", bare, resp)
+	noSession("no __Host-sb_login", bare, resp)
 	other := newRig(t)
 	o := other.tab()
 	o.do("GET", "/signin?issuer=accounts", "")
 	stranger := r.tab()
-	stranger.jar["sb_login"] = o.jar["sb_login"]
+	stranger.jar["__Host-sb_login"] = o.jar["__Host-sb_login"]
 	resp, _ = stranger.do("GET", cb, "")
 	noSession("foreign key", stranger, resp)
 	tampered := r.tab()
-	flipped := []byte(a.jar["sb_login"].Value)
+	flipped := []byte(a.jar["__Host-sb_login"].Value)
 	flipped[20] ^= 1
-	tampered.jar["sb_login"] = &http.Cookie{Name: "sb_login", Value: string(flipped)}
+	tampered.jar["__Host-sb_login"] = &http.Cookie{Name: "__Host-sb_login", Value: string(flipped)}
 	resp, _ = tampered.do("GET", cb, "")
-	noSession("tampered sb_login", tampered, resp)
+	noSession("tampered __Host-sb_login", tampered, resp)
+	// A's own sealed value under the unprefixed name a sibling could set.
+	tossed := r.tab()
+	tossed.jar["sb_login"] = &http.Cookie{Name: "sb_login", Value: a.jar["__Host-sb_login"].Value}
+	resp, _ = tossed.do("GET", cb, "")
+	noSession("unprefixed sb_login", tossed, resp)
 	if n := len(r.signIns()); n != 0 {
 		t.Fatalf("%d sign-ins reached benchd", n)
 	}
@@ -474,13 +488,13 @@ func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
 		t.Fatalf("%d token calls for refused callbacks", calls)
 	}
 
-	// A's own callback works once; a replay with a copied sb_login does not.
-	copied := *a.jar["sb_login"]
-	if resp, _ := a.do("GET", cb, ""); resp.StatusCode != 302 || a.jar["sb_session"] == nil {
+	// A's own callback works once; a replay with a copied __Host-sb_login does not.
+	copied := *a.jar["__Host-sb_login"]
+	if resp, _ := a.do("GET", cb, ""); resp.StatusCode != 302 || a.jar["__Host-sb_session"] == nil {
 		t.Fatalf("own callback: %d", resp.StatusCode)
 	}
 	replay := r.tab()
-	replay.jar["sb_login"] = &copied
+	replay.jar["__Host-sb_login"] = &copied
 	resp, _ = replay.do("GET", cb, "")
 	noSession("replayed callback", replay, resp)
 	r.iss.mu.Lock()
@@ -504,15 +518,15 @@ func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
 	r.iss.nonceSkew = false
 	r.iss.mu.Unlock()
 
-	// sb_login older than ten minutes.
+	// __Host-sb_login older than ten minutes.
 	late := r.tab()
 	resp, _ = late.do("GET", "/signin?issuer=accounts", "")
 	code, state, _ = r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
 	r.clk.set(t0.Add(loginTTL + time.Second))
 	resp, _ = late.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
-	noSession("expired sb_login", late, resp)
-	if late.jar["sb_login"] != nil {
-		t.Fatal("sb_login kept after a refused callback")
+	noSession("expired __Host-sb_login", late, resp)
+	if late.jar["__Host-sb_login"] != nil {
+		t.Fatal("__Host-sb_login kept after a refused callback")
 	}
 }
 
@@ -574,7 +588,7 @@ func TestQuietResignInAfterTwelveMinutes(t *testing.T) {
 	if resp, _ := r.signInOIDC(t, b, "/"); resp.StatusCode != 302 {
 		t.Fatalf("sign-in: %d", resp.StatusCode)
 	}
-	handle := b.jar["sb_session"].Value
+	handle := b.jar["__Host-sb_session"].Value
 	at := func(d time.Duration) { r.clk.set(t0.Add(d)) }
 	page := "/k/b1/changes?compare=base"
 
@@ -611,7 +625,7 @@ func TestQuietResignInAfterTwelveMinutes(t *testing.T) {
 	}
 	code, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), true)
 	resp, body = b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
-	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/k/b1/changes?compare=base" || b.jar["sb_session"].Value != handle {
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/k/b1/changes?compare=base" || b.jar["__Host-sb_session"].Value != handle {
 		t.Fatalf("quiet callback: %d %s", resp.StatusCode, body)
 	}
 	if seen := r.signIns(); len(seen) != 2 || seen[1].session != handle {
@@ -676,7 +690,7 @@ func TestKeyLoginOnce(t *testing.T) {
 		t.Fatalf("%d refused posts reached benchd", n)
 	}
 	resp, body = b.do("POST", "/key-login", post, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
-	if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"next":"/"}` || b.jar["sb_session"] == nil || !strings.Contains(setCookieLine(resp, "sb_session"), "SameSite=Lax") {
+	if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"next":"/"}` || b.jar["__Host-sb_session"] == nil || !strings.Contains(setCookieLine(resp, "__Host-sb_session"), "SameSite=Lax") {
 		t.Fatalf("key login: %d %s", resp.StatusCode, body)
 	}
 	if seen := r.signIns(); len(seen) != 1 || seen[0].req.KeyLogin == nil || seen[0].req.KeyLogin.Code != code || seen[0].source != "100.64.0.20" {
@@ -686,7 +700,7 @@ func TestKeyLoginOnce(t *testing.T) {
 	// but not Sec-Fetch-Site): the sign-in page.
 	again := r.tab()
 	resp, body = again.do("POST", "/key-login", post, "Content-Type", "application/json", "Origin", "http://"+r.s.address.String())
-	if resp.StatusCode != 401 || strings.TrimSpace(body) != `{"reauth":"/signin?note=key_failed"}` || again.jar["sb_session"] != nil {
+	if resp.StatusCode != 401 || strings.TrimSpace(body) != `{"reauth":"/signin?note=key_failed"}` || again.jar["__Host-sb_session"] != nil {
 		t.Fatalf("second use: %d %s", resp.StatusCode, body)
 	}
 	if _, page := again.do("GET", "/signin?note=key_failed", ""); !strings.Contains(page, "already used or has expired") || !strings.Contains(page, "bench web-login") {
@@ -701,16 +715,16 @@ func TestSignOutEndsAtBenchd(t *testing.T) {
 	r := newRig(t)
 	b := r.tab()
 	r.signInOIDC(t, b, "/")
-	handle := b.jar["sb_session"].Value
+	handle := b.jar["__Host-sb_session"].Value
 	if resp, body := b.do("GET", "/signout", ""); resp.StatusCode != 200 || !strings.Contains(body, `<form method="post" action="/signout">`) {
 		t.Fatalf("signout page: %d %s", resp.StatusCode, body)
 	}
 	// A cross-site post ends nothing.
-	if resp, _ := b.do("POST", "/signout", "", "Sec-Fetch-Site", "cross-site"); resp.StatusCode != 403 || b.jar["sb_session"] == nil {
+	if resp, _ := b.do("POST", "/signout", "", "Sec-Fetch-Site", "cross-site"); resp.StatusCode != 403 || b.jar["__Host-sb_session"] == nil {
 		t.Fatalf("cross-site signout: %d", resp.StatusCode)
 	}
 	resp, _ := b.do("POST", "/signout", "", "Sec-Fetch-Site", "same-origin")
-	if resp.StatusCode != 303 || resp.Header.Get("Location") != "/signin?note=signed_out" || b.jar["sb_session"] != nil {
+	if resp.StatusCode != 303 || resp.Header.Get("Location") != "/signin?note=signed_out" || b.jar["__Host-sb_session"] != nil {
 		t.Fatalf("signout: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	r.b.mu.Lock()
@@ -720,7 +734,7 @@ func TestSignOutEndsAtBenchd(t *testing.T) {
 		t.Fatalf("benchd: deleted %q, %d live", deleted, live)
 	}
 	// The old handle, sent again, is not a session here.
-	b.jar["sb_session"] = &http.Cookie{Name: "sb_session", Value: handle}
+	b.jar["__Host-sb_session"] = &http.Cookie{Name: "__Host-sb_session", Value: handle}
 	if resp, _ := b.do("GET", "/k/b1/changes", ""); resp.StatusCode != 302 || !strings.HasPrefix(resp.Header.Get("Location"), "/signin?") {
 		t.Fatalf("after signout: %d", resp.StatusCode)
 	}
@@ -790,14 +804,20 @@ func TestKeyLoginLeavesASignedInViewer(t *testing.T) {
 	r := newRig(t)
 	victim := r.tab()
 	r.signInOIDC(t, victim, "/")
-	handle := victim.jar["sb_session"].Value
+	handle := victim.jar["__Host-sb_session"].Value
 	foreign := strings.Repeat("F", 43)
 	r.b.mu.Lock()
 	r.b.codes[foreign] = true
 	r.b.mu.Unlock()
 	resp, body := victim.do("POST", "/key-login", `{"code":"`+foreign+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
-	if resp.StatusCode != 403 || setCookieLine(resp, "sb_session") != "" || victim.jar["sb_session"].Value != handle {
-		t.Fatalf("foreign code: %d %s %q", resp.StatusCode, body, setCookieLine(resp, "sb_session"))
+	if resp.StatusCode != 403 || setCookieLine(resp, "__Host-sb_session") != "" || victim.jar["__Host-sb_session"].Value != handle {
+		t.Fatalf("foreign code: %d %s %q", resp.StatusCode, body, setCookieLine(resp, "__Host-sb_session"))
+	}
+	if strings.TrimSpace(body) != `{"reauth":"/signin?note=key_other"}` {
+		t.Fatalf("foreign code reply: %s", body)
+	}
+	if _, page := victim.do("GET", "/signin?note=key_other", ""); !strings.Contains(page, "Sign out first to use this link") {
+		t.Fatalf("key_other page: %s", page)
 	}
 	r.b.mu.Lock()
 	deleted, live := len(r.b.deleted), r.b.sessions[handle]
@@ -822,10 +842,10 @@ func TestIssuerSignInReplacesAnotherPrincipal(t *testing.T) {
 		r.b.failDelete = failing
 		r.b.mu.Unlock()
 		b.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
-		old := b.jar["sb_session"].Value
+		old := b.jar["__Host-sb_session"].Value
 		resp, _ := r.signInOIDC(t, b, "/")
-		if resp.StatusCode != 403 || b.jar["sb_session"] != nil || !strings.Contains(setCookieLine(resp, "sb_session"), "Max-Age=0") {
-			t.Fatalf("failing %v: %d, cookie %q", failing, resp.StatusCode, setCookieLine(resp, "sb_session"))
+		if resp.StatusCode != 403 || b.jar["__Host-sb_session"] != nil || !strings.Contains(setCookieLine(resp, "__Host-sb_session"), "Max-Age=0") {
+			t.Fatalf("failing %v: %d, cookie %q", failing, resp.StatusCode, setCookieLine(resp, "__Host-sb_session"))
 		}
 		r.b.mu.Lock()
 		deleted := r.b.deleted
@@ -849,7 +869,7 @@ func TestIssuerRefusalsShowSignIn(t *testing.T) {
 		resp, _ := b.do("GET", "/signin?issuer=accounts&return=%2Fk%2Fb2", "")
 		_, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
 		resp, body := b.do("GET", "/callback?"+url.Values{"error": {e}, "state": {state}}.Encode(), "")
-		if resp.StatusCode != status || b.jar["sb_session"] != nil || !strings.Contains(body, `return=%2Fk%2Fb2"`) {
+		if resp.StatusCode != status || b.jar["__Host-sb_session"] != nil || !strings.Contains(body, `return=%2Fk%2Fb2"`) {
 			t.Errorf("%s: %d %s", e, resp.StatusCode, body)
 		}
 	}
@@ -895,7 +915,7 @@ func TestSignInStartsCappedPerSource(t *testing.T) {
 		}
 		b := r.tabFrom(addrs[1])
 		resp, body := b.do("GET", "/signin?issuer=accounts", "")
-		if resp.StatusCode != 429 || b.jar["sb_login"] != nil || !strings.Contains(body, "Too many sign-ins from your address") {
+		if resp.StatusCode != 429 || b.jar["__Host-sb_login"] != nil || !strings.Contains(body, "Too many sign-ins from your address") {
 			t.Fatalf("%s over the cap: %d %s", addrs[0], resp.StatusCode, body)
 		}
 	}
@@ -923,10 +943,10 @@ func TestCrossSiteStartNeverEndsASession(t *testing.T) {
 		r.b.codes[strings.Repeat("K", 43)] = true
 		r.b.mu.Unlock()
 		b.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
-		old := b.jar["sb_session"].Value
+		old := b.jar["__Host-sb_session"].Value
 		resp, body := r.signInOIDCFrom(t, b, "/", site)
-		if resp.StatusCode != 403 || setCookieLine(resp, "sb_session") != "" || b.jar["sb_session"].Value != old || !strings.Contains(body, "Sign out first") {
-			t.Fatalf("%q: %d %q %s", site, resp.StatusCode, setCookieLine(resp, "sb_session"), body)
+		if resp.StatusCode != 403 || setCookieLine(resp, "__Host-sb_session") != "" || b.jar["__Host-sb_session"].Value != old || !strings.Contains(body, "Sign out first") {
+			t.Fatalf("%q: %d %q %s", site, resp.StatusCode, setCookieLine(resp, "__Host-sb_session"), body)
 		}
 		r.b.mu.Lock()
 		deleted, live := len(r.b.deleted), r.b.sessions[old]

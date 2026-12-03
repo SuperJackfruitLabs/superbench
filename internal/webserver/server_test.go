@@ -310,7 +310,7 @@ func startBenchd(t *testing.T, f *fakeBenchd) string {
 func browser(remote string) *http.Request {
 	r := httptest.NewRequest("POST", "https://bench.example/callback", strings.NewReader("{}"))
 	r.RemoteAddr = remote
-	r.Header.Set("Cookie", "sb_session=secret-cookie; sb_login=sealed")
+	r.Header.Set("Cookie", "__Host-sb_session=secret-cookie; __Host-sb_login=sealed")
 	r.Header.Set("Authorization", "Bearer browser-token")
 	r.Header.Set("X-Forwarded-For", "198.51.100.66")
 	r.Header.Set("Forwarded", "for=198.51.100.66")

@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	sessionCookie = "sb_session"
-	loginCookie   = "sb_login"
-	// loginTTL is how long a started sign-in may take, as sb_login's Max-Age.
+	sessionCookie = "__Host-sb_session"
+	loginCookie   = "__Host-sb_login"
+	// loginTTL is how long a started sign-in may take, as __Host-sb_login's Max-Age.
 	loginTTL = 600 * time.Second
 	// quietLead and quietEvery are ruling 3: a quiet re-sign-in from three
 	// minutes before an issuer's grants lapse, at most every 12 minutes.
@@ -45,7 +45,7 @@ const (
 // quietRefusals are the issuer errors that mean "sign in visibly".
 var quietRefusals = map[string]bool{"login_required": true, "consent_required": true, "interaction_required": true}
 
-// login is sb_login's sealed content: one started sign-in.
+// login is __Host-sb_login's sealed content: one started sign-in.
 type login struct {
 	State    string `json:"s"`
 	Nonce    string `json:"n"`
@@ -100,7 +100,14 @@ func newSignins() *signins {
 
 // source is the viewer's address: the connection's peer, or in proxy mode
 // the loopback proxy's right-most X-Forwarded-For entry (webreach.Source).
-func (s *Server) source(r *http.Request) (netip.Addr, bool) { return webreach.Source(r, s.proxy) }
+// A proxied request without one is logged (fixed text: never the header).
+func (s *Server) source(r *http.Request) (netip.Addr, bool) {
+	a, ok := webreach.Source(r, s.proxy)
+	if !ok && s.proxy {
+		log.Print("bench-web: proxy mode: request has no usable X-Forwarded-For")
+	}
+	return a, ok
+}
 
 // sourceOf is r's source for the start cap: the viewer's IPv4 address, or
 // its IPv6 /64. A request without one shares the zero prefix.
@@ -159,7 +166,7 @@ func (t *signins) prune(now time.Time) {
 // spend marks state used; false if it already was. A full set forgets its
 // oldest state: refusing instead would let one loop of sign-ins lock out
 // everyone, and replaying a forgotten state still needs the victim's own
-// sb_login, which the callback cleared. Starts are capped per source.
+// __Host-sb_login, which the callback cleared. Starts are capped per source.
 func (t *signins) spend(state string, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -232,7 +239,7 @@ func (t *signins) quiet(handle string, now time.Time, claim bool) (string, bool)
 	return v.issuer, true
 }
 
-// handle is the request's sb_session handle, if it has the handle's shape.
+// handle is the request's __Host-sb_session handle, if it has the handle's shape.
 func handle(r *http.Request) string {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || !webproto.ValidHandle(c.Value) {
@@ -350,10 +357,11 @@ func (s *Server) signin(w http.ResponseWriter, r *http.Request) {
 var notes = map[string]string{
 	"signed_out": "You are signed out.",
 	"key_failed": "That key sign-in link was already used or has expired. Run bench web-login again.",
+	"key_other":  "You are signed in as someone else. Sign out first to use this link.",
 }
 
 // start begins a sign-in with the named issuer: a fresh state, nonce and
-// PKCE verifier sealed in sb_login, and a redirect to the issuer.
+// PKCE verifier sealed in __Host-sb_login, and a redirect to the issuer.
 func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string, quiet bool) {
 	if !s.signins.allowStart(s.sourceOf(r), s.now()) {
 		page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Message: "Too many sign-ins from your address. Try again in a few minutes."})
@@ -387,7 +395,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string
 	w.WriteHeader(http.StatusFound)
 }
 
-// started is the request's sb_login, if this process sealed it less than
+// started is the request's __Host-sb_login, if this process sealed it less than
 // loginTTL ago.
 func (s *Server) started(r *http.Request) (login, bool) {
 	c, err := r.Cookie(loginCookie)
@@ -403,7 +411,7 @@ func (s *Server) started(r *http.Request) (login, bool) {
 	return l, age >= -time.Minute && age <= loginTTL
 }
 
-// callback is the issuer's redirect back. sb_login is cleared whatever the
+// callback is the issuer's redirect back. __Host-sb_login is cleared whatever the
 // outcome; its state must match in constant time and is spent once.
 func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	if !allow(w, r, http.MethodGet) {
@@ -467,7 +475,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusFound)
 }
 
-// setSession sets sb_session: a session cookie (no Max-Age), Lax so a link
+// setSession sets __Host-sb_session: a session cookie (no Max-Age), Lax so a link
 // from another site (a card in SuperPipeline) arrives signed in (ruling
 // R5). Every route that changes state is a POST with a same-origin check.
 func setSession(w http.ResponseWriter, h string) {
@@ -604,6 +612,10 @@ func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 	// A key link never ends the browser's session: another principal's
 	// code is refused and the session stays (no replace).
 	h, status := s.open(w, r, body, "key", "", false)
+	if status == http.StatusForbidden {
+		writeJSON(w, status, map[string]string{"reauth": "/signin?note=key_other"})
+		return
+	}
 	if status != http.StatusOK {
 		writeJSON(w, status, failed)
 		return

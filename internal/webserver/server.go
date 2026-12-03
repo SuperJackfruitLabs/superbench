@@ -48,7 +48,7 @@ type Server struct {
 	public  string         // web_public_url: the origin when set
 	proxy   bool           // behind a loopback proxy: the viewer is its X-Forwarded-For
 	keys    bool           // listed keys are on: the sign-in page says how
-	seal    sealer         // sb_login's in-memory key
+	seal    sealer         // __Host-sb_login's in-memory key
 	tokens  *http.Client   // issuers' token endpoints
 	signins *signins
 }

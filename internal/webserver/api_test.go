@@ -342,7 +342,7 @@ func TestForbiddenMeansSignIn(t *testing.T) {
 	} {
 		o := &observer{benches: map[string]string{"b1": benchB1}, refuse: map[string]string{}}
 		_, b := pageRig(t, o)
-		stale := *b.jar["sb_session"]
+		stale := *b.jar["__Host-sb_session"]
 		o.mu.Lock()
 		if tc.refuseRead {
 			o.refuse["b1"] = webproto.CodeForbidden
@@ -358,11 +358,11 @@ func TestForbiddenMeansSignIn(t *testing.T) {
 		if strconv.Itoa(resp.StatusCode) != tc.status || got != tc.where {
 			t.Fatalf("%s: %d %q", tc.target, resp.StatusCode, got)
 		}
-		if line := setCookieLine(resp, "sb_session"); !strings.Contains(line, "Max-Age=0") {
+		if line := setCookieLine(resp, "__Host-sb_session"); !strings.Contains(line, "Max-Age=0") {
 			t.Fatalf("%s: cookie not cleared: %q", tc.target, line)
 		}
 		// The old handle, sent again, is a stranger now: no call reaches benchd.
-		b.jar["sb_session"] = &stale
+		b.jar["__Host-sb_session"] = &stale
 		before := o.count()
 		if resp, _ := b.do("GET", "/api/me", ""); resp.StatusCode != 401 {
 			t.Fatalf("%s: old handle still admitted: %d", tc.target, resp.StatusCode)

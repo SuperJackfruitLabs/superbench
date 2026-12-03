@@ -128,7 +128,7 @@ func TestKeyLoginOnlyFromPrivateSources(t *testing.T) {
 				t.Fatalf("%s: key-login page %d %s", remote, resp.StatusCode, body)
 			}
 		}
-		if resp, _ := keyPost(b, code); resp.StatusCode != 403 || b.jar["sb_session"] != nil {
+		if resp, _ := keyPost(b, code); resp.StatusCode != 403 || b.jar["__Host-sb_session"] != nil {
 			t.Fatalf("%s: key login %d", remote, resp.StatusCode)
 		}
 		// The sign-in page offers the issuer alone.
@@ -151,7 +151,7 @@ func TestKeyLoginOnlyFromPrivateSources(t *testing.T) {
 		if resp, body := b.do("GET", "/key-login", "", "Sec-Fetch-Site", "none"); resp.StatusCode != 200 || !strings.Contains(body, `<script src="/key-login.js"`) {
 			t.Fatalf("%s: key-login page %d", remote, resp.StatusCode)
 		}
-		if resp, body := keyPost(b, c); resp.StatusCode != 200 || b.jar["sb_session"] == nil {
+		if resp, body := keyPost(b, c); resp.StatusCode != 200 || b.jar["__Host-sb_session"] == nil {
 			t.Fatalf("%s: key login %d %s", remote, resp.StatusCode, body)
 		}
 		if _, page := r.tabFrom(remote).do("GET", "/signin", ""); !strings.Contains(page, "bench web-login") {
@@ -189,6 +189,9 @@ func TestProxyModeUsesForwardedSource(t *testing.T) {
 		if resp, _ := r.tabFrom(tc.remote).do("GET", "/key-login", "", append(headers, "Sec-Fetch-Site", "none")...); resp.StatusCode != 403 {
 			t.Errorf("%s %q: key-login page %d", tc.remote, tc.xff, resp.StatusCode)
 		}
+	}
+	if logs := r.logs.String(); !strings.Contains(logs, "bench-web: proxy mode: request has no usable X-Forwarded-For") || strings.Contains(logs, "garbage") {
+		t.Errorf("proxy-mode log: %q", logs)
 	}
 	if resp, _ := keyPost(r.tabFrom("100.64.0.30:6003"), code, "X-Forwarded-For", "203.0.113.9"); resp.StatusCode != 200 || source() != "100.64.0.30" {
 		t.Fatalf("private peer with a forged header: %d", resp.StatusCode)
