@@ -249,6 +249,15 @@ func (t *signins) quiet(handle string, now time.Time, claim bool) (string, bool)
 	return v.issuer, true
 }
 
+// quietFree reports whether a quiet re-sign-in could start for handle now
+// that one is due: none was tried in the last quietEvery.
+func (t *signins) quietFree(handle string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v, ok := t.viewers[handle]
+	return ok && v.method == "oidc" && (v.quietAt.IsZero() || now.Sub(v.quietAt) >= quietEvery)
+}
+
 // handle is the request's __Host-sb_session handle, if it has the handle's shape.
 func handle(r *http.Request) string {
 	c, err := r.Cookie(sessionCookie)

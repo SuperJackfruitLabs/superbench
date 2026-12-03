@@ -722,3 +722,38 @@ func TestSignOutPartialFailure(t *testing.T) {
 		t.Fatalf("second end: %v", err)
 	}
 }
+
+// leavingDoor fails a call whose request the viewer has left, as the pool does.
+type leavingDoor struct{ *fakeDoor }
+
+func (d leavingDoor) Do(ctx context.Context, host string, r webproto.RelayRequest) (webproto.RelayReply, error) {
+	if ctx.Err() != nil {
+		return webproto.RelayReply{}, fmt.Errorf("%w: %v", webdoor.ErrUnreachable, ctx.Err())
+	}
+	return d.fakeDoor.Do(ctx, host, r)
+}
+
+// TestLeavingKeepsTheToken: a viewer who leaves while a host session is
+// being opened does not spend the token there unheard: the opening runs to
+// its end and the next page reads that host with no sign-in.
+func TestLeavingKeepsTheToken(t *testing.T) {
+	clk := &clock{t: t0}
+	d := newDoor(clk.now)
+	s := webfront.NewSessions(workspace(), leavingDoor{d}, clk.now)
+	nonce := randomText(32)
+	_, raw, err := s.SignIn(context.Background(), viewerSource, "", login("accounts", d.mint("ada", nonce, 10*time.Minute), nonce))
+	got, perr := webproto.ParseSessionReply(raw)
+	sess, ok := got.(*webproto.Session)
+	if err != nil || perr != nil || !ok {
+		t.Fatalf("sign-in: %v %v", err, perr)
+	}
+	left, cancel := context.WithCancel(webserver.WithHost(context.Background(), "b"))
+	cancel()
+	if _, _, err := s.Do(left, "POST", "/v2/web/observe", sess.Session, []byte(`{"operation":"inventory"}`)); err == nil {
+		t.Fatal("an observation for a viewer who left was answered")
+	}
+	status, body, err := s.Do(webserver.WithHost(context.Background(), "b"), "POST", "/v2/web/observe", sess.Session, []byte(`{"operation":"inventory"}`))
+	if err != nil || status != 200 || string(body) != `{"host":"b"}` {
+		t.Fatalf("b after the viewer came back: %d %s %v", status, body, err)
+	}
+}

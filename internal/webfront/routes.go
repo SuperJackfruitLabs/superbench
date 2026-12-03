@@ -6,7 +6,10 @@ package webfront
 // cannot be reached costs one timeout per page load at most. A host that
 // cannot be read (a door error, a refused session, a refusal or a reply
 // off the contract) is listed unreachable and nothing else about it is
-// shown. Each host decides what the viewer sees there.
+// shown. So is a host that needs a token the front can no longer give,
+// while another host was read: one host never turns the whole list into a
+// sign-in (webserver.ErrSomeSignInAgain). Each host decides what the
+// viewer sees there.
 
 import (
 	"context"
@@ -56,8 +59,9 @@ type hostList struct {
 }
 
 // inventories reads every host's inventory for the viewer at once, in
-// config order. A host needing a token the front cannot give makes it
-// webserver.ErrSignInAgain.
+// config order. A host needing a token the front cannot give is listed
+// unreadable with webserver.ErrSomeSignInAgain when another host was read,
+// else the read is webserver.ErrSignInAgain.
 func (s *Sessions) inventories(ctx context.Context, handle string) ([]hostList, error) {
 	out := make([]hostList, len(s.hosts))
 	errs := make([]error, len(s.hosts))
@@ -66,10 +70,16 @@ func (s *Sessions) inventories(ctx context.Context, handle string) ([]hostList, 
 		wg.Go(func() { out[i], errs[i] = s.inventory(ctx, handle, h.Name) })
 	}
 	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
+	need, read := false, false
+	for i, err := range errs {
+		need = need || errors.Is(err, webserver.ErrSignInAgain)
+		read = read || out[i].ok
+	}
+	switch {
+	case need && read:
+		return out, webserver.ErrSomeSignInAgain
+	case need:
+		return nil, webserver.ErrSignInAgain
 	}
 	return out, nil
 }
@@ -147,12 +157,10 @@ func unreachable(err error) string {
 }
 
 // Find is the first host, in config order, whose inventory for the viewer
-// holds key; "" when none does or none could be read.
+// holds key; "" when none does or none could be read, with the hosts'
+// need of a sign-in when no host read holds key.
 func (s *Sessions) Find(ctx context.Context, handle, key string) (string, error) {
 	lists, err := s.inventories(ctx, handle)
-	if err != nil {
-		return "", err
-	}
 	for i, l := range lists {
 		for _, k := range l.keys {
 			if k == key {
@@ -160,7 +168,7 @@ func (s *Sessions) Find(ctx context.Context, handle, key string) (string, error)
 			}
 		}
 	}
-	return "", nil
+	return "", err
 }
 
 // Row is one bench of the merged list: the host it is on and the bench as
@@ -180,10 +188,12 @@ type Merged struct {
 	ObservedAt  string   `json:"observed_at,omitempty"`
 }
 
-// Benches is the merged bench list for the viewer (Merged, as JSON).
+// Benches is the merged bench list for the viewer (Merged, as JSON); with
+// webserver.ErrSomeSignInAgain the hosts that need a sign-in are listed
+// unreachable.
 func (s *Sessions) Benches(ctx context.Context, handle string) ([]byte, error) {
 	lists, err := s.inventories(ctx, handle)
-	if err != nil {
+	if lists == nil {
 		return nil, err
 	}
 	m := Merged{Benches: []Row{}, Unreachable: []string{}}
@@ -204,5 +214,9 @@ func (s *Sessions) Benches(ctx context.Context, handle string) ([]byte, error) {
 	if !at.IsZero() {
 		m.ObservedAt = webproto.Stamp(at)
 	}
-	return json.Marshal(m)
+	raw, merr := json.Marshal(m)
+	if merr != nil {
+		return nil, merr
+	}
+	return raw, err
 }

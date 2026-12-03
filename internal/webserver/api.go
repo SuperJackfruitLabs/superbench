@@ -109,13 +109,16 @@ func hostPath(p string) (string, string) {
 // search is workspace mode's /k/<key>…: a 302 to the same page on the first
 // host, in config order, whose inventory for the viewer holds key, else the
 // no-access page, the same reply whether no host has key or none lets the
-// viewer see it. A host that cannot be read is skipped.
+// viewer see it. A host that cannot be read is skipped, and so is one that
+// needs a sign-in while a quiet re-sign-in cannot start.
 func (s *Server) search(w http.ResponseWriter, r *http.Request, v Viewer, key string) {
 	host, err := "", error(nil)
 	if benchKeyShape.MatchString(key) {
 		host, err = s.front.Find(r.Context(), v.Handle, key)
 	}
 	switch {
+	case errors.Is(err, ErrSomeSignInAgain) && !s.signins.quietFree(v.Handle, s.now()):
+		s.index(w, http.StatusNotFound)
 	case errors.Is(err, ErrSignInAgain):
 		s.signInAgain(w, r, v)
 	case host == "":
@@ -131,9 +134,13 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, v Viewer, key st
 }
 
 // benches is workspace mode's /api/benches: every host's inventory, merged.
+// A host needing a sign-in while others were read starts a quiet re-sign-in
+// only when one can start; else it is listed unreachable.
 func (s *Server) benches(w http.ResponseWriter, r *http.Request, v Viewer) {
 	reply, err := s.front.Benches(r.Context(), v.Handle)
 	switch {
+	case errors.Is(err, ErrSomeSignInAgain) && !s.signins.quietFree(v.Handle, s.now()):
+		writeReply(w, http.StatusOK, reply)
 	case errors.Is(err, ErrSignInAgain):
 		s.signInAgain(w, r, v)
 	case err != nil:

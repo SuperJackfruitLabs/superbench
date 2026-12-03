@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -408,13 +409,70 @@ func TestSignInAgainAcrossHosts(t *testing.T) {
 	if resp, body := s.get(t, "/api/benches"); resp.StatusCode != 401 || body != `{"reauth":"/signin?return=%2F"}`+"\n" || cookieOf(resp, "__Host-sb_session") != nil {
 		t.Fatalf("merged list: %d %s", resp.StatusCode, body)
 	}
-	if got := s.reply(t, "/k/a1"); got.status != 302 || !strings.HasPrefix(got.location, "/signin?return=%2Fk%2Fa1") && !strings.HasPrefix(got.location, "https://accounts.example/authorize?") {
+	if got := s.reply(t, "/k/c1"); got.status != 302 || !strings.HasPrefix(got.location, "/signin?return=%2Fk%2Fc1") && !strings.HasPrefix(got.location, "https://accounts.example/authorize?") {
 		t.Fatalf("search: %+v", got)
 	}
 	// The quiet re-sign-in renews the hosts; c opens again with the new token.
 	s.signIn(t)
 	if rows, down, _ := s.merged(t); !slices.Equal(rows, []string{"a/a1", "c/c1"}) || len(down) != 0 {
 		t.Fatalf("after the re-sign-in: %v %v", rows, down)
+	}
+}
+
+// quiet does the quiet re-sign-in /signin starts, as the browser follows it.
+func (s *site) quiet(t *testing.T, step string) {
+	t.Helper()
+	resp, body := s.get(t, "/signin?return=%2F")
+	if resp.StatusCode != 302 {
+		t.Fatalf("%s: /signin %d (not a quiet start): %.200s", step, resp.StatusCode, body)
+	}
+	to, _ := url.Parse(resp.Header.Get("Location"))
+	login := cookieOf(resp, "__Host-sb_login")
+	q := to.Query()
+	code := randomText(16)
+	s.iss.mu.Lock()
+	s.iss.codes[code] = s.mint("ada", q.Get("nonce"), time.Hour)
+	s.iss.mu.Unlock()
+	if resp, body = s.do(t, "GET", "/callback?"+url.Values{"code": {code}, "state": {q.Get("state")}}.Encode(), login); resp.StatusCode != 302 {
+		t.Fatalf("%s: callback %d %s", step, resp.StatusCode, body)
+	}
+}
+
+// TestOneHostSignInAgainKeepsTheList: hosts restarting one after another
+// (their sessions gone) within the quiet re-sign-in's interval: the first
+// starts a quiet re-sign-in; the next, while no other can start, is listed
+// unreachable and the other hosts show as usual, never the sign-in page.
+func TestOneHostSignInAgainKeepsTheList(t *testing.T) {
+	s := newSite(t)
+	s.signIn(t)
+	s.grant(map[string][]string{"a": {"a1"}, "b": {"b1"}, "c": {"c1"}})
+	s.merged(t)
+	s.door.kill("a")
+	if resp, body := s.get(t, "/api/benches"); resp.StatusCode != 401 {
+		t.Fatalf("a restarted: %d %s", resp.StatusCode, body)
+	}
+	s.quiet(t, "a restarted")
+	if rows, down, _ := s.merged(t); !slices.Equal(rows, []string{"a/a1", "b/b1", "c/c1"}) || len(down) != 0 {
+		t.Fatalf("after the quiet re-sign-in: %v %v", rows, down)
+	}
+	s.door.kill("b")
+	for range 2 {
+		if rows, down, _ := s.merged(t); !slices.Equal(rows, []string{"a/a1", "c/c1"}) || !slices.Equal(down, []string{"b"}) {
+			t.Fatalf("b restarted: %v %v", rows, down)
+		}
+		if got := s.reply(t, "/k/c1"); got.status != 302 || got.location != "/h/c/k/c1" {
+			t.Fatalf("search on c: %+v", got)
+		}
+		if got := s.reply(t, "/k/b1"); got.status != 404 {
+			t.Fatalf("search for b's bench: %+v", got)
+		}
+	}
+	// b's own pages still ask for a sign-in.
+	if resp, body := s.get(t, "/api/h/b/benches"); resp.StatusCode != 401 {
+		t.Fatalf("b's list: %d %s", resp.StatusCode, body)
+	}
+	if rows, _, _ := s.merged(t); !slices.Equal(rows, []string{"a/a1", "c/c1"}) {
+		t.Fatalf("list after b's page: %v", rows)
 	}
 }
 

@@ -7,7 +7,10 @@ package webfront
 // the viewer needs that host; a quiet re-sign-in renews every host opened.
 // An ID token is handed to each host at most once, and never past its
 // lifetime: a host that needs one the front can no longer give answers
-// webserver.ErrSignInAgain, which starts a quiet re-sign-in. Host handles,
+// webserver.ErrSignInAgain, which starts a quiet re-sign-in. A call that
+// presents a token or ends a host session runs to its end (the door's own
+// timeout bounds it) even when the viewer leaves, so a reload does not
+// spend a token unheard. Host handles,
 // tokens and nonces are never logged and never reach the browser.
 
 import (
@@ -235,6 +238,7 @@ func (s *Sessions) open(ctx context.Context, source string, t idToken) (webproto
 // as the current token. When no opened host could be reached, t may renew
 // the viewer through an unopened host instead (fallback).
 func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, t idToken) (webproto.Session, string) {
+	ctx = context.WithoutCancel(ctx)
 	v.mu.Lock()
 	slots := make(map[string]*slot, len(v.slots))
 	for name, sl := range v.slots {
@@ -469,7 +473,7 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 		sl.refused = t.raw
 		return "", fmt.Errorf("%w: %s: %s", ErrHostRefused, host.Name, code)
 	case sl.principal != "" && got.Principal != sl.principal:
-		s.endHost(ctx, host.Name, got.Session)
+		s.endHost(context.WithoutCancel(ctx), host.Name, got.Session)
 		return "", webserver.ErrSignInAgain
 	}
 	sl.handle, sl.principal = got.Session, got.Principal
@@ -480,6 +484,7 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 // name for the issuer, renewing handle when it is not empty. It returns the
 // session, or the host's refusal code, or the door's error.
 func (s *Sessions) present(ctx context.Context, host Host, handle, source string, t idToken) (webproto.Session, string, error) {
+	ctx = context.WithoutCancel(ctx)
 	// Built here: webproto.OIDCLogin refuses to marshal an ID token.
 	type oidc struct {
 		Issuer  string `json:"issuer"`
@@ -541,7 +546,7 @@ func (s *Sessions) end(ctx context.Context, handle string) (int, []byte, error) 
 			sl.handle = ""
 			sl.mu.Unlock()
 			if h != "" {
-				errs <- s.endHost(ctx, name, h)
+				errs <- s.endHost(context.WithoutCancel(ctx), name, h)
 			}
 		})
 	}

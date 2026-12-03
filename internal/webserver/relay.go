@@ -31,10 +31,15 @@ type Relayer interface {
 // session stays and its quiet re-sign-in is due at once.
 var ErrSignInAgain = errors.New("web relay: sign in again")
 
+// ErrSomeSignInAgain: some hosts need a fresh ID token while others were
+// read. Their quiet re-sign-in starts only if one can start now; else the
+// others are shown (Benches' reply lists those hosts unreachable).
+var ErrSomeSignInAgain = fmt.Errorf("%w: some hosts", ErrSignInAgain)
+
 // Front is workspace mode's view across hosts (webfront's Sessions): the
 // host names of its config, and the reads that span them. Its errors are
-// ErrSignInAgain only; a host it cannot read is skipped or listed
-// unreachable.
+// ErrSignInAgain or ErrSomeSignInAgain (or the request's end); a host it
+// cannot read is skipped or listed unreachable.
 type Front interface {
 	Relayer
 	// Known reports whether name is one of the workspace's hosts.
