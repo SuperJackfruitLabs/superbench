@@ -200,3 +200,19 @@ func TestWebRouteReachesRemoteForAnyPeer(t *testing.T) {
 		t.Fatal("web", web, "remote status", remoteStatus, "off", offStranger, offOperator)
 	}
 }
+
+// The relay uid is neither root nor benchd's own uid, even when neither is
+// an operator or reader.
+func TestWebRelayRefusesRootAndSelf(t *testing.T) {
+	for _, uid := range []string{"0", strconv.Itoa(os.Getuid()), strconv.Itoa(os.Geteuid())} {
+		if _, err := webRelay(uid, true, nil, nil); err == nil || !strings.Contains(err.Error(), "neither root nor") {
+			t.Fatalf("relay uid %s accepted: %v", uid, err)
+		}
+		if _, err := webRelay(uid, false, nil, nil); err != nil {
+			t.Fatalf("web off checked relay uid %s: %v", uid, err)
+		}
+	}
+	if got, err := webRelay("4242", true, nil, nil); err != nil || got != 4242 {
+		t.Fatal(got, err)
+	}
+}

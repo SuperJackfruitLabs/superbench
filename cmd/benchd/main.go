@@ -114,8 +114,8 @@ func run(args []string, load func() (activation.Switches, error), serve func(con
 }
 
 // webRelay is the relay uid web needs: set, and neither an operator nor a
-// reader, so the relay holds no authority of its own. With web off it is
-// unused and not checked beyond being a uid.
+// reader, nor root nor benchd's own uid, so the relay holds no authority of
+// its own. With web off it is unused and not checked beyond being a uid.
 func webRelay(text string, web bool, operators, readers map[uint32]bool) (uint32, error) {
 	if text == "" {
 		if web {
@@ -129,6 +129,9 @@ func webRelay(text string, web bool, operators, readers map[uint32]bool) (uint32
 	}
 	if web && (operators[uint32(uid)] || readers[uint32(uid)]) {
 		return 0, errors.New("the web relay uid must be neither an operator nor a reader uid")
+	}
+	if web && (uid == 0 || uint32(uid) == uint32(os.Getuid()) || uint32(uid) == uint32(os.Geteuid())) {
+		return 0, errors.New("the web relay uid must be neither root nor benchd's own uid")
 	}
 	return uint32(uid), nil
 }
