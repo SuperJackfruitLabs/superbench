@@ -136,3 +136,46 @@ The installer creates no certificates; bring your own. `bench-web` reads both fi
   unit hides the first three and gives `bench-web` its own `/tmp` and `/var/tmp`, so files there
   are never found. A key in a directory only root can enter, such as a certificate tool's private store,
   is copied out with the right owner and mode, not linked.
+
+## Workspace mode
+
+A workspace front serves the benches of several hosts behind one sign-in. It is chosen by the
+presence of `/etc/superbench-web/workspace.json`. Without that file `bench-web` runs as described
+above. With it, `bench-web` does not read the activation file's `web*` keys and never dials
+`benchd`'s socket; it still refuses to run as root or as the `superbench` user.
+
+The file must be a regular file (never a symlink) owned by `root`, group `superbench-web`, mode
+exactly 0640. It is strict JSON: unknown fields, duplicate keys, `null` and trailing data are
+refused. A config error is printed as `bench-web: workspace config: <reason>` and `bench-web`
+exits 1; nothing is served.
+
+```json
+{
+  "workspace": "acme",
+  "public_url": "https://bench.example.com",
+  "listen": "[::1]:8080",
+  "issuer": {
+    "name": "main",
+    "issuer": "https://id.example.com",
+    "client_id": "bench-web",
+    "authorization_endpoint": "https://id.example.com/authorize",
+    "token_endpoint": "https://id.example.com/token"
+  },
+  "relay_key": "/etc/superbench-web/relay_key",
+  "hosts": [
+    {"name": "alpha", "door": "[fd7a:115c::1]:2222", "host_key": "SHA256:<43 characters>"}
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `workspace` | The workspace's name: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter. It is the name the front's relay key is known by on each host. |
+| `public_url` | The address browsers use, exactly as `web_public_url`: `https://<hostname>` or `https://<hostname>:<port>`, a lower-case DNS name with no path, query or fragment. |
+| `listen` | The `ip:port` the front binds: a loopback address with a nonzero port. It serves plain HTTP behind a tunnel or proxy, and proxy mode is always on. |
+| `issuer` | The one OpenID provider viewers sign in with: `name` (1 to 40 characters of `a-z`, `0-9`, `-`), `issuer`, `authorization_endpoint` and `token_endpoint` (`https` URLs without credentials or fragment) and `client_id`. |
+| `relay_key` | An absolute path to an unencrypted ed25519 private key, mode exactly 0600 and owned by the user running `bench-web`. The front's keypair for the hosts' relay doors; never logged. |
+| `hosts` | 1 to 64 hosts, each with a unique `name` (1 to 40 characters of `a-z`, `0-9`, `-`), the host's relay `door` (`ip:port`), its pinned `host_key` (`SHA256:` and 43 base64 characters, as `ssh-keygen -lf` prints) and an optional `issuer_name`, the name the host knows the issuer by (default `issuer.name`). |
+
+Host keys are pinned: a host presenting any other key is refused before the front sends it a
+request or a token, and the key is never trusted on first use.

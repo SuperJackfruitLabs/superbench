@@ -164,7 +164,8 @@ func TestArchitecture(t *testing.T) {
 				"internal/websession":              {"internal/remotegrant"},                                             // Web sessions and one-time key login codes, in memory.
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
-				"cmd/bench-web":                    {"internal/activation", "internal/webserver"},
+				"cmd/bench-web":                    {"internal/activation", "internal/webfront", "internal/webserver"},
+				"internal/webfront":                {"internal/activation", "internal/webdoor"}, // A workspace front: config, host sessions, routing.
 				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webui"},
 				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.
 				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.

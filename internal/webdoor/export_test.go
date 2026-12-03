@@ -9,3 +9,6 @@ func SetTimeouts(connect, request time.Duration) (restore func()) {
 	connectTimeout, requestTimeout = connect, request
 	return func() { connectTimeout, requestTimeout = oldConnect, oldRequest }
 }
+
+// LoadSignerAs is LoadSigner with the expected owner replaced. Tests only.
+func LoadSignerAs(path string, uid int) (Signer, error) { return loadSigner(path, uid) }

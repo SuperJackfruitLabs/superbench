@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"os/user"
@@ -18,11 +19,12 @@ import (
 	"syscall"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webfront"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
 )
 
 func main() {
-	os.Exit(run(os.Args, env{uid: os.Getuid(), euid: os.Geteuid(), lookup: user.Lookup, load: activation.Load, stderr: os.Stderr}))
+	os.Exit(run(os.Args, env{uid: os.Getuid(), euid: os.Geteuid(), lookup: user.Lookup, load: activation.Load, workspace: webfront.Load, stderr: os.Stderr}))
 }
 
 // env is what run reads from the process, replaceable in tests.
@@ -30,6 +32,7 @@ type env struct {
 	uid, euid int
 	lookup    func(string) (*user.User, error)
 	load      func() (activation.Switches, error)
+	workspace func() (webfront.Config, error) // nil or fs.ErrNotExist: standalone
 	stderr    io.Writer
 }
 
@@ -51,6 +54,18 @@ func run(args []string, e env) int {
 	if err := webserver.RefuseUser(e.uid, e.euid, e.lookup); err != nil {
 		fmt.Fprintln(e.stderr, err)
 		return 1
+	}
+	// A workspace config file selects workspace mode: the activation file's
+	// web keys are not read and the local socket is never dialled.
+	if e.workspace != nil {
+		cfg, err := e.workspace()
+		if err == nil {
+			return serveWorkspace(cfg, e)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintln(e.stderr, "bench-web:", err)
+			return 1
+		}
 	}
 	// Activation comes only from the fixed root-owned file, as for benchd.
 	switches, err := e.load()
@@ -75,4 +90,11 @@ func run(args []string, e env) int {
 		return 1
 	}
 	return 0
+}
+
+// serveWorkspace is the seam for workspace mode: it receives the validated
+// config. The server itself is not built yet, so it refuses to start.
+func serveWorkspace(cfg webfront.Config, e env) int {
+	fmt.Fprintf(e.stderr, "bench-web: workspace %s: workspace mode is not served yet\n", cfg.Workspace)
+	return 1
 }

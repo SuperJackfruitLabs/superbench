@@ -143,3 +143,7 @@ func plainEmail(e string) bool {
 	}
 	return strings.Count(e, "@") == 1
 }
+
+// ValidPublicURL is web_public_url's rule for other readers of the same kind
+// of value: it returns the URL as browsers write the origin.
+func ValidPublicURL(text string) (string, bool) { return publicURL(text, true) }
