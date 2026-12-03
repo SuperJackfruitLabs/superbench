@@ -475,6 +475,25 @@ func TestStatusAdvertisesFeatures(t *testing.T) {
 	}
 }
 
+// While web is on, status lists the open web sessions beside the SSH ones
+// and advertises "web"; off, neither appears.
+func TestStatusListsWebSessions(t *testing.T) {
+	f := newFixture(t)
+	f.h.Watchers = true
+	status, body := f.status(t, "")
+	if status != 200 || strings.Contains(string(body), "web") {
+		t.Fatal("web off", status, string(body))
+	}
+	open := []remoteproto.WebSession{{Principal: "acme:carol", Method: "oidc", Source: "192.0.2.7", StartedAt: "2026-12-03T09:00:00Z"}}
+	f.h.WebSessions = func() []remoteproto.WebSession { return open }
+	status, body = f.status(t, "")
+	result, err := remoteproto.ParseResponse(body, status, "remote_status")
+	var st remoteproto.Status
+	if err != nil || remoteproto.Decode(result, &st) != nil || strings.Join(st.Features, ",") != "labels,watchers,web" || len(st.WebSessions) != 1 || st.WebSessions[0] != open[0] || st.Sessions == nil {
+		t.Fatal("web on", status, string(body), err)
+	}
+}
+
 func TestStatusShowsWorkspaceLabels(t *testing.T) {
 	f := newFixture(t)
 	status, body := f.status(t, "card")

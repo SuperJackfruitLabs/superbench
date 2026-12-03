@@ -50,6 +50,8 @@ type Handler struct {
 	// Caller names a uid's role for the grant and watch routes; nil refuses
 	// every uid.
 	Caller func(uid uint32) (remotestate.Caller, bool)
+	// WebSessions, set only while web is on, lists the open web sessions.
+	WebSessions func() []remoteproto.WebSession
 }
 
 // Serve routes one request. admit, when set, reserves the connection's normal
@@ -224,6 +226,9 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 	}
 	if h.Watchers {
 		out.Features = append(out.Features, "watchers")
+	}
+	if h.WebSessions != nil {
+		out.Features, out.WebSessions = append(out.Features, "web"), h.WebSessions()
 	}
 	if w := s.Workspace; w != nil {
 		out.Workspace = &remoteproto.WorkspaceLabels{Key: w.Key, BenchID: w.BenchID, Labels: w.Labels, LabelsBy: w.LabelsBy}

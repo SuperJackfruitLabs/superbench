@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webapi"
 )
 
 var (
@@ -68,6 +70,7 @@ type Access struct {
 	// process's life, so a reload keeps the replay set and the fetched keys.
 	verifier *remoteoidc.Verifier
 	jwks     *remoteoidc.Source
+	web      *webapi.Handler // nil unless web is on
 
 	mu        sync.Mutex
 	serving   bool
@@ -81,8 +84,9 @@ type Access struct {
 // With remote_watchers, remote_keys or remote_oidc on it reads the remote
 // policy, and refuses one that does not load or whose inline key set does not
 // parse; otherwise it opens no file, and never a key or socket. With
-// remote_oidc on it makes the token verifier, which fetches nothing yet.
-func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool) (*Access, error) {
+// remote_oidc on it makes the token verifier, which fetches nothing yet. With
+// web on it builds the /v2/web/ routes for the relay uid alone.
+func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool, relay uint32) (*Access, error) {
 	switch {
 	case !s.RemoteAccess:
 		return nil, ErrOff
@@ -106,6 +110,9 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		a.jwks = &remoteoidc.Source{}
 		a.jwks.Retain(a.policy)
 		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
+	}
+	if s.Web {
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier})
 	}
 	return a, nil
 }
@@ -194,6 +201,14 @@ func (a *Access) Serve(ctx context.Context) error {
 	if err := state.EndLeftoverWatchSessions(); err != nil {
 		closeListener()
 		return err
+	}
+	if a.web != nil {
+		stop, err := a.web.Start(ctx, state, a.launcher)
+		if err != nil {
+			closeListener()
+			return err
+		}
+		defer stop()
 	}
 	if l == nil {
 		if l, err = listenOn(ctx, a.address); err != nil {
@@ -340,9 +355,13 @@ func admit(m remotestate.Manager) func(remoteca.Claims) (remotestate.Admission, 
 	}
 }
 
-// Route serves /v2/remote/*. Before Serve has opened the authority, and
+// Route serves /v2/remote/* and /v2/web/*. Before Serve has opened the authority, and
 // after it returns, every authorized request is 503.
 func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit func(*http.Request) error) {
+	if strings.HasPrefix(r.URL.Path, "/v2/web/") {
+		a.web.Route(w, r, uid, a.operators[uid] || a.readers[uid], admit)
+		return
+	}
 	a.mu.Lock()
 	h := a.handler()
 	a.mu.Unlock()
@@ -357,6 +376,9 @@ func (a *Access) Route(w http.ResponseWriter, r *http.Request, uid uint32, admit
 func (a *Access) handler() remoteapi.Handler {
 	h := remoteapi.Handler{Address: a.address.String(), PublicAddress: a.public, Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
 	h.Reload = readPolicy
+	if a.web != nil {
+		h.WebSessions = a.web.Sessions
+	}
 	if a.jwks != nil {
 		h.Reloaded = a.jwks.Retain
 	}

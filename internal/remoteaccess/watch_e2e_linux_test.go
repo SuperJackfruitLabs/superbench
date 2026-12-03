@@ -569,7 +569,7 @@ func TestWatchersOffIgnoresPolicyFile(t *testing.T) {
 		t.Fatalf("writer: %q %v %s", out, err, errOut)
 	}
 	on := activation.Switches{FreshPayload: true, RemoteAccess: true, RemoteWatchers: true, RemoteFleetAddress: netip.MustParseAddrPort(f.addr)}
-	if a, err := New(f.ops.Store, on, nil, nil); err == nil || a != nil {
+	if a, err := New(f.ops.Store, on, nil, nil, 0); err == nil || a != nil {
 		t.Fatal("New with watchers on accepted a bad policy file", err)
 	}
 }
@@ -597,7 +597,7 @@ func TestOffStateOpensNoPort(t *testing.T) {
 	l.Close()
 	store := bench.Store{State: filepath.Join(root, "state"), Data: filepath.Join(root, "data")}
 	off := activation.Switches{FreshPayload: true, RemoteWatchers: true, RemoteKeys: true, RemoteFleetAddress: netip.MustParseAddrPort(addr)}
-	if a, err := New(store, off, nil, nil); !errors.Is(err, ErrOff) || a != nil {
+	if a, err := New(store, off, nil, nil, 0); !errors.Is(err, ErrOff) || a != nil {
 		t.Fatal("New with remote_access off", err)
 	}
 	if _, err := os.Lstat(filepath.Join(store.State, "remote")); !os.IsNotExist(err) {

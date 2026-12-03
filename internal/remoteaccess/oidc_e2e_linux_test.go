@@ -251,7 +251,7 @@ func TestReloadKeepsReplaySet(t *testing.T) {
 	s.askOIDC(t, "read", "card", a.token("carol"))
 	on := oidcOn
 	on.FreshPayload, on.RemoteAccess, on.RemoteFleetAddress = true, true, netip.MustParseAddrPort(f.addr)
-	if _, err := New(f.ops.Store, on, nil, nil); err == nil {
+	if _, err := New(f.ops.Store, on, nil, nil, 0); err == nil {
 		t.Fatal("New accepted a key set that does not parse")
 	}
 }

@@ -223,3 +223,22 @@ func firstID(st *Store) string {
 	}
 	return ""
 }
+
+func TestListIsLiveOldestFirstAndRefreshesNothing(t *testing.T) {
+	c := newClock()
+	st := New(c.now)
+	a, _ := st.Open(sess("a"))
+	c.add(time.Minute)
+	b, _ := st.Open(sess("b"))
+	if l := st.List(); len(l) != 2 || l[0].ID != a.ID || l[1].ID != b.ID {
+		t.Fatalf("%+v", l)
+	}
+	c.add(29 * time.Minute)
+	if l := st.List(); len(l) != 2 {
+		t.Fatalf("a at 30 minutes idle is still alive: %+v", l)
+	}
+	c.add(2 * time.Second)
+	if l := st.List(); len(l) != 1 || l[0].ID != b.ID {
+		t.Fatalf("List refreshed a, or listed it idle: %+v", l)
+	}
+}

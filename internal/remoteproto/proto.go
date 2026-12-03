@@ -159,10 +159,21 @@ type Status struct {
 	// Features lists what this host supports, sorted. It is "labels", plus
 	// "keys" when remote_keys is on, "oidc" when remote_oidc is on, "public"
 	// while the public listener serves and "watchers" when remote_watchers is
-	// on.
+	// on, and "web" while web is on.
 	Features []string `json:"features"`
 	// Workspace is set only when the request named a key.
 	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
+	// WebSessions lists the open web sessions while web is on (feature "web").
+	WebSessions []WebSession `json:"web_sessions,omitempty"`
+}
+
+// WebSession is one open web session: who, how they signed in (oidc or key),
+// the source the relay reported and when. Never its handle or a token.
+type WebSession struct {
+	Principal string `json:"principal"`
+	Method    string `json:"method"`
+	Source    string `json:"source"`
+	StartedAt string `json:"started_at"`
 }
 
 // WorkspaceLabels is a workspace's immutable labels and the uid that set them.

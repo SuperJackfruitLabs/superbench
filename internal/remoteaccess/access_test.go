@@ -26,11 +26,11 @@ func TestNewRefusesUnlessRemoteAccessIsOn(t *testing.T) {
 	store := bench.Store{State: filepath.Join(root, "state"), Data: filepath.Join(root, "data")}
 	addr := netip.MustParseAddrPort("127.0.0.1:2222")
 	for _, s := range []activation.Switches{{}, {FreshPayload: true}, {FreshPayload: true, RemoteFleetAddress: addr}, {RemoteAccess: true, RemoteFleetAddress: addr}, {RemoteAccess: true, FreshPayload: true}} {
-		if a, err := New(store, s, nil, nil); !errors.Is(err, ErrOff) || a != nil {
+		if a, err := New(store, s, nil, nil, 0); !errors.Is(err, ErrOff) || a != nil {
 			t.Fatalf("%v: New %v", s, err)
 		}
 	}
-	a, err := New(store, activation.Switches{RemoteAccess: true, FreshPayload: true, RemoteFleetAddress: addr}, nil, nil)
+	a, err := New(store, activation.Switches{RemoteAccess: true, FreshPayload: true, RemoteFleetAddress: addr}, nil, nil, 0)
 	if err != nil || a == nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestServeRefusesUnmigratedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(store, activation.Switches{RemoteAccess: true, FreshPayload: true, RemoteFleetAddress: netip.MustParseAddrPort(l.Addr().String())}, nil, nil)
+	a, err := New(store, activation.Switches{RemoteAccess: true, FreshPayload: true, RemoteFleetAddress: netip.MustParseAddrPort(l.Addr().String())}, nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

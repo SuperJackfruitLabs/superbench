@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,9 +25,9 @@ func countNew(t *testing.T) *atomic.Int32 {
 	t.Helper()
 	var calls atomic.Int32
 	real := newRemote
-	newRemote = func(store bench.Store, s activation.Switches, operators, readers map[uint32]bool) (*remoteaccess.Access, error) {
+	newRemote = func(store bench.Store, s activation.Switches, operators, readers map[uint32]bool, relay uint32) (*remoteaccess.Access, error) {
 		calls.Add(1)
-		return real(store, s, operators, readers)
+		return real(store, s, operators, readers, relay)
 	}
 	t.Cleanup(func() { newRemote = real })
 	return &calls
@@ -122,5 +124,79 @@ func TestServerRunsRemoteAccessForItsLifetime(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil || !finished.Load() {
 		t.Fatalf("shutdown returned %v before the remote finished (%t)", err, finished.Load())
+	}
+}
+
+// web on without a relay uid, or with one that is an operator or reader,
+// refuses to start before remote access is built; the uid reaches New.
+func TestBenchdWebNeedsRelayUID(t *testing.T) {
+	calls := countNew(t)
+	t.Setenv("BENCHD_WEB_RELAY_UID", "")
+	c := daemonConfig(t, activation.Switches{})
+	serve := func(context.Context, service.Config) error { return nil }
+	on := activation.Switches{FreshPayload: true, RemoteAccess: true, RemoteWatchers: true, RemoteKeys: true, Web: true,
+		RemoteFleetAddress: netip.MustParseAddrPort("127.0.0.1:2222"), WebAddress: netip.MustParseAddrPort("127.0.0.1:8443")}
+	load := func() (activation.Switches, error) { return on, nil }
+	if err := run(daemonArgs(c), load, serve); err == nil || !strings.Contains(err.Error(), "--web-relay-uid") || calls.Load() != 0 {
+		t.Fatal("web without a relay uid", err, calls.Load())
+	}
+	self := strconv.Itoa(os.Geteuid())
+	if err := run(append(daemonArgs(c), "-web-relay-uid", self), load, serve); err == nil || !strings.Contains(err.Error(), "neither an operator") || calls.Load() != 0 {
+		t.Fatal("operator as relay", err)
+	}
+	if err := run(append(daemonArgs(c), "-reader-uids", "4243", "-web-relay-uid", "4243"), load, serve); err == nil || calls.Load() != 0 {
+		t.Fatal("reader as relay", err)
+	}
+	if err := run(append(daemonArgs(c), "-web-relay-uid", "x"), func() (activation.Switches, error) { return activation.Switches{}, nil }, serve); err == nil {
+		t.Fatal("a relay uid that is not a uid")
+	}
+	t.Setenv("BENCHD_WEB_RELAY_UID", "4242")
+	var relay uint32
+	built := errors.New("built")
+	newRemote = func(_ bench.Store, _ activation.Switches, _, _ map[uint32]bool, r uint32) (*remoteaccess.Access, error) {
+		relay = r
+		return nil, built
+	}
+	if err := run(daemonArgs(c), load, serve); !errors.Is(err, built) || relay != 4242 {
+		t.Fatal("relay from the environment", err, relay)
+	}
+}
+
+// The service hands /v2/web/ to remote access for any peer (only the relay
+// uid gets past the web routes' own check); /v2/remote/ stays behind the
+// peer check. Without remote access, /v2/web/ is the service's own: 404 for
+// an operator, 403 for a stranger.
+func TestWebRouteReachesRemoteForAnyPeer(t *testing.T) {
+	post := func(c service.Config, path string) int {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- service.Serve(ctx, c) }()
+		defer func() { cancel(); <-done }()
+		dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", c.Socket)
+		}
+		client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: dial}}
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if response, err := client.Post("http://local"+path, "application/json", strings.NewReader("{}")); err == nil {
+				response.Body.Close()
+				return response.StatusCode
+			}
+		}
+		t.Fatal("no answer")
+		return 0
+	}
+	remote := fakeRemote{serve: func(ctx context.Context) error { <-ctx.Done(); return nil }}
+	stranger := daemonConfig(t, activation.Switches{})
+	stranger.Operators = map[uint32]bool{}
+	stranger.Remote = remote
+	status := daemonConfig(t, activation.Switches{})
+	status.Operators, status.Remote = map[uint32]bool{}, remote
+	off := daemonConfig(t, activation.Switches{})
+	off.Operators = map[uint32]bool{}
+	operator := daemonConfig(t, activation.Switches{})
+	web, remoteStatus, offStranger, offOperator := post(stranger, "/v2/web/observe"), post(status, "/v2/remote/status"), post(off, "/v2/web/observe"), post(operator, "/v2/web/observe")
+	if web != http.StatusTeapot || remoteStatus != 403 || offStranger != 403 || offOperator != 404 {
+		t.Fatal("web", web, "remote status", remoteStatus, "off", offStranger, offOperator)
 	}
 }

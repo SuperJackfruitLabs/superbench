@@ -199,7 +199,7 @@ func buildFixture(t *testing.T, on activation.Switches, keys ...string) *fixture
 	t.Cleanup(func() { l.Close() })
 	f.addr = l.Addr().String()
 	on.FreshPayload, on.RemoteAccess, on.RemoteFleetAddress = true, true, netip.MustParseAddrPort(f.addr)
-	if f.access, err = New(f.ops.Store, on, map[uint32]bool{operator: true}, map[uint32]bool{reader: true}); err != nil {
+	if f.access, err = New(f.ops.Store, on, map[uint32]bool{operator: true}, map[uint32]bool{reader: true}, 0); err != nil {
 		t.Fatal(err)
 	}
 	f.access.launcher, f.access.scopes, f.access.listener, f.access.host = remotesshtest.Local{}, f.scopes, l, meetsRequirements()

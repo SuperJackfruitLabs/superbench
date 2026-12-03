@@ -3,9 +3,12 @@
 package websession
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -139,6 +142,23 @@ func (st *Store) Get(id string) (Session, bool) {
 	}
 	s.LastSeen = t
 	return s.snapshot(), true
+}
+
+// List returns the live sessions, oldest first. It refreshes no LastSeen.
+func (st *Store) List() []Session {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	t := st.now()
+	var out []Session
+	for _, s := range st.sessions {
+		if reason(s, t) == "" {
+			out = append(out, s.snapshot())
+		}
+	}
+	slices.SortFunc(out, func(a, b Session) int {
+		return cmp.Or(a.StartedAt.Compare(b.StartedAt), strings.Compare(a.ID, b.ID))
+	})
+	return out
 }
 
 // Renew replaces a live session's grants in place. It never extends the

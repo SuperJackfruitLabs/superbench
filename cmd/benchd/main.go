@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -57,6 +58,7 @@ func run(args []string, load func() (activation.Switches, error), serve func(con
 	archiveInterval := flags.Duration("archive-interval", time.Minute, "archive inspection interval; only committed branch-merged repository policy opts in")
 	mirrorTimeout := flags.Duration("mirror-timeout", 2*time.Minute, "deadline for mirror clone/validation/fetch")
 	active := flags.Int("max-active", 8, "maximum active operations")
+	relay := flags.String("web-relay-uid", os.Getenv("BENCHD_WEB_RELAY_UID"), "the web front end's uid, the only peer of /v2/web/* (required with web on)")
 	if e = flags.Parse(args); e != nil {
 		return e
 	}
@@ -97,12 +99,36 @@ func run(args []string, load func() (activation.Switches, error), serve func(con
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := service.Config{Socket: *socket, Store: bench.Store{State: *state, Data: *data, CgroupRoot: *cgroup, MirrorTimeout: *mirrorTimeout}, Operators: ops, Readers: read, MaxActive: *active, RetentionInterval: *retentionInterval, ArchiveInterval: *archiveInterval, Activation: switches}
+	relayUID, e := webRelay(*relay, switches.Web, ops, read)
+	if e != nil {
+		return e
+	}
 	if switches.RemoteAccess {
-		remote, e := newRemote(c.Store, switches, ops, read)
+		remote, e := newRemote(c.Store, switches, ops, read, relayUID)
 		if e != nil {
 			return e
 		}
 		c.Remote = remote
 	}
 	return serve(ctx, c)
+}
+
+// webRelay is the relay uid web needs: set, and neither an operator nor a
+// reader, so the relay holds no authority of its own. With web off it is
+// unused and not checked beyond being a uid.
+func webRelay(text string, web bool, operators, readers map[uint32]bool) (uint32, error) {
+	if text == "" {
+		if web {
+			return 0, errors.New("web requires --web-relay-uid (BENCHD_WEB_RELAY_UID)")
+		}
+		return 0, nil
+	}
+	uid, e := strconv.ParseUint(text, 10, 32)
+	if e != nil {
+		return 0, fmt.Errorf("invalid --web-relay-uid")
+	}
+	if web && (operators[uint32(uid)] || readers[uint32(uid)]) {
+		return 0, errors.New("the web relay uid must be neither an operator nor a reader uid")
+	}
+	return uint32(uid), nil
 }
