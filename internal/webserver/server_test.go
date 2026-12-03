@@ -1,6 +1,7 @@
 package webserver
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -188,8 +189,12 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 		status       int
 		cache        string
 	}{
-		{"GET", "/", 404, "no-store"},
-		{"GET", "/k/missing/changes", 404, "no-store"},
+		{"GET", "/", 302, "no-store"}, // to sign-in: no session
+		{"GET", "/k/missing/changes", 302, "no-store"},
+		{"GET", "/api/benches", 401, "no-store"},
+		{"GET", "/signin", 503, "no-store"}, // benchd unreachable
+		{"GET", "/key-login", 200, "no-store"},
+		{"GET", "/nowhere", 404, "no-store"},
 		{"GET", "/assets/index-AbCd12_-.js", 200, immutable},
 		{"HEAD", "/assets/index-AbCd12_-.js", 200, immutable},
 		{"GET", "/assets/missing-AbCd12_-.js", 404, "no-store"},
@@ -209,7 +214,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 			t.Errorf("%s: status %d, want %d", what, resp.StatusCode, tc.status)
 		}
 		checkHeaders(t, what, resp.Header, tc.cache)
-		if tc.status == 200 && tc.method == "GET" && (string(body) != "console.log(1)" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript")) {
+		if tc.status == 200 && tc.method == "GET" && strings.HasPrefix(tc.path, "/assets/") && (string(body) != "console.log(1)" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript")) {
 			t.Errorf("%s: %q %q", what, body, resp.Header.Get("Content-Type"))
 		}
 	}
@@ -228,7 +233,7 @@ func TestServesTLSOneTwoMinimum(t *testing.T) {
 		t.Fatal(err)
 	}
 	serve(t, s)
-	url := "https://" + s.Addr().String() + "/"
+	url := "https://" + s.Addr().String() + "/nowhere"
 	client := func(max uint16) *http.Client {
 		return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MaxVersion: max}}}
 	}
@@ -244,9 +249,13 @@ func TestServesTLSOneTwoMinimum(t *testing.T) {
 	if _, err := client(tls.VersionTLS11).Get(url); err == nil {
 		t.Fatal("a TLS 1.1 client was served")
 	}
-	// Plain HTTP on a TLS listener is not served.
-	if resp, err := http.Get("http://" + s.Addr().String() + "/"); err == nil && resp.StatusCode == 404 {
-		t.Fatal("plain HTTP served on the TLS listener")
+	// Plain HTTP on a TLS listener is not served: at most the server's own
+	// 400, never a handler's reply.
+	if resp, err := http.Get("http://" + s.Addr().String() + "/"); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != 400 || resp.Header.Get("Content-Security-Policy") != "" {
+			t.Fatalf("plain HTTP on the TLS listener: %d %v", resp.StatusCode, resp.Header)
+		}
 	}
 	// Unreadable TLS files refuse at New, before binding.
 	noBind(t)
@@ -279,17 +288,7 @@ func (f *fakeBenchd) set(reply func(http.ResponseWriter)) {
 
 func startBenchd(t *testing.T, f *fakeBenchd) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "sbw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "b.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return listenUnix(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.seen, f.body = append(f.seen, r), append(f.body, raw)
@@ -301,10 +300,7 @@ func startBenchd(t *testing.T, f *fakeBenchd) string {
 		}
 		w.WriteHeader(200)
 		w.Write([]byte(`{"ok":true}`))
-	})}
-	go srv.Serve(ln)
-	t.Cleanup(func() { srv.Close() })
-	return sock
+	}))
 }
 
 // browser is a request carrying everything a browser (or an attacker) might
@@ -429,4 +425,31 @@ func TestRelayBoundsReply(t *testing.T) {
 	if _, _, err := relay.Do(context.Background(), "POST", "/v2/web/config", "", nil); err == nil || time.Since(start) > time.Second {
 		t.Fatalf("stalled call: %v after %s", err, time.Since(start))
 	}
+}
+
+// TestOptionsStarCarriesHeaders: "OPTIONS *" reaches the handler (no
+// general OPTIONS reply without the security headers).
+func TestOptionsStarCarriesHeaders(t *testing.T) {
+	s, err := New(Config{Socket: "/nonexistent", Switches: webOn("127.0.0.1:0")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve(t, s)
+	conn, err := net.Dial("tcp", s.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("OPTIONS * HTTP/1.1\r\nHost: bench\r\nConnection: close\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("OPTIONS *: %d", resp.StatusCode)
+	}
+	checkHeaders(t, "OPTIONS *", resp.Header, "no-store")
 }

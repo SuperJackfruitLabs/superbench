@@ -16,8 +16,8 @@ const (
 )
 
 // secure sets the security headers and no-store before any handler runs, so
-// a 404, an error or a panic-free early return carries them too. Only a
-// hashed asset actually served replaces Cache-Control.
+// every response carries them, including a 404, an error and any early
+// return. Only a hashed asset actually served replaces Cache-Control.
 func secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

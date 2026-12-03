@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -37,6 +38,12 @@ type Server struct {
 	relay  Relay
 	now    func() time.Time
 	static fs.FS // hashed page assets; nil serves none
+
+	address netip.AddrPort // web_address as configured, for redirect_uri
+	keys    bool           // listed keys are on: the sign-in page says how
+	seal    sealer         // sb_login's in-memory key
+	tokens  *http.Client   // issuers' token endpoints
+	signins *signins
 }
 
 // New checks the activation file's rules, loads the TLS files when they are
@@ -47,11 +54,17 @@ func New(c Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	seal, err := newSealer()
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
 	now := c.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now}, nil
+	return &Server{ln: ln, tls: cfg, relay: NewRelay(c.Socket), now: now, address: c.Switches.WebAddress,
+		keys: c.Switches.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }
 
 // Addr is the bound address.
@@ -61,9 +74,23 @@ func (s *Server) Addr() net.Addr { return s.ln.Addr() }
 // as sent: nothing is cleaned or redirected.
 func (s *Server) Handler() http.Handler {
 	return secure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
 		switch {
-		case strings.HasPrefix(r.URL.Path, "/assets/"):
+		case strings.HasPrefix(p, "/assets/"):
 			s.asset(w, r)
+		case p == "/signin":
+			s.signin(w, r)
+		case p == "/callback":
+			s.callback(w, r)
+		case p == "/key-login":
+			s.keyLogin(w, r)
+		case p == "/key-login.js":
+			serveKeyLoginScript(w, r)
+		case p == "/signout":
+			s.signout(w, r)
+		case p == "/" || strings.HasPrefix(p, "/k/") || strings.HasPrefix(p, "/api/"):
+			// The pages and their data arrive with the page app.
+			s.requireSession(http.HandlerFunc(notFound)).ServeHTTP(w, r)
 		default:
 			notFound(w, r)
 		}
@@ -82,7 +109,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		// Not cancelled by ctx: Shutdown lets calls in flight finish.
+		BaseContext:                  func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+		DisableGeneralOptionsHandler: true,
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

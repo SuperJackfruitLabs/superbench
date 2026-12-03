@@ -1,0 +1,723 @@
+package webserver
+
+import (
+	"bytes"
+	"crypto/x509"
+	"encoding/json"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
+)
+
+// clock is the rig's fake time, shared by bench-web and the fake benchd.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) set(t time.Time) { c.mu.Lock(); defer c.mu.Unlock(); c.t = t }
+
+// listenUnix serves h on a fresh Unix socket (short path) until the test ends.
+func listenUnix(t *testing.T, h http.Handler) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sbw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "b.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return sock
+}
+
+// signInSeen is one POST /v2/web/sessions as the fake benchd got it.
+type signInSeen struct {
+	session, source string
+	req             webproto.SessionRequest
+}
+
+// sessionsBenchd is a fake benchd for sign-in: one issuer "accounts", ID
+// tokens the fake issuer minted (each bound to a nonce, single use), key
+// codes (single use), and sessions renewed in place for the same principal.
+type sessionsBenchd struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	issuer   string // the fake issuer's base URL
+	tokens   map[string]string
+	codes    map[string]bool
+	sessions map[string]string
+	signIns  []signInSeen
+	deleted  []string
+}
+
+func (b *sessionsBenchd) reply(w http.ResponseWriter, op string, result any, code string) {
+	e := webproto.Envelope{Version: webproto.SessionVersion, Operation: op, OK: code == "", Result: result}
+	status := 200
+	if code != "" {
+		e.Error, status = &webproto.APIError{Code: code, Message: "refused"}, webproto.SessionStatus(code)
+	}
+	raw, err := webproto.EncodeSessionReply(e)
+	if err != nil {
+		panic(err)
+	}
+	w.WriteHeader(status)
+	w.Write(raw)
+}
+
+func (b *sessionsBenchd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	switch {
+	case r.URL.Path == "/v2/web/config":
+		b.reply(w, webproto.OperationConfig, webproto.Config{Issuers: []webproto.ConfigIssuer{{Name: "accounts", Issuer: b.issuer,
+			AuthorizationEndpoint: b.issuer + "/authorize?tenant=bench", TokenEndpoint: b.issuer + "/token", ClientID: "bench-web-client"}}}, "")
+	case r.URL.Path == "/v2/web/sessions" && r.Method == "DELETE":
+		h := r.Header.Get(webproto.HeaderSession)
+		b.deleted = append(b.deleted, h)
+		if _, ok := b.sessions[h]; !ok {
+			b.reply(w, webproto.OperationSessionEnd, nil, webproto.CodeNotFound)
+			return
+		}
+		delete(b.sessions, h)
+		b.reply(w, webproto.OperationSessionEnd, struct{}{}, "")
+	case r.URL.Path == "/v2/web/sessions":
+		req, err := webproto.ParseSessionRequest(raw)
+		if err != nil {
+			b.reply(w, webproto.OperationSession, nil, webproto.CodeInvalidRequest)
+			return
+		}
+		old := r.Header.Get(webproto.HeaderSession)
+		b.signIns = append(b.signIns, signInSeen{old, r.Header.Get(webproto.HeaderSource), req})
+		principal, grants := "", 15*time.Minute
+		switch {
+		case req.OIDC != nil:
+			nonce, ok := b.tokens[req.OIDC.IDToken]
+			delete(b.tokens, req.OIDC.IDToken)
+			if ok && nonce == req.OIDC.Nonce && req.OIDC.Issuer == "accounts" {
+				principal = "ada"
+			}
+		case b.codes[req.KeyLogin.Code]:
+			delete(b.codes, req.KeyLogin.Code)
+			principal, grants = "kay", 8*time.Hour
+		}
+		if principal == "" {
+			b.reply(w, webproto.OperationSession, nil, webproto.CodeInvalidToken)
+			return
+		}
+		h := old
+		if p, live := b.sessions[old]; !live || p != principal {
+			if live {
+				b.reply(w, webproto.OperationSession, nil, webproto.CodeForbidden)
+				return
+			}
+			h, _ = random(32)
+		}
+		b.sessions[h] = principal
+		b.reply(w, webproto.OperationSession, webproto.Session{Session: h, Principal: principal, ExpiresAt: now.Add(8 * time.Hour), GrantsUntil: now.Add(grants)}, "")
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// grant is what the fake issuer bound a code to at /authorize.
+type grant struct{ challenge, nonce string }
+
+// fakeIssuer is an OIDC issuer's token endpoint over TLS. The test plays
+// its /authorize by reading the redirect bench-web sent.
+type fakeIssuer struct {
+	mu        sync.Mutex
+	srv       *httptest.Server
+	benchd    *sessionsBenchd
+	codes     map[string]grant
+	forms     []url.Values
+	auth      []string // Authorization headers seen
+	nonceSkew bool     // mint the ID token for another nonce
+}
+
+func (f *fakeIssuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forms = append(f.forms, r.PostForm)
+	f.auth = append(f.auth, r.Header.Get("Authorization"))
+	g, ok := f.codes[r.PostForm.Get("code")]
+	delete(f.codes, r.PostForm.Get("code"))
+	if r.URL.Path != "/token" || r.Method != "POST" || !ok || challenge(r.PostForm.Get("code_verifier")) != g.challenge {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error":"invalid_grant"}`))
+		return
+	}
+	tok, _ := random(24)
+	tok = "eyJhbGciOiJFUzI1NiJ9." + tok + ".c2ln"
+	nonce := g.nonce
+	if f.nonceSkew {
+		nonce = "another_nonce_another_nonce"
+	}
+	f.benchd.mu.Lock()
+	f.benchd.tokens[tok] = nonce
+	f.benchd.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(map[string]string{"id_token": tok, "access_token": "access-not-kept", "refresh_token": "refresh-not-kept", "token_type": "Bearer"})
+}
+
+// authorize plays the issuer's /authorize for a redirect bench-web sent:
+// it checks the request and returns the code it issued and the state.
+func (f *fakeIssuer) authorize(t *testing.T, s *Server, location string, quiet bool) (code, state, nonce string) {
+	t.Helper()
+	u, err := url.Parse(location)
+	if err != nil || !strings.HasPrefix(location, f.srv.URL+"/authorize?") {
+		t.Fatalf("redirect to %q, want the issuer's authorization endpoint", location)
+	}
+	q := u.Query()
+	want := map[string]string{"response_type": "code", "client_id": "bench-web-client", "redirect_uri": "http://" + s.address.String() + "/callback",
+		"scope": "openid", "code_challenge_method": "S256", "tenant": "bench"}
+	for k, v := range want {
+		if q.Get(k) != v {
+			t.Errorf("authorize %s = %q, want %q", k, q.Get(k), v)
+		}
+	}
+	if got := q.Get("prompt"); (got == "none") != quiet || (!quiet && got != "") {
+		t.Errorf("prompt = %q, quiet %v", got, quiet)
+	}
+	if len(q.Get("code_challenge")) != 43 || len(q.Get("state")) != 43 || len(q.Get("nonce")) != 43 {
+		t.Errorf("challenge %q state %q nonce %q", q.Get("code_challenge"), q.Get("state"), q.Get("nonce"))
+	}
+	code, _ = random(16)
+	f.mu.Lock()
+	f.codes[code] = grant{q.Get("code_challenge"), q.Get("nonce")}
+	f.mu.Unlock()
+	return code, q.Get("state"), q.Get("nonce")
+}
+
+// rig is bench-web with a fake benchd, a fake issuer and a fake clock.
+type rig struct {
+	s    *Server
+	b    *sessionsBenchd
+	iss  *fakeIssuer
+	clk  *clock
+	logs *bytes.Buffer
+}
+
+var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	clk := &clock{t: t0}
+	b := &sessionsBenchd{now: clk.now, tokens: map[string]string{}, codes: map[string]bool{}, sessions: map[string]string{}}
+	iss := &fakeIssuer{benchd: b, codes: map[string]grant{}}
+	iss.srv = httptest.NewTLSServer(iss)
+	t.Cleanup(iss.srv.Close)
+	b.issuer = iss.srv.URL
+	s, err := New(Config{Socket: listenUnix(t, b), Switches: webOn("127.0.0.1:0"), Now: clk.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.ln.Close() })
+	// The real token client, trusting only the test issuer's certificate.
+	roots := x509.NewCertPool()
+	roots.AddCert(iss.srv.Certificate())
+	s.tokens.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
+	logs := &bytes.Buffer{}
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &rig{s: s, b: b, iss: iss, clk: clk, logs: logs}
+}
+
+// tab is one browser: it keeps the cookies the server sets.
+type tab struct {
+	h   http.Handler
+	jar map[string]*http.Cookie
+}
+
+func (r *rig) tab() *tab { return &tab{h: r.s.Handler(), jar: map[string]*http.Cookie{}} }
+
+// do sends a request with the tab's cookies and headers given as name, value
+// pairs, and keeps the cookies the reply sets.
+func (b *tab) do(method, target, body string, headers ...string) (*http.Response, string) {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	for _, c := range b.jar {
+		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	b.h.ServeHTTP(rec, req)
+	resp := rec.Result()
+	for _, c := range resp.Cookies() {
+		if c.MaxAge < 0 {
+			delete(b.jar, c.Name)
+		} else {
+			b.jar[c.Name] = c
+		}
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	return resp, string(raw)
+}
+
+// setCookieLine is the reply's Set-Cookie line for name.
+func setCookieLine(resp *http.Response, name string) string {
+	for _, line := range resp.Header.Values("Set-Cookie") {
+		if strings.HasPrefix(line, name+"=") {
+			return line
+		}
+	}
+	return ""
+}
+
+// signInOIDC runs the whole code flow in b and returns the callback reply.
+func (r *rig) signInOIDC(t *testing.T, b *tab, back string) (*http.Response, string) {
+	t.Helper()
+	resp, _ := b.do("GET", "/signin?"+url.Values{"issuer": {"accounts"}, "return": {back}}.Encode(), "")
+	if resp.StatusCode != 302 {
+		t.Fatalf("signin: %d", resp.StatusCode)
+	}
+	code, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
+	return b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
+}
+
+func (r *rig) signIns() []signInSeen {
+	r.b.mu.Lock()
+	defer r.b.mu.Unlock()
+	return append([]signInSeen(nil), r.b.signIns...)
+}
+
+func TestCodeFlowWithPKCEAndNonce(t *testing.T) {
+	r := newRig(t)
+	b := r.tab()
+	resp, _ := b.do("GET", "/signin?issuer=accounts&return=%2Fk%2Fb1%2Fchanges%3Fcompare%3Dbase", "")
+	if resp.StatusCode != 302 {
+		t.Fatalf("signin: %d", resp.StatusCode)
+	}
+	line := setCookieLine(resp, "sb_login")
+	for _, attr := range []string{"Path=/", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Lax"} {
+		if !strings.Contains(line, "; "+attr) {
+			t.Errorf("sb_login %q lacks %s", line, attr)
+		}
+	}
+	code, state, nonce := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
+	if strings.Contains(line, state) || strings.Contains(line, nonce) {
+		t.Fatal("sb_login is not sealed")
+	}
+	resp, body := b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `content="0;url=/k/b1/changes?compare=base"`) {
+		t.Fatalf("callback: %d %s", resp.StatusCode, body)
+	}
+	session := setCookieLine(resp, "sb_session")
+	for _, attr := range []string{"Path=/", "HttpOnly", "Secure", "SameSite=Strict"} {
+		if !strings.Contains(session, "; "+attr) {
+			t.Errorf("sb_session %q lacks %s", session, attr)
+		}
+	}
+	if strings.Contains(session, "Max-Age") || strings.Contains(session, "Expires") {
+		t.Errorf("sb_session is not a session cookie: %q", session)
+	}
+	if _, ok := b.jar["sb_login"]; ok || !strings.Contains(setCookieLine(resp, "sb_login"), "Max-Age=0") {
+		t.Fatal("sb_login not cleared at the callback")
+	}
+
+	// The token endpoint: form POST, the verifier, no secret.
+	r.iss.mu.Lock()
+	form, auth := r.iss.forms[0], r.iss.auth[0]
+	r.iss.mu.Unlock()
+	for _, k := range []string{"client_secret", "client_assertion"} {
+		if form.Has(k) {
+			t.Errorf("token request sent %s", k)
+		}
+	}
+	if auth != "" || form.Get("grant_type") != "authorization_code" || form.Get("client_id") != "bench-web-client" ||
+		form.Get("redirect_uri") != "http://"+r.s.address.String()+"/callback" || len(form.Get("code_verifier")) != 43 {
+		t.Fatalf("token request: %v auth %q", form, auth)
+	}
+	// benchd got the issuer's name, the ID token as minted and the nonce.
+	seen := r.signIns()
+	if len(seen) != 1 || seen[0].req.OIDC == nil || seen[0].req.OIDC.Issuer != "accounts" || seen[0].req.OIDC.Nonce != nonce ||
+		seen[0].source != "192.0.2.1" || seen[0].session != "" {
+		t.Fatalf("benchd saw %+v", seen)
+	}
+	tok := seen[0].req.OIDC.IDToken
+	if !strings.HasPrefix(tok, "eyJhbGciOiJFUzI1NiJ9.") || b.jar["sb_session"].Value == tok {
+		t.Fatalf("token %q", tok)
+	}
+	for _, secret := range []string{tok, code, form.Get("code_verifier"), b.jar["sb_session"].Value} {
+		if strings.Contains(r.logs.String(), secret) || strings.Contains(body, secret) {
+			t.Errorf("a secret reached the logs or the page")
+		}
+	}
+	// The session admits the pages: the placeholder answers, no sign-in.
+	if resp, _ := b.do("GET", "/k/b1/changes", ""); resp.StatusCode != 404 {
+		t.Fatalf("signed-in page: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	// requireSession hands the viewer to the handler.
+	var got Viewer
+	req := httptest.NewRequest("GET", "/k/b1", nil)
+	req.AddCookie(&http.Cookie{Name: "sb_session", Value: b.jar["sb_session"].Value})
+	r.s.requireSession(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got, _ = viewerFrom(r.Context()) })).ServeHTTP(httptest.NewRecorder(), req)
+	if got.Principal != "ada" || got.Handle != b.jar["sb_session"].Value {
+		t.Fatalf("viewer %+v", got)
+	}
+	// Without a session: pages go to sign-in, /api/ gets the reauth reply.
+	anon := r.tab()
+	if resp, _ := anon.do("GET", "/k/b1/changes", ""); resp.StatusCode != 302 || resp.Header.Get("Location") != "/signin?return=%2Fk%2Fb1%2Fchanges" {
+		t.Fatalf("anonymous page: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp, body := anon.do("GET", "/api/k/b1/now", ""); resp.StatusCode != 401 || strings.TrimSpace(body) != `{"reauth":"/signin?return=%2Fk%2Fb1"}` {
+		t.Fatalf("anonymous api: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestCallbackRejectsForeignStateAndNonce(t *testing.T) {
+	r := newRig(t)
+	noSession := func(what string, b *tab, resp *http.Response) {
+		t.Helper()
+		if resp.StatusCode == 200 || b.jar["sb_session"] != nil || setCookieLine(resp, "sb_session") != "" {
+			t.Errorf("%s: %d opened a session", what, resp.StatusCode)
+		}
+	}
+	// A state from another browser: B finishes A's sign-in with B's sb_login.
+	a, victim := r.tab(), r.tab()
+	resp, _ := a.do("GET", "/signin?issuer=accounts", "")
+	code, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
+	victim.do("GET", "/signin?issuer=accounts", "")
+	cb := "/callback?" + url.Values{"code": {code}, "state": {state}}.Encode()
+	resp, _ = victim.do("GET", cb, "")
+	noSession("foreign state", victim, resp)
+	// No sb_login at all, and one sealed by another process.
+	bare := r.tab()
+	resp, _ = bare.do("GET", cb, "")
+	noSession("no sb_login", bare, resp)
+	other := newRig(t)
+	o := other.tab()
+	o.do("GET", "/signin?issuer=accounts", "")
+	stranger := r.tab()
+	stranger.jar["sb_login"] = o.jar["sb_login"]
+	resp, _ = stranger.do("GET", cb, "")
+	noSession("foreign key", stranger, resp)
+	tampered := r.tab()
+	flipped := []byte(a.jar["sb_login"].Value)
+	flipped[20] ^= 1
+	tampered.jar["sb_login"] = &http.Cookie{Name: "sb_login", Value: string(flipped)}
+	resp, _ = tampered.do("GET", cb, "")
+	noSession("tampered sb_login", tampered, resp)
+	if n := len(r.signIns()); n != 0 {
+		t.Fatalf("%d sign-ins reached benchd", n)
+	}
+	r.iss.mu.Lock()
+	calls := len(r.iss.forms)
+	r.iss.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("%d token calls for refused callbacks", calls)
+	}
+
+	// A's own callback works once; a replay with a copied sb_login does not.
+	copied := *a.jar["sb_login"]
+	if resp, _ := a.do("GET", cb, ""); resp.StatusCode != 200 || a.jar["sb_session"] == nil {
+		t.Fatalf("own callback: %d", resp.StatusCode)
+	}
+	replay := r.tab()
+	replay.jar["sb_login"] = &copied
+	resp, _ = replay.do("GET", cb, "")
+	noSession("replayed callback", replay, resp)
+	r.iss.mu.Lock()
+	calls = len(r.iss.forms)
+	r.iss.mu.Unlock()
+	if n := len(r.signIns()); n != 1 || calls != 1 {
+		t.Fatalf("replay reached benchd or the issuer: %d sign-ins, %d token calls", n, calls)
+	}
+
+	// An ID token bound to another nonce: benchd refuses, no session.
+	r.iss.mu.Lock()
+	r.iss.nonceSkew = true
+	r.iss.mu.Unlock()
+	n := r.tab()
+	resp, _ = r.signInOIDC(t, n, "/")
+	noSession("nonce mismatch", n, resp)
+	if resp.StatusCode != 401 {
+		t.Fatalf("nonce mismatch: %d", resp.StatusCode)
+	}
+	r.iss.mu.Lock()
+	r.iss.nonceSkew = false
+	r.iss.mu.Unlock()
+
+	// sb_login older than ten minutes.
+	late := r.tab()
+	resp, _ = late.do("GET", "/signin?issuer=accounts", "")
+	code, state, _ = r.iss.authorize(t, r.s, resp.Header.Get("Location"), false)
+	r.clk.set(t0.Add(loginTTL + time.Second))
+	resp, _ = late.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
+	noSession("expired sb_login", late, resp)
+	if late.jar["sb_login"] != nil {
+		t.Fatal("sb_login kept after a refused callback")
+	}
+}
+
+func TestReturnPathSameOriginOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                              "/",
+		"/":                             "/",
+		"/k/b1/changes?compare=base":    "/k/b1/changes?compare=base",
+		"/k/b1/files/a%20b":             "/k/b1/files/a%20b",
+		"https://evil.example/":         "/",
+		"//evil.example":                "/",
+		"//evil.example/k/b1":           "/",
+		"/\\evil.example":               "/",
+		"/k/b1\\..\\x":                  "/",
+		"\\\\evil.example":              "/",
+		"/\t/evil.example":              "/",
+		"/\n/evil.example":              "/",
+		"/k/b1\r\nSet-Cookie: x=1":      "/",
+		"/k/\x7f":                       "/",
+		"/k/é":                          "/",
+		"javascript:alert(1)":           "/",
+		"evil.example":                  "/",
+		"https:/evil.example":           "/",
+		"/signin?return=//evil":         "/",
+		"/callback?code=x":              "/",
+		"/signout":                      "/",
+		"/key-login":                    "/",
+		"/" + strings.Repeat("a", 3000): "/",
+	} {
+		if got := safeReturn(in); got != want {
+			t.Errorf("safeReturn(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// End to end: an open-redirect return lands on "/".
+	r := newRig(t)
+	for _, evil := range []string{"https://evil.example/", "//evil.example", "/\\evil.example"} {
+		b := r.tab()
+		_, page := b.do("GET", "/signin?"+url.Values{"return": {evil}}.Encode(), "")
+		if strings.Contains(page, "evil") || !strings.Contains(page, `href="/signin?issuer=accounts&amp;return=%2F"`) {
+			t.Errorf("%q: sign-in page %s", evil, page)
+		}
+		resp, body := r.signInOIDC(t, b, evil)
+		if resp.StatusCode != 200 || !strings.Contains(body, `content="0;url=/"`) || strings.Contains(body, "evil") {
+			t.Errorf("%q: callback %d %s", evil, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestQuietResignInAfterTwelveMinutes(t *testing.T) {
+	r := newRig(t)
+	b := r.tab()
+	if resp, _ := r.signInOIDC(t, b, "/"); resp.StatusCode != 200 {
+		t.Fatalf("sign-in: %d", resp.StatusCode)
+	}
+	handle := b.jar["sb_session"].Value
+	at := func(d time.Duration) { r.clk.set(t0.Add(d)) }
+	page := "/k/b1/changes?compare=base"
+
+	at(12*time.Minute - time.Second)
+	if resp, _ := b.do("GET", page, ""); resp.StatusCode != 404 {
+		t.Fatalf("11:59: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	at(12 * time.Minute)
+	if resp, body := b.do("GET", "/api/k/b1/now", ""); resp.StatusCode != 401 || strings.TrimSpace(body) != `{"reauth":"/signin?return=%2Fk%2Fb1"}` {
+		t.Fatalf("12:00 api: %d %s", resp.StatusCode, body)
+	}
+	resp, _ := b.do("GET", page, "")
+	if resp.StatusCode != 302 {
+		t.Fatalf("12:00 page: %d", resp.StatusCode)
+	}
+	_, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), true)
+	// At most every 12 minutes: the next navigation is not sent again.
+	at(12*time.Minute + time.Second)
+	if resp, _ := b.do("GET", page, ""); resp.StatusCode != 404 {
+		t.Fatalf("12:01: %d", resp.StatusCode)
+	}
+	// The issuer says login_required: the sign-in page, keeping the path.
+	resp, body := b.do("GET", "/callback?"+url.Values{"error": {"login_required"}, "state": {state}}.Encode(), "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `href="/signin?issuer=accounts&amp;return=%2Fk%2Fb1%2Fchanges%3Fcompare%3Dbase"`) {
+		t.Fatalf("login_required: %d %s", resp.StatusCode, body)
+	}
+
+	// Twelve minutes later the quiet sign-in runs again and succeeds: benchd
+	// renews the same session, so its grants move on.
+	at(24 * time.Minute)
+	resp, _ = b.do("GET", page, "")
+	if resp.StatusCode != 302 {
+		t.Fatalf("24:00: %d", resp.StatusCode)
+	}
+	code, state, _ := r.iss.authorize(t, r.s, resp.Header.Get("Location"), true)
+	resp, body = b.do("GET", "/callback?"+url.Values{"code": {code}, "state": {state}}.Encode(), "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `content="0;url=/k/b1/changes?compare=base"`) || b.jar["sb_session"].Value != handle {
+		t.Fatalf("quiet callback: %d %s", resp.StatusCode, body)
+	}
+	if seen := r.signIns(); len(seen) != 2 || seen[1].session != handle {
+		t.Fatalf("renewal did not carry the session: %+v", seen)
+	}
+	at(36*time.Minute - time.Second)
+	if resp, _ := b.do("GET", page, ""); resp.StatusCode != 404 {
+		t.Fatalf("after renewal: %d", resp.StatusCode)
+	}
+	// A key session never goes to an issuer.
+	r.b.mu.Lock()
+	r.b.codes[strings.Repeat("K", 43)] = true
+	r.b.mu.Unlock()
+	k := r.tab()
+	k.do("POST", "/key-login", `{"code":"`+strings.Repeat("K", 43)+`"}`, "Content-Type", "application/json")
+	// Its grants last the session: inside their last three minutes.
+	at(36*time.Minute + 8*time.Hour - 2*time.Minute)
+	if resp, _ := k.do("GET", page, ""); resp.StatusCode != 404 {
+		t.Fatalf("key session: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestKeyLoginOnce(t *testing.T) {
+	r := newRig(t)
+	code := strings.Repeat("A", 42) + "w"
+	r.b.mu.Lock()
+	r.b.codes[code] = true
+	r.b.mu.Unlock()
+	b := r.tab()
+	resp, body := b.do("GET", "/key-login", "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `<script src="/key-login.js" defer></script>`) || strings.Count(body, "<script") != 1 {
+		t.Fatalf("key-login page: %d %s", resp.StatusCode, body)
+	}
+	checkHeaders(t, "key-login", resp.Header, "no-store")
+	if resp, js := b.do("GET", "/key-login.js", ""); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") || !strings.Contains(js, "location.hash") {
+		t.Fatalf("script: %d", resp.StatusCode)
+	}
+	post := `{"code":"` + code + `"}`
+	// Refused before benchd: a form post, a cross-site fetch, a bad code.
+	for _, tc := range [][]string{
+		{"Content-Type", "application/x-www-form-urlencoded"},
+		{"Content-Type", "application/json", "Sec-Fetch-Site", "cross-site"},
+		{"Content-Type", "application/json", "Sec-Fetch-Site", "same-site"},
+	} {
+		if resp, _ := r.tab().do("POST", "/key-login", post, tc...); resp.StatusCode != 403 {
+			t.Errorf("%v: %d", tc, resp.StatusCode)
+		}
+	}
+	if resp, _ := r.tab().do("POST", "/key-login", `{"code":"short"}`, "Content-Type", "application/json"); resp.StatusCode != 401 {
+		t.Errorf("bad code: %d", resp.StatusCode)
+	}
+	if n := len(r.signIns()); n != 0 {
+		t.Fatalf("%d refused posts reached benchd", n)
+	}
+	resp, body = b.do("POST", "/key-login", post, "Content-Type", "application/json", "Sec-Fetch-Site", "same-origin")
+	if resp.StatusCode != 200 || strings.TrimSpace(body) != `{"next":"/"}` || b.jar["sb_session"] == nil || !strings.Contains(setCookieLine(resp, "sb_session"), "SameSite=Strict") {
+		t.Fatalf("key login: %d %s", resp.StatusCode, body)
+	}
+	if seen := r.signIns(); len(seen) != 1 || seen[0].req.KeyLogin == nil || seen[0].req.KeyLogin.Code != code || seen[0].source != "192.0.2.1" {
+		t.Fatalf("benchd saw %+v", seen)
+	}
+	// The same code again, from another browser: the sign-in page.
+	again := r.tab()
+	resp, body = again.do("POST", "/key-login", post, "Content-Type", "application/json")
+	if resp.StatusCode != 401 || strings.TrimSpace(body) != `{"reauth":"/signin?note=key_failed"}` || again.jar["sb_session"] != nil {
+		t.Fatalf("second use: %d %s", resp.StatusCode, body)
+	}
+	if _, page := again.do("GET", "/signin?note=key_failed", ""); !strings.Contains(page, "already used or has expired") || !strings.Contains(page, "bench web-login") {
+		t.Fatalf("sign-in page: %s", page)
+	}
+	if strings.Contains(r.logs.String(), code) {
+		t.Fatal("the code reached the logs")
+	}
+}
+
+func TestSignOutEndsAtBenchd(t *testing.T) {
+	r := newRig(t)
+	b := r.tab()
+	r.signInOIDC(t, b, "/")
+	handle := b.jar["sb_session"].Value
+	if resp, body := b.do("GET", "/signout", ""); resp.StatusCode != 200 || !strings.Contains(body, `<form method="post" action="/signout">`) {
+		t.Fatalf("signout page: %d %s", resp.StatusCode, body)
+	}
+	// A cross-site post ends nothing.
+	if resp, _ := b.do("POST", "/signout", "", "Sec-Fetch-Site", "cross-site"); resp.StatusCode != 403 || b.jar["sb_session"] == nil {
+		t.Fatalf("cross-site signout: %d", resp.StatusCode)
+	}
+	resp, _ := b.do("POST", "/signout", "", "Sec-Fetch-Site", "same-origin")
+	if resp.StatusCode != 303 || resp.Header.Get("Location") != "/signin?note=signed_out" || b.jar["sb_session"] != nil {
+		t.Fatalf("signout: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	r.b.mu.Lock()
+	deleted, live := r.b.deleted, len(r.b.sessions)
+	r.b.mu.Unlock()
+	if len(deleted) != 1 || deleted[0] != handle || live != 0 {
+		t.Fatalf("benchd: deleted %q, %d live", deleted, live)
+	}
+	// The old handle, sent again, is not a session here.
+	b.jar["sb_session"] = &http.Cookie{Name: "sb_session", Value: handle}
+	if resp, _ := b.do("GET", "/k/b1/changes", ""); resp.StatusCode != 302 || !strings.HasPrefix(resp.Header.Get("Location"), "/signin?") {
+		t.Fatalf("after signout: %d", resp.StatusCode)
+	}
+	if _, page := r.tab().do("GET", "/signin?note=signed_out", ""); !strings.Contains(page, "You are signed out.") {
+		t.Fatalf("signed-out page: %s", page)
+	}
+}
+
+// TestTokenEndpointRefusals: certificates verified, redirects not followed,
+// replies bounded, and only a usable id_token accepted.
+func TestTokenEndpointRefusals(t *testing.T) {
+	r := newRig(t)
+	reply := func(h http.HandlerFunc) string {
+		srv := httptest.NewTLSServer(h)
+		t.Cleanup(srv.Close)
+		roots := x509.NewCertPool()
+		roots.AddCert(srv.Certificate())
+		r.s.tokens.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
+		return srv.URL + "/token"
+	}
+	jsonReply := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(body))
+		}
+	}
+	cases := map[string]string{
+		"redirect": reply(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/elsewhere" {
+				jsonReply(`{"id_token":"a.b.c"}`)(w, r)
+				return
+			}
+			http.Redirect(w, r, "/elsewhere", 307)
+		}),
+		"status":    reply(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(400) }),
+		"too big":   reply(jsonReply(`{"id_token":"a.b.c","pad":"` + strings.Repeat("x", maxTokenReply) + `"}`)),
+		"no token":  reply(jsonReply(`{"access_token":"x"}`)),
+		"bad token": reply(jsonReply(`{"id_token":"a b"}`)),
+		"not json":  reply(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"id_token":"a.b.c"}`)) }),
+	}
+	for name, endpoint := range cases {
+		if _, err := r.s.exchange(t.Context(), webproto.ConfigIssuer{TokenEndpoint: endpoint, ClientID: "c"}, "code", "v"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// An issuer whose certificate is not trusted is never called. (Every
+	// httptest server shares one certificate, so trust nothing here.)
+	r.s.tokens.Transport.(*http.Transport).TLSClientConfig.RootCAs = x509.NewCertPool()
+	r.s.tokens.Transport.(*http.Transport).CloseIdleConnections()
+	if _, err := r.s.exchange(t.Context(), webproto.ConfigIssuer{TokenEndpoint: r.iss.srv.URL + "/token", ClientID: "c"}, "code", "v"); err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Fatalf("untrusted issuer: %v", err)
+	}
+	// A plain-HTTP endpoint is refused outright.
+	if _, err := r.s.exchange(t.Context(), webproto.ConfigIssuer{TokenEndpoint: "http://127.0.0.1:1/token"}, "code", "v"); err == nil {
+		t.Fatal("http endpoint accepted")
+	}
+	ok := reply(jsonReply(`{"id_token":"a.b.c","refresh_token":"r"}`))
+	if tok, err := r.s.exchange(t.Context(), webproto.ConfigIssuer{TokenEndpoint: ok, ClientID: "c"}, "code", "v"); err != nil || tok != "a.b.c" {
+		t.Fatalf("good reply: %q %v", tok, err)
+	}
+}
