@@ -89,11 +89,16 @@ func TestRelayRowsAndPrune(t *testing.T) {
 		t.Fatal("ended row", r)
 	}
 	// An ended row keeps its reason and time and only gains channels.
-	if err := within(t, db, func(tx *sql.Tx) error { return EndRelayConn(tx, a, "revoked", at.Add(time.Hour), 2) }); err != nil {
+	if err := within(t, db, func(tx *sql.Tx) error { return EndRelayConn(tx, a, "limit", at.Add(time.Hour), 2) }); err != nil {
 		t.Fatal(err)
 	}
 	if r := relayRows(t, db)[a]; r.Reason != "closed" || r.Ended != "2026-12-03T11:00:00.000000009Z" || r.Channels != 3 {
 		t.Fatal("re-ended row", r)
+	}
+	for _, old := range []string{"expired", "refused"} {
+		if err := within(t, db, func(tx *sql.Tx) error { return EndRelayConn(tx, b, old, at, 0) }); err == nil {
+			t.Fatal(old, "accepted")
+		}
 	}
 	for _, bad := range []func(*sql.Tx) error{
 		func(tx *sql.Tx) error { return EndRelayConn(tx, b, "", at, 0) },
@@ -148,7 +153,7 @@ func TestLeftoverRelayConnsEndAsRestart(t *testing.T) {
 		if _, err = InsertRelayConn(tx, relayConn("three")); err != nil {
 			return err
 		}
-		return EndRelayConn(tx, done, "expired", at, 1)
+		return EndRelayConn(tx, done, "revoked", at, 1)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +163,7 @@ func TestLeftoverRelayConnsEndAsRestart(t *testing.T) {
 	}
 	for id, r := range relayRows(t, db) {
 		switch {
-		case id == done && (r.Reason != "expired" || r.Ended != "2026-12-03T12:00:00Z"):
+		case id == done && (r.Reason != "revoked" || r.Ended != "2026-12-03T12:00:00Z"):
 			t.Fatal("ended row touched", r)
 		case id != done && (r.Reason != "restart" || r.Ended != "2026-12-03T12:01:00Z"):
 			t.Fatal("leftover row", r)

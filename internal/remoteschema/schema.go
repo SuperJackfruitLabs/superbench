@@ -126,7 +126,7 @@ func Upgrade34(tx *sql.Tx) error {
 
 // relay35 creates the relay connection audit: one row per connection a relay
 // made, open until it has an end reason. It holds no key, only its fingerprint.
-const relay35 = `CREATE TABLE remote_relay_connections(id INTEGER PRIMARY KEY,relay TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','closed','revoked','expired','restart','refused')),channels INTEGER NOT NULL DEFAULT 0);
+const relay35 = `CREATE TABLE remote_relay_connections(id INTEGER PRIMARY KEY,relay TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','closed','revoked','restart','limit')),channels INTEGER NOT NULL DEFAULT 0);
 PRAGMA user_version=35`
 
 // Upgrade35 moves schema 34 state to 35 inside the caller's transaction: it
