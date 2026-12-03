@@ -194,6 +194,7 @@ func TestArchitecture(t *testing.T) {
 			if p == "modernc.org/sqlite" && (rel == "internal/statestore" && filepath.Base(path) == "sqlite.go" || rel == "internal/operationreceipts" && filepath.Base(path) == "receipts.go" || rel == "internal/quotaoperationjournal" && filepath.Base(path) == "store.go") {
 				allowed = true
 			}
+			// x/crypto/ssh: the CA, the door and the door's relay path only.
 			if p == "golang.org/x/crypto/ssh" && (rel == "internal/remoteca" || rel == "internal/remotessh" || rel == "internal/remoterelay") {
 				allowed = true
 			}

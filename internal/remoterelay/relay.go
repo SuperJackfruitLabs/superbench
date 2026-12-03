@@ -9,6 +9,7 @@ package remoterelay
 
 import (
 	"context"
+	"log"
 	"net/netip"
 	"sync"
 	"time"
@@ -31,6 +32,12 @@ const (
 	// RequestTimeout bounds a channel from its opening until its request
 	// was read whole.
 	RequestTimeout = 10 * time.Second
+)
+
+// The host's keepalive on relay connections; tests shorten it.
+var (
+	keepaliveEvery  = 30 * time.Second
+	keepaliveMissed = 3
 )
 
 // The audit row's end reasons.
@@ -105,12 +112,20 @@ func (s *Server) Serve(ctx context.Context, sc *ssh.ServerConn, chans <-chan ssh
 	defer cancel()
 	x := &conn{s: s, sc: sc, relay: relay, ctx: ctx, cancel: cancel}
 	if !s.admit(x) {
-		_ = s.Audit.RelayEnded(id, endLimit, 0)
+		s.ended(id, endLimit, 0)
 		return
 	}
 	defer s.drop(x)
 	x.serve(chans)
-	_ = s.Audit.RelayEnded(id, x.why(), x.channels())
+	s.ended(id, x.why(), x.channels())
+}
+
+// ended ends the connection's row; a failure is logged, the row stays open
+// until the next start ends it "restart".
+func (s *Server) ended(id int64, reason string, channels int64) {
+	if s.Audit.RelayEnded(id, reason, channels) != nil {
+		log.Printf("remote relay: connection end not recorded")
+	}
 }
 
 // Sweep closes ("revoked") every relay connection whose relay the live

@@ -16,6 +16,11 @@ import (
 func (x *conn) serve(chans <-chan ssh.NewChannel) {
 	stop := context.AfterFunc(x.ctx, func() { x.close(endClosed) })
 	defer stop()
+	x.wg.Add(1)
+	go x.guard(func() {
+		defer x.wg.Done()
+		x.keepalive()
+	})
 	x.guard(func() {
 		for nc := range chans {
 			x.open(nc)
@@ -23,6 +28,38 @@ func (x *conn) serve(chans <-chan ssh.NewChannel) {
 	})
 	x.close(endClosed)
 	x.wg.Wait()
+}
+
+// keepalive asks the peer for a reply every keepaliveEvery and closes the
+// connection ("closed") once a request went keepaliveMissed intervals
+// unanswered: a half-open peer frees its slots.
+func (x *conn) keepalive() {
+	t := time.NewTicker(keepaliveEvery)
+	defer t.Stop()
+	replied := make(chan struct{}, 1)
+	pending, missed := false, 0
+	for {
+		select {
+		case <-x.ctx.Done():
+			return
+		case <-replied:
+			pending, missed = false, 0
+		case <-t.C:
+			if !pending {
+				pending = true
+				go func() {
+					if _, _, err := x.sc.SendRequest("keepalive@openssh.com", true, nil); err == nil {
+						replied <- struct{}{}
+					}
+				}()
+				continue
+			}
+			if missed++; missed >= keepaliveMissed {
+				x.close(endClosed)
+				return
+			}
+		}
+	}
 }
 
 // guard runs f and turns a panic into closing the connection.
@@ -51,6 +88,7 @@ func (x *conn) open(nc ssh.NewChannel) {
 		x.release()
 		return
 	}
+	x.accepted()
 	x.wg.Add(1)
 	go x.guard(func() {
 		defer x.wg.Done()

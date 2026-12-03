@@ -106,8 +106,14 @@ func (x *conn) reserve() bool {
 		return false
 	}
 	x.busy++
-	x.opened++
 	return true
+}
+
+// accepted counts a channel the connection accepted.
+func (x *conn) accepted() {
+	x.mu.Lock()
+	x.opened++
+	x.mu.Unlock()
 }
 
 func (x *conn) release() {

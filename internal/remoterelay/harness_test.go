@@ -1,6 +1,7 @@
 package remoterelay_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -86,9 +87,10 @@ func (h *handler) seen() []string { h.mu.Lock(); defer h.mu.Unlock(); return sli
 
 // audit is an in-memory relay audit with EndRelayConn's first-reason rule.
 type audit struct {
-	mu   sync.Mutex
-	rows []remoteschema.RelayConn
-	fail bool
+	mu      sync.Mutex
+	rows    []remoteschema.RelayConn
+	fail    bool
+	failEnd bool
 }
 
 func (a *audit) RelayStarted(c remoteschema.RelayConn) (int64, error) {
@@ -104,6 +106,9 @@ func (a *audit) RelayStarted(c remoteschema.RelayConn) (int64, error) {
 func (a *audit) RelayEnded(id int64, reason string, channels int64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.failEnd {
+		return errors.New("audit refused")
+	}
 	r := &a.rows[id-1]
 	if r.EndReason == "" {
 		r.EndReason, r.EndedAt = reason, time.Now()
@@ -201,6 +206,20 @@ func newRig(t *testing.T, relays ...remotepolicy.Relay) *rig {
 	return r
 }
 
+// lockedBuffer is a log destination a test reads while the server writes.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
 func (r *rig) serve(t *testing.T) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -260,7 +279,7 @@ func ask(c *ssh.Client, body string) (webproto.RelayReply, error) {
 	if ok, err := ch.SendRequest("subsystem", true, subsystem); err != nil || !ok {
 		return webproto.RelayReply{}, errors.Join(errors.New("subsystem refused"), err)
 	}
-	req := webproto.RelayRequest{Method: "POST", Path: "/v2/web/observe", Session: "sess", Source: "192.0.2.7", Body: []byte(body)}
+	req := webproto.RelayRequest{Method: "POST", Path: "/v2/web/observe", Session: strings.Repeat("h", 43), Source: "192.0.2.7", Body: []byte(body)}
 	if err := webproto.WriteRelayRequest(ch, req); err != nil {
 		return webproto.RelayReply{}, err
 	}

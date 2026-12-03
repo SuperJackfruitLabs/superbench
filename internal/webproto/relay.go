@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 )
 
 // The relay subsystem carries /v2/web/* requests from a workspace front over
@@ -23,8 +24,11 @@ import (
 //   - reply header: {"status": <int>}; reply body: the raw reply body, at most
 //     MaxReply bytes. The host then closes the channel.
 //
-// Which methods and paths are served, and the header values, are the
-// handler's to check: this framing refuses only what it cannot carry.
+// ReadRelayRequest also refuses, before any handler runs, a path other than
+// /v2/web/sessions, /v2/web/observe and /v2/web/config, a method the socket
+// route does not serve on that path (POST everywhere, DELETE on sessions), a
+// session header that is not a handle and a source header that is not an IP
+// literal.
 const (
 	// RelaySubsystem is the only SSH subsystem a relay key may open.
 	RelaySubsystem = "superbench-web"
@@ -34,7 +38,8 @@ const (
 
 // ErrRelayFrame is a relay message that breaks the framing: a frame over its
 // limit, a header that does not decode, a header name outside the
-// allow-list, or bytes after the request.
+// allow-list, bytes after the request, or a path, method or header value
+// the relay does not carry.
 var ErrRelayFrame = errors.New("webproto: malformed relay message")
 
 // RelayRequest is one request on the relay subsystem: Session and Source are
@@ -49,6 +54,14 @@ type RelayRequest struct {
 type RelayReply struct {
 	Status int
 	Body   []byte
+}
+
+// relayMethods are the methods each relayed path serves, as the socket
+// route serves them.
+var relayMethods = map[string][]string{
+	"/v2/web/sessions": {"POST", "DELETE"},
+	"/v2/web/observe":  {"POST"},
+	"/v2/web/config":   {"POST"},
 }
 
 type relayRequestHeader struct {
@@ -84,15 +97,21 @@ func ReadRelayRequest(rd io.Reader) (RelayRequest, error) {
 	if _, err := io.ReadFull(rd, make([]byte, 1)); err != io.EOF {
 		return RelayRequest{}, ErrRelayFrame
 	}
-	if h.Method == "" || h.Path == "" || h.Headers == nil {
+	if !slices.Contains(relayMethods[h.Path], h.Method) || h.Headers == nil {
 		return RelayRequest{}, ErrRelayFrame
 	}
 	r := RelayRequest{Method: h.Method, Path: h.Path, Body: body}
 	for name, value := range h.Headers {
 		switch name {
 		case HeaderSession:
+			if !ValidHandle(value) {
+				return RelayRequest{}, ErrRelayFrame
+			}
 			r.Session = value
 		case HeaderSource:
+			if !ValidSource(value) {
+				return RelayRequest{}, ErrRelayFrame
+			}
 			r.Source = value
 		default:
 			return RelayRequest{}, ErrRelayFrame

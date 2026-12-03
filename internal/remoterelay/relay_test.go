@@ -1,7 +1,13 @@
 package remoterelay_test
 
 import (
+	"bytes"
+	"encoding/binary"
+	"log"
+	"net"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,25 +287,95 @@ func TestRelayConnAudited(t *testing.T) {
 	}
 }
 
-// A request the framing refuses never reaches the handler, and a channel
-// that never sends its request is closed at RequestTimeout.
+// A request the framing refuses (undecodable, another path, a method the
+// path does not serve, a bad header value, another header) is answered 400
+// and never reaches the handler.
 func TestMalformedRequestNeverReachesHandler(t *testing.T) {
 	k := newKey(t)
 	r := newRig(t, k.relay("front"))
 	r.serve(t)
 	c := r.dial(t, k, 1)
-	ch, reqs, err := c.OpenChannel("session", nil)
+	for _, header := range []string{
+		`{}`,
+		`{"method":"POST","path":"/v2/remote/status","headers":{}}`,
+		`{"method":"GET","path":"/v2/web/config","headers":{}}`,
+		`{"method":"POST","path":"/v2/web/observe","headers":{"Superbench-Web-Session":"not-a-handle"}}`,
+		`{"method":"POST","path":"/v2/web/sessions","headers":{"Superbench-Web-Source":"localhost"}}`,
+		`{"method":"POST","path":"/v2/web/config","headers":{"Cookie":"x"}}`,
+	} {
+		ch, reqs, err := c.OpenChannel("session", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go ssh.DiscardRequests(reqs)
+		if ok, _ := ch.SendRequest("subsystem", true, subsystem); !ok {
+			t.Fatal("subsystem refused")
+		}
+		var msg bytes.Buffer
+		_ = binary.Write(&msg, binary.BigEndian, uint32(len(header)))
+		msg.WriteString(header)
+		_ = binary.Write(&msg, binary.BigEndian, uint32(0))
+		_, _ = ch.Write(msg.Bytes())
+		_ = ch.CloseWrite()
+		reply, err := webproto.ReadRelayReply(ch)
+		if err != nil || reply.Status != 400 || len(r.handler.seen()) != 0 {
+			t.Fatal(header, reply, err, r.handler.seen())
+		}
+		_ = ch.Close()
+	}
+}
+
+// The host's keepalive closes ("closed") a connection whose peer stopped
+// answering, freeing its slot, and leaves an answering peer connected.
+func TestRelayKeepaliveClosesHalfOpenPeer(t *testing.T) {
+	t.Cleanup(remoterelay.SetKeepalive(50 * time.Millisecond))
+	live, silent := newKey(t), newKey(t)
+	r := newRig(t, live.relay("front-live"), silent.relay("front-silent"))
+	r.serve(t)
+	c := r.dial(t, live, 1)
+	nc, err := net.Dial("tcp", r.addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go ssh.DiscardRequests(reqs)
-	if ok, _ := ch.SendRequest("subsystem", true, subsystem); !ok {
-		t.Fatal("subsystem refused")
+	defer nc.Close()
+	// The silent peer never reads its global requests, so it never replies.
+	cfg := &ssh.ClientConfig{User: "credential", Auth: []ssh.AuthMethod{ssh.PublicKeys(silent.signer)}, HostKeyCallback: ssh.FixedHostKey(r.auth.HostSigner().PublicKey()), Timeout: 5 * time.Second}
+	sc, _, _, err := ssh.NewClientConn(nc, r.addr, cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, _ = ch.Write([]byte{0, 0, 0, 2, '{', '}', 0, 0, 0, 0})
-	_ = ch.CloseWrite()
-	reply, err := webproto.ReadRelayReply(ch)
-	if err != nil || reply.Status != 400 || len(r.handler.seen()) != 0 {
-		t.Fatal(reply, err, r.handler.seen())
+	defer sc.Close()
+	r.waitLen(t, 2)
+	r.audit.waitRow(t, 2, "closed")
+	r.waitLen(t, 1)
+	time.Sleep(300 * time.Millisecond)
+	mustAsk(t, c, "alive", "front-live")
+	if rows := r.audit.snapshot(); rows[0].EndReason != "" {
+		t.Fatal("answering peer closed", rows[0])
+	}
+}
+
+// A row whose end cannot be recorded is logged in fixed words, without the
+// relay's key or fingerprint.
+func TestRelayEndFailureLogged(t *testing.T) {
+	var logged lockedBuffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	k := newKey(t)
+	r := newRig(t, k.relay("front"))
+	r.audit.failEnd = true
+	r.serve(t)
+	c := r.dial(t, k, 1)
+	_ = c.Close()
+	r.waitLen(t, 0)
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(logged.String(), "remote relay: connection end not recorded") {
+		if time.Now().After(deadline) {
+			t.Fatalf("log %q", logged.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if text := logged.String(); strings.Contains(text, k.fp) || strings.Contains(text, "ssh-ed25519") {
+		t.Fatal("key material logged", text)
 	}
 }
