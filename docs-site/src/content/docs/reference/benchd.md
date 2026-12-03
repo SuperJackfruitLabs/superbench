@@ -32,6 +32,7 @@ must be private (0700), owned by the daemon and outside bench data.
 | `--mirror-timeout` | `2m0s` | Deadline for mirror clone, validation and fetch. |
 | `--retention-interval` | `1m0s` | Automatic retention check interval; inactive until a policy is approved. |
 | `--archive-interval` | `1m0s` | Archive inspection interval; only a committed `branch-merged` repository policy opts in. |
+| `--web-relay-uid` | (none; env `BENCHD_WEB_RELAY_UID`) | Uid of the web front end, the only peer allowed to call `/v2/web/*` on the socket. Required when `web` is on; refused if `0` or the daemon's own uid. Ignored when `web` is off. |
 
 `benchd version` prints the build's version.
 

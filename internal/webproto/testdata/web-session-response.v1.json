@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/SuperJackfruitLabs/treaty/main/schemas/superbench/web-session-response.v1.json",
+  "title": "PROPOSED SuperBench web session reply",
+  "description": "Reply to POST /v2/web/sessions (operation web_session) and DELETE /v2/web/sessions (operation web_session_end). A session opened or renewed carries (a renewal returns the same handle with a new grants_until) the opaque session handle (32 random bytes, base64url, 43 characters) the relay sends back in the Superbench-Web-Session header, the principal benchd mapped the identity to, expires_at (the absolute end, 8 hours after sign-in; idle sessions end after 30 minutes) and grants_until (when the grants this sign-in gave lapse: at most 15 minutes after an ID token was verified, the session's end for a listed key). benchd holds sessions in memory; a restart ends them all. The reply never carries the ID token, the code or a lease token. HTTP status carries the refusal class: 400 invalid_request, 401 invalid_token (message always \"token not accepted\"), 403 forbidden, 404 not_found (no such session), 503 unavailable (too many sessions or sign-ins).",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "operation", "ok", "result"],
+      "properties": {
+        "version": {
+          "const": "superbench.web-session.v1"
+        },
+        "operation": {
+          "const": "web_session"
+        },
+        "ok": {
+          "const": true
+        },
+        "result": {
+          "$ref": "#/$defs/session"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "operation", "ok", "error"],
+      "properties": {
+        "version": {
+          "const": "superbench.web-session.v1"
+        },
+        "operation": {
+          "const": "web_session"
+        },
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "operation", "ok", "result"],
+      "properties": {
+        "version": {
+          "const": "superbench.web-session.v1"
+        },
+        "operation": {
+          "const": "web_session_end"
+        },
+        "ok": {
+          "const": true
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "operation", "ok", "error"],
+      "properties": {
+        "version": {
+          "const": "superbench.web-session.v1"
+        },
+        "operation": {
+          "const": "web_session_end"
+        },
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "principal", "expires_at", "grants_until"],
+      "properties": {
+        "session": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "principal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._@:+-]{0,127}$"
+        },
+        "expires_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "grants_until": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "invalid_token",
+            "forbidden",
+            "not_found",
+            "unavailable"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    }
+  }
+}

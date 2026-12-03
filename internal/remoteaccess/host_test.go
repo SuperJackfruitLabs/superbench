@@ -105,7 +105,7 @@ func TestServeRefusesAHostMissingARequirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(store, activation.Switches{RemoteAccess: true, FreshPayload: true, RemoteFleetAddress: netip.MustParseAddrPort(l.Addr().String())}, nil, nil)
+	a, err := New(store, activation.Switches{RemoteAccess: true, FreshPayload: true, RemoteFleetAddress: netip.MustParseAddrPort(l.Addr().String())}, nil, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

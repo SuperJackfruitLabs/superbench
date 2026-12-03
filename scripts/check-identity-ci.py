@@ -73,6 +73,9 @@ TESTS = (
     ('remoteaccessit', 'TestInstalledOIDCSessions', (
         'OIDC_WRITER_RUNS_AS_PAYLOAD', 'OIDC_TOKEN_SINGLE_USE', 'OIDC_WATCHER_WRITES_EROFS',
         'OIDC_UNLISTED_KEY_NEVER_LAUNCHES', 'OIDC_RULE_REMOVAL_FENCES_WATCHER')),
+    ('remoteaccessit', 'TestInstalledWebContentReads', (
+        'WEB_CONTENT_READS_THROUGH_HELPER', 'WEB_CONTENT_HIDDEN_SYMLINK_HOSTILE',
+        'WEB_CONTENT_SCOPE_READ_ONLY')),
     ('remoteaccess', 'TestInstalledPublicListener', (
         'PUBLIC_TWO_LISTENERS', 'PUBLIC_BLOCK', 'PUBLIC_FLEET_UNAFFECTED', 'PUBLIC_OFF_ONE_PORT')),
 )

@@ -113,6 +113,22 @@ func watchExecution(s remoteschema.WatchScope) execution.Execution {
 // re-admitting the claims in the same transaction, so no scope is recorded
 // after a fence has listed the others. A refusal fences the new scope.
 func (m Manager) OpenWatch(a Admission, serial uint64) (Admission, error) {
+	return m.openWatch(a, serial, "")
+}
+
+// OpenWebWatch is OpenWatch for a web session's content reads: serial 0 and
+// the row naming webSession, so ending the session fences it
+// (FenceWebSession), as do FenceWatchers (start, archive, reclaim) and
+// CloseWatch. Removing a grant fences nothing here: the web reader closes a
+// scope whose grant no longer covers before its next read.
+func (m Manager) OpenWebWatch(a Admission, webSession string) (Admission, error) {
+	if webSession == "" {
+		return Admission{}, ErrConflict
+	}
+	return m.openWatch(a, 0, webSession)
+}
+
+func (m Manager) openWatch(a Admission, serial uint64, webSession string) (Admission, error) {
 	if err := m.valid(); err != nil {
 		return Admission{}, err
 	}
@@ -127,7 +143,7 @@ func (m Manager) OpenWatch(a Admission, serial uint64) (Admission, error) {
 	if err != nil {
 		return Admission{}, errors.Join(ErrUnavailable, err)
 	}
-	s := remoteschema.WatchScope{ID: id, GrantID: a.Claims.GrantID, Principal: a.Claims.Principal, Serial: serial, Root: m.root(), BootID: identity.BootID, HostID: identity.HostID, CreatedAt: m.now()}
+	s := remoteschema.WatchScope{ID: id, GrantID: a.Claims.GrantID, Principal: a.Claims.Principal, Serial: serial, Root: m.root(), BootID: identity.BootID, HostID: identity.HostID, CreatedAt: m.now(), WebSession: webSession}
 	e := watchExecution(s)
 	err = m.Prep.Update(func(rows benchstate.Database, tx *sql.Tx) error {
 		b, err := m.watched(rows, a.Claims)
@@ -216,6 +232,28 @@ func (m Manager) EndLeftoverWatchSessions() error {
 	return m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {
 		return remoteschema.EndOpenReadSessions(tx, m.now(), "closed")
 	})
+}
+
+// FenceWebSession fences every watch scope opened for webSession's content
+// reads, on any bench. An unknown session has none.
+func (m Manager) FenceWebSession(webSession string) error {
+	if err := m.valid(); err != nil {
+		return err
+	}
+	if webSession == "" {
+		return ErrConflict
+	}
+	all, err := m.watchScopes("")
+	if err != nil {
+		return errors.Join(ErrUnavailable, err)
+	}
+	var mine []remoteschema.WatchScope
+	for _, s := range all {
+		if s.WebSession == webSession {
+			mine = append(mine, s)
+		}
+	}
+	return m.fenceScopes(mine)
 }
 
 // FenceWatchers fences every recorded watch scope of benchID, or every one

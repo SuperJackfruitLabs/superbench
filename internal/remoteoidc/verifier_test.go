@@ -1,6 +1,7 @@
 package remoteoidc
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -9,10 +10,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"log"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 )
 
 func acceptAlice(t *testing.T, k testKey, keys Keys, hdr string) {
@@ -328,4 +333,31 @@ func nonCanonical(seg string) string {
 	unused := uint(len(seg)*6) % 8 // 4 for a 64-byte signature (86 characters)
 	last := strings.IndexByte(alphabet, seg[len(seg)-1])
 	return string(alphabet[last|(1<<unused-1)])
+}
+
+func TestIssuerRuleHostSkipped(t *testing.T) {
+	f := fixtureOnce()
+	hostRule := `{"match":{"sub":"alice"},"grants":[{"mode":"read","scope":"label:board=brd_9"},{"mode":"read","scope":"host"}]}`
+	text := strings.Replace(`{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[{"name":"acme","issuer":"`+acmeURL+`","audience":"`+acmeAud+`","jwks":{"keys":[`+jwkJSON(f.ed)+`]},"rules":[`+ruleAlice+`,`+hostRule+`]}]}`, "\n", "", -1)
+	p, err := remotepolicy.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	v, _ := newVerifier(inlineKeys{})
+	for n := 0; n < 2; n++ {
+		id, err := v.Verify(context.Background(), p, mint(f.ed, header("EdDSA", "ed1"), claims(func(c map[string]any) { c["jti"] = n })))
+		if err != nil {
+			t.Fatal(err)
+		}
+		acme, _ := p.ByIssuerName("acme")
+		if len(id.Grants) != 1 || id.Grants[0].CreatedBy != "issuer:acme/"+acme.Rules[0].ID || id.Grants[0].Scope.Host {
+			t.Fatalf("grants %+v, want only the first rule's", id.Grants)
+		}
+	}
+	if n := strings.Count(logs.String(), "names the host scope"); n != 1 {
+		t.Fatalf("logged %d times: %q", n, logs.String())
+	}
 }

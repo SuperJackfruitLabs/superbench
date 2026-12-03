@@ -253,6 +253,31 @@ func TestReloadDropsIssuerGrants(t *testing.T) {
 	}
 }
 
+// A web sign-in caches only grants of rules the policy has when it caches: a
+// reload that dropped a rule after the token was verified is not undone.
+func TestCacheWebGrantsFollowsThePolicy(t *testing.T) {
+	f := newFixture(t)
+	issuers(t, f)
+	gone := f.earned(t, acmeRule, "acme:alice", "read bench", 15)
+	kept := f.earned(t, acmeRule2, "acme:alice", "read bench", 15)
+	p := f.m.policy()
+	p.Issuers = []remotepolicy.Issuer{{Name: "acme", Rules: p.Issuers[0].Rules[1:]}}
+	if err := f.m.ReloadPolicy(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.m.CacheWebGrants([]remotegrant.Grant{gone, kept})
+	if _, cached := f.m.Grants.Get(gone.ID); err != nil || cached || len(got) != 1 || got[0].ID != kept.ID {
+		t.Fatal("a dropped rule's grant cached", got, err, cached)
+	}
+	if _, cached := f.m.Grants.Get(kept.ID); !cached {
+		t.Fatal("a kept rule's grant not cached")
+	}
+	f.m.OIDC = false
+	if got, _ := f.m.CacheWebGrants([]remotegrant.Grant{kept}); len(got) != 0 {
+		t.Fatal("cached with remote_oidc off", got)
+	}
+}
+
 // Issuance chooses only this token's grants and the operator's: a grant cached
 // from an earlier token, whose claims may no longer match, is never chosen.
 // Its certificate still admits on its own grant ID.

@@ -300,7 +300,8 @@
         "bench_id": "11111111111111111111111111111111",
         "operation": "diff",
         "member": "b",
-        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
       }
     },
     {
@@ -320,7 +321,8 @@
           "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "data_base64": "aGVsbG8K",
           "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
-          "complete": true
+          "complete": true,
+          "path": "src/hello.txt"
         }
       },
       "request": {
@@ -330,7 +332,8 @@
         "bench_id": "11111111111111111111111111111111",
         "operation": "diff",
         "member": "b",
-        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
       },
       "status": 200
     },
@@ -782,6 +785,797 @@
         "path": "src/hello.txt",
         "offset": 0,
         "length": 65536
+      },
+      "status": 409
+    },
+    {
+      "name": "now_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      }
+    },
+    {
+      "name": "now_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "phase": "ready",
+          "availability": "held",
+          "holder": {
+            "name": "work_run",
+            "source": "run",
+            "display": "Current work run",
+            "run": "run_demo"
+          },
+          "held_since": {
+            "status": "known",
+            "at": "2026-11-16T00:40:00Z"
+          },
+          "last_write": {
+            "status": "unknown"
+          },
+          "checkpoint": {
+            "kind": "workspace",
+            "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "generation": "22222222222222222222222222222222",
+            "seal": "3333333333333333333333333333333333333333",
+            "manifest_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "checkpoint_repository": "a",
+            "members": [
+              {
+                "name": "a",
+                "branch": "card/task",
+                "object_format": "sha1",
+                "commit": "5555555555555555555555555555555555555555"
+              },
+              {
+                "name": "b",
+                "branch": "card/task",
+                "object_format": "sha256",
+                "commit": "6666666666666666666666666666666666666666666666666666666666666666"
+              }
+            ]
+          },
+          "checkpoint_confirmed_at": {
+            "status": "known",
+            "at": "2026-11-16T00:55:00Z"
+          },
+          "pending_checkpoint": false,
+          "terminal_live": false,
+          "needs_person": []
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "status": 200
+    },
+    {
+      "name": "host_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "host"
+      }
+    },
+    {
+      "name": "host_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "host",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "host": {
+            "id": "host_demo",
+            "label": "Development workspace"
+          },
+          "disk": {
+            "used": {
+              "status": "available",
+              "bytes": 1073741824
+            },
+            "available": {
+              "status": "available",
+              "bytes": 4294967296
+            },
+            "total": {
+              "status": "unavailable"
+            }
+          },
+          "benches": 3,
+          "benches_held": 1
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "host"
+      },
+      "status": 200
+    },
+    {
+      "name": "timeline_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      }
+    },
+    {
+      "name": "timeline_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "timeline_history_started_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "cursor": "page2"
+      }
+    },
+    {
+      "name": "timeline_history_started_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 1,
+              "at": "2026-11-15T00:00:00Z",
+              "kind": "history_started",
+              "generation": 1
+            }
+          ],
+          "complete": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "cursor": "page2"
+      },
+      "status": 200
+    },
+    {
+      "name": "timeline_unavailable",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "unavailable",
+          "dropped": 0,
+          "items": [],
+          "complete": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "diff_worktree_base_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base"
+      }
+    },
+    {
+      "name": "diff_worktree_base_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": ".env",
+              "status": "modified",
+              "hidden": true
+            },
+            {
+              "repository": "b",
+              "path": "assets/logo.png",
+              "status": "added",
+              "binary": true
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "vendor/big.sql",
+              "status": "added",
+              "too_large": true
+            }
+          ],
+          "next_cursor": "files2",
+          "complete": false,
+          "truncated": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base"
+      },
+      "status": 200
+    },
+    {
+      "name": "diff_checkpoint_base_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "checkpoint_base",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
+      }
+    },
+    {
+      "name": "diff_checkpoint_base_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "checkpoint_base",
+          "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+          "complete": true,
+          "path": "src/hello.txt"
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "checkpoint_base",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
+      },
+      "status": 200
+    },
+    {
+      "name": "diff_worktree_checkpoint_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_checkpoint",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
+      }
+    },
+    {
+      "name": "diff_worktree_checkpoint_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_checkpoint",
+          "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+          "complete": true,
+          "path": "src/hello.txt"
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_checkpoint",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
+      },
+      "status": 200
+    },
+    {
+      "name": "diff_one_file_truncated_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "path": "src/main.go"
+      }
+    },
+    {
+      "name": "diff_one_file_truncated_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "path": "src/main.go",
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+          "complete": true,
+          "truncated": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "path": "src/main.go"
+      },
+      "status": 200
+    },
+    {
+      "name": "tree_hidden_ignored_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "a",
+        "path": ""
+      }
+    },
+    {
+      "name": "tree_hidden_ignored_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "a",
+          "path": "",
+          "entries": [
+            {
+              "name": ".env",
+              "kind": "file",
+              "readable": false,
+              "hidden": true
+            },
+            {
+              "name": "README.md",
+              "kind": "file",
+              "readable": true,
+              "size": 120
+            },
+            {
+              "name": "node_modules",
+              "kind": "directory",
+              "readable": false,
+              "ignored": true
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "readable": true
+            }
+          ],
+          "complete": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "a",
+        "path": ""
+      },
+      "status": 200
+    },
+    {
+      "name": "inventory_web_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory"
+      }
+    },
+    {
+      "name": "inventory_web_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "items": [
+            {
+              "key": "solo",
+              "bench_id": "77777777777777777777777777777777",
+              "kind": "scalar",
+              "phase": "ready",
+              "availability": "held",
+              "member_names": [],
+              "pending_checkpoint": false,
+              "history": "retained",
+              "host": {
+                "id": "host_demo",
+                "label": "Development workspace"
+              },
+              "storage": {
+                "used": {
+                  "status": "available",
+                  "bytes": 1024
+                },
+                "quota": {
+                  "status": "available",
+                  "bytes": 33554432
+                },
+                "allocated": {
+                  "status": "unavailable"
+                }
+              },
+              "holder": {
+                "name": "work_run",
+                "source": "run",
+                "display": "Current work run",
+                "run": "run_demo"
+              },
+              "held_since": {
+                "status": "known",
+                "at": "2026-11-16T00:40:00Z"
+              },
+              "needs_person": []
+            }
+          ],
+          "complete": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory"
+      },
+      "status": 200
+    },
+    {
+      "name": "inventory_needs_person",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "items": [
+            {
+              "key": "solo",
+              "bench_id": "77777777777777777777777777777777",
+              "kind": "scalar",
+              "phase": "ready",
+              "availability": "held",
+              "member_names": [],
+              "pending_checkpoint": false,
+              "history": "retained",
+              "host": {
+                "id": "host_demo",
+                "label": "Development workspace"
+              },
+              "storage": {
+                "used": {
+                  "status": "available",
+                  "bytes": 1024
+                },
+                "quota": {
+                  "status": "available",
+                  "bytes": 33554432
+                },
+                "allocated": {
+                  "status": "unavailable"
+                }
+              },
+              "holder": {
+                "name": "work_run",
+                "source": "run",
+                "display": "Current work run",
+                "run": "run_demo"
+              },
+              "held_since": {
+                "status": "unknown"
+              },
+              "needs_person": [
+                {
+                  "reason": "archive_refused",
+                  "since": "2026-11-16T00:50:00Z"
+                }
+              ]
+            }
+          ],
+          "complete": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory"
+      },
+      "status": 200
+    },
+    {
+      "name": "error_not_found_now",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "ok": false,
+        "error": {
+          "code": "not_found",
+          "message": "Observation unavailable"
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "status": 404
+    },
+    {
+      "name": "diff_files_continuation_request",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "cursor": "files2"
+      }
+    },
+    {
+      "name": "diff_files_continuation_response",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": "src/old.go",
+              "status": "deleted",
+              "additions": 0,
+              "deletions": 40
+            }
+          ],
+          "complete": true
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "cursor": "files2"
+      },
+      "status": 200
+    },
+    {
+      "name": "error_hidden_path_diff",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": false,
+        "error": {
+          "code": "content_unavailable",
+          "message": "Observation unavailable"
+        }
+      },
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "path": ".env"
       },
       "status": 409
     }
@@ -3362,6 +4156,2584 @@
       },
       "status": 200,
       "reason": "holder_identity"
+    },
+    {
+      "name": "hidden_entry_with_size",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "a",
+          "path": "",
+          "entries": [
+            {
+              "name": ".env",
+              "kind": "file",
+              "readable": false,
+              "hidden": true,
+              "size": 7
+            },
+            {
+              "name": "README.md",
+              "kind": "file",
+              "readable": true,
+              "size": 120
+            },
+            {
+              "name": "node_modules",
+              "kind": "directory",
+              "readable": false,
+              "ignored": true
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "readable": true
+            }
+          ],
+          "complete": true
+        }
+      },
+      "reason": "hidden",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "a",
+        "path": ""
+      },
+      "status": 200
+    },
+    {
+      "name": "hidden_entry_readable",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "a",
+          "path": "",
+          "entries": [
+            {
+              "name": ".env",
+              "kind": "file",
+              "readable": true,
+              "hidden": true
+            },
+            {
+              "name": "README.md",
+              "kind": "file",
+              "readable": true,
+              "size": 120
+            },
+            {
+              "name": "node_modules",
+              "kind": "directory",
+              "readable": false,
+              "ignored": true
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "readable": true
+            }
+          ],
+          "complete": true
+        }
+      },
+      "reason": "hidden",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "a",
+        "path": ""
+      },
+      "status": 200
+    },
+    {
+      "name": "unknown_compare",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "index_base",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "checkpoint_compare_without_checkpoint",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "checkpoint_base"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "worktree_base_with_checkpoint",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "diff_wrong_compare",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "checkpoint_base",
+          "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+          "complete": true,
+          "path": "src/hello.txt"
+        }
+      },
+      "reason": "identity",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_checkpoint",
+        "base_checkpoint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "path": "src/hello.txt"
+      },
+      "status": 200
+    },
+    {
+      "name": "diff_truncated_before_last_page",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+          "next_cursor": "more",
+          "complete": false,
+          "truncated": true,
+          "path": "src/hello.txt"
+        }
+      },
+      "reason": "diff_truncated",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "path": "src/hello.txt"
+      },
+      "status": 200
+    },
+    {
+      "name": "timeline_without_key",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "timeline_without_bench_id",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "timeline_out_of_order",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_order",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "count_on_other_kind",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run",
+              "count": 2,
+              "last_at": "2026-11-16T00:41:00Z"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_fold",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "refusal_last_seen_before_first",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:10:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_fold",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "unavailable_timeline_with_items",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "unavailable",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "history_coverage",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "known_run_without_exit_code",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_outcome",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "detail_of_another_kind",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run",
+              "detail": {
+                "reason": "other"
+              }
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_detail",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "timeline_private_detail",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed",
+                "lease_token": "secret"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "held_since_while_unleased",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "items": [
+            {
+              "key": "solo",
+              "bench_id": "77777777777777777777777777777777",
+              "kind": "scalar",
+              "phase": "ready",
+              "availability": "unleased",
+              "member_names": [],
+              "pending_checkpoint": false,
+              "history": "retained",
+              "host": {
+                "id": "host_demo",
+                "label": "Development workspace"
+              },
+              "storage": {
+                "used": {
+                  "status": "available",
+                  "bytes": 1024
+                },
+                "quota": {
+                  "status": "available",
+                  "bytes": 33554432
+                },
+                "allocated": {
+                  "status": "unavailable"
+                }
+              },
+              "held_since": {
+                "status": "known",
+                "at": "2026-11-16T00:40:00Z"
+              },
+              "needs_person": []
+            }
+          ],
+          "complete": true
+        }
+      },
+      "reason": "held_since",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory"
+      },
+      "status": 200
+    },
+    {
+      "name": "now_invented_time",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "phase": "ready",
+          "availability": "held",
+          "holder": {
+            "name": "work_run",
+            "source": "run",
+            "display": "Current work run",
+            "run": "run_demo"
+          },
+          "held_since": {
+            "status": "known",
+            "at": "yesterday"
+          },
+          "last_write": {
+            "status": "unknown"
+          },
+          "checkpoint": {
+            "kind": "workspace",
+            "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "generation": "22222222222222222222222222222222",
+            "seal": "3333333333333333333333333333333333333333",
+            "manifest_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "checkpoint_repository": "a",
+            "members": [
+              {
+                "name": "a",
+                "branch": "card/task",
+                "object_format": "sha1",
+                "commit": "5555555555555555555555555555555555555555"
+              },
+              {
+                "name": "b",
+                "branch": "card/task",
+                "object_format": "sha256",
+                "commit": "6666666666666666666666666666666666666666666666666666666666666666"
+              }
+            ]
+          },
+          "checkpoint_confirmed_at": {
+            "status": "known",
+            "at": "2026-11-16T00:55:00Z"
+          },
+          "pending_checkpoint": false,
+          "terminal_live": false,
+          "needs_person": []
+        }
+      },
+      "reason": "time",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "status": 200
+    },
+    {
+      "name": "now_held_without_holder",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "phase": "ready",
+          "availability": "held",
+          "held_since": {
+            "status": "known",
+            "at": "2026-11-16T00:40:00Z"
+          },
+          "last_write": {
+            "status": "unknown"
+          },
+          "checkpoint": {
+            "kind": "workspace",
+            "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "generation": "22222222222222222222222222222222",
+            "seal": "3333333333333333333333333333333333333333",
+            "manifest_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "checkpoint_repository": "a",
+            "members": [
+              {
+                "name": "a",
+                "branch": "card/task",
+                "object_format": "sha1",
+                "commit": "5555555555555555555555555555555555555555"
+              },
+              {
+                "name": "b",
+                "branch": "card/task",
+                "object_format": "sha256",
+                "commit": "6666666666666666666666666666666666666666666666666666666666666666"
+              }
+            ]
+          },
+          "checkpoint_confirmed_at": {
+            "status": "known",
+            "at": "2026-11-16T00:55:00Z"
+          },
+          "pending_checkpoint": false,
+          "terminal_live": false,
+          "needs_person": []
+        }
+      },
+      "reason": "holder_state",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "status": 200
+    },
+    {
+      "name": "now_confirmation_without_checkpoint",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "phase": "ready",
+          "availability": "held",
+          "holder": {
+            "name": "work_run",
+            "source": "run",
+            "display": "Current work run",
+            "run": "run_demo"
+          },
+          "held_since": {
+            "status": "known",
+            "at": "2026-11-16T00:40:00Z"
+          },
+          "last_write": {
+            "status": "unknown"
+          },
+          "checkpoint_confirmed_at": {
+            "status": "known",
+            "at": "2026-11-16T00:55:00Z"
+          },
+          "pending_checkpoint": false,
+          "terminal_live": false,
+          "needs_person": []
+        }
+      },
+      "reason": "checkpoint_time",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "status": 200
+    },
+    {
+      "name": "now_wrong_bench",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "77777777777777777777777777777777",
+          "phase": "ready",
+          "availability": "held",
+          "holder": {
+            "name": "work_run",
+            "source": "run",
+            "display": "Current work run",
+            "run": "run_demo"
+          },
+          "held_since": {
+            "status": "known",
+            "at": "2026-11-16T00:40:00Z"
+          },
+          "last_write": {
+            "status": "unknown"
+          },
+          "checkpoint": {
+            "kind": "workspace",
+            "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "generation": "22222222222222222222222222222222",
+            "seal": "3333333333333333333333333333333333333333",
+            "manifest_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "checkpoint_repository": "a",
+            "members": [
+              {
+                "name": "a",
+                "branch": "card/task",
+                "object_format": "sha1",
+                "commit": "5555555555555555555555555555555555555555"
+              },
+              {
+                "name": "b",
+                "branch": "card/task",
+                "object_format": "sha256",
+                "commit": "6666666666666666666666666666666666666666666666666666666666666666"
+              }
+            ]
+          },
+          "checkpoint_confirmed_at": {
+            "status": "known",
+            "at": "2026-11-16T00:55:00Z"
+          },
+          "pending_checkpoint": false,
+          "terminal_live": false,
+          "needs_person": []
+        }
+      },
+      "reason": "identity",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111"
+      },
+      "status": 200
+    },
+    {
+      "name": "host_more_held_than_benches",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "host",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "host": {
+            "id": "host_demo",
+            "label": "Development workspace"
+          },
+          "disk": {
+            "used": {
+              "status": "available",
+              "bytes": 1073741824
+            },
+            "available": {
+              "status": "available",
+              "bytes": 4294967296
+            },
+            "total": {
+              "status": "unavailable"
+            }
+          },
+          "benches": 3,
+          "benches_held": 4
+        }
+      },
+      "reason": "host_counts",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "host"
+      },
+      "status": 200
+    },
+    {
+      "name": "host_unavailable_disk_invents_zero",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "host",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "host": {
+            "id": "host_demo",
+            "label": "Development workspace"
+          },
+          "disk": {
+            "used": {
+              "status": "available",
+              "bytes": 1073741824
+            },
+            "available": {
+              "status": "available",
+              "bytes": 4294967296
+            },
+            "total": {
+              "status": "unavailable",
+              "bytes": 0
+            }
+          },
+          "benches": 3,
+          "benches_held": 1
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "host_with_key",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "host",
+        "key": "card_task"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "now_without_bench_id",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "now",
+        "key": "card_task"
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "unknown_needs_person_reason",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "inventory",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "items": [
+            {
+              "key": "solo",
+              "bench_id": "77777777777777777777777777777777",
+              "kind": "scalar",
+              "phase": "ready",
+              "availability": "held",
+              "member_names": [],
+              "pending_checkpoint": false,
+              "history": "retained",
+              "host": {
+                "id": "host_demo",
+                "label": "Development workspace"
+              },
+              "storage": {
+                "used": {
+                  "status": "available",
+                  "bytes": 1024
+                },
+                "quota": {
+                  "status": "available",
+                  "bytes": 33554432
+                },
+                "allocated": {
+                  "status": "unavailable"
+                }
+              },
+              "holder": {
+                "name": "work_run",
+                "source": "run",
+                "display": "Current work run",
+                "run": "run_demo"
+              },
+              "held_since": {
+                "status": "known",
+                "at": "2026-11-16T00:40:00Z"
+              },
+              "needs_person": [
+                {
+                  "reason": "bored"
+                }
+              ]
+            }
+          ],
+          "complete": true
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "bytes_without_path",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+          "complete": true
+        }
+      },
+      "reason": "diff_list",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base"
+      },
+      "status": 200
+    },
+    {
+      "name": "files_for_one_path",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": ".env",
+              "status": "modified",
+              "hidden": true
+            },
+            {
+              "repository": "b",
+              "path": "assets/logo.png",
+              "status": "added",
+              "binary": true
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "vendor/big.sql",
+              "status": "added",
+              "too_large": true
+            }
+          ],
+          "next_cursor": "files2",
+          "complete": false,
+          "truncated": true,
+          "path": "src/main.go"
+        }
+      },
+      "reason": "diff_list",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "path": "src/main.go"
+      },
+      "status": 200
+    },
+    {
+      "name": "bytes_on_list_page",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": ".env",
+              "status": "modified",
+              "hidden": true
+            },
+            {
+              "repository": "b",
+              "path": "assets/logo.png",
+              "status": "added",
+              "binary": true
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "vendor/big.sql",
+              "status": "added",
+              "too_large": true
+            }
+          ],
+          "next_cursor": "files2",
+          "complete": false,
+          "truncated": true,
+          "data_base64": "aGVsbG8K",
+          "content_sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "counts_on_hidden_file",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": ".env",
+              "status": "modified",
+              "hidden": true,
+              "additions": 1
+            },
+            {
+              "repository": "b",
+              "path": "assets/logo.png",
+              "status": "added",
+              "binary": true
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "vendor/big.sql",
+              "status": "added",
+              "too_large": true
+            }
+          ],
+          "next_cursor": "files2",
+          "complete": false,
+          "truncated": true
+        }
+      },
+      "reason": "hidden",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base"
+      },
+      "status": 200
+    },
+    {
+      "name": "list_truncated_after_first_page",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            }
+          ],
+          "complete": true,
+          "truncated": true
+        }
+      },
+      "reason": "diff_truncated",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base",
+        "cursor": "files2"
+      },
+      "status": 200
+    },
+    {
+      "name": "list_file_unsafe_path",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": ".env",
+              "status": "modified",
+              "hidden": true
+            },
+            {
+              "repository": "b",
+              "path": "assets/logo.png",
+              "status": "added",
+              "binary": true
+            },
+            {
+              "repository": "b",
+              "path": "../etc/passwd",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "vendor/big.sql",
+              "status": "added",
+              "too_large": true
+            }
+          ],
+          "next_cursor": "files2",
+          "complete": false,
+          "truncated": true
+        }
+      },
+      "reason": "path",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "b",
+        "compare": "worktree_base"
+      },
+      "status": 200
+    },
+    {
+      "name": "list_over_100_files",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "diff",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "b",
+          "compare": "worktree_base",
+          "files": [
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            },
+            {
+              "repository": "b",
+              "path": "src/main.go",
+              "status": "modified",
+              "additions": 12,
+              "deletions": 3
+            }
+          ],
+          "next_cursor": "files2",
+          "complete": false,
+          "truncated": true
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "refusal_reason_free_text",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "fatal: could not read from https://git.example/repo.git"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "refusal_without_reason",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_detail",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "phase_change_without_to",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "phase_changed",
+              "generation": 1,
+              "detail": {
+                "from": "prepared"
+              }
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "timeline_detail",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "limit": 4
+      },
+      "status": 200
+    },
+    {
+      "name": "timeline_lease_id",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "coverage": "retained",
+          "dropped": 0,
+          "items": [
+            {
+              "source": "history",
+              "id": 42,
+              "at": "2026-11-16T00:50:00Z",
+              "kind": "archive_refused",
+              "generation": 1,
+              "detail": {
+                "reason": "checkpoint_unconfirmed"
+              },
+              "count": 1318,
+              "last_at": "2026-11-16T00:59:00Z"
+            },
+            {
+              "source": "run",
+              "at": "2026-11-16T00:45:00Z",
+              "run_id": "99999999999999999999999999999999",
+              "outcome": "known",
+              "exit_code": 0,
+              "finished_at": "2026-11-16T00:46:00Z"
+            },
+            {
+              "source": "history",
+              "id": 41,
+              "at": "2026-11-16T00:40:00Z",
+              "kind": "leased",
+              "generation": 1,
+              "lease_generation": 1,
+              "holder": "Current work run",
+              "lease_id": "lease_demo"
+            },
+            {
+              "source": "setup",
+              "at": "2026-11-16T00:30:00Z",
+              "outcome": "known",
+              "exit_code": 0
+            }
+          ],
+          "next_cursor": "page2",
+          "complete": false
+        }
+      },
+      "reason": "schema"
+    },
+    {
+      "name": "timeline_cursor_without_snapshot",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "cursor": "page2"
+      },
+      "reason": "timeline_cursor"
+    },
+    {
+      "name": "timeline_snapshot_without_cursor",
+      "kind": "request",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "timeline",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "reason": "timeline_cursor"
+    },
+    {
+      "name": "ignored_entry_with_size",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "a",
+          "path": "",
+          "entries": [
+            {
+              "name": ".env",
+              "kind": "file",
+              "readable": false,
+              "hidden": true
+            },
+            {
+              "name": "README.md",
+              "kind": "file",
+              "readable": true,
+              "size": 120
+            },
+            {
+              "name": "node_modules",
+              "kind": "directory",
+              "readable": false,
+              "ignored": true,
+              "size": 4096
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "readable": true
+            }
+          ],
+          "complete": true
+        }
+      },
+      "reason": "ignored",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "a",
+        "path": ""
+      },
+      "status": 200
+    },
+    {
+      "name": "ignored_entry_not_directory",
+      "kind": "response",
+      "body": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "ok": true,
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "observed_at": "2026-11-16T01:00:00Z",
+        "expires_at": "2026-11-16T01:05:00Z",
+        "result": {
+          "key": "card_task",
+          "bench_id": "11111111111111111111111111111111",
+          "member": "a",
+          "path": "",
+          "entries": [
+            {
+              "name": ".env",
+              "kind": "file",
+              "readable": false,
+              "hidden": true
+            },
+            {
+              "name": "README.md",
+              "kind": "file",
+              "readable": true,
+              "size": 120
+            },
+            {
+              "name": "node_modules",
+              "kind": "file",
+              "readable": false,
+              "ignored": true
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "readable": true
+            }
+          ],
+          "complete": true
+        }
+      },
+      "reason": "ignored",
+      "request": {
+        "version": "superbench.observation.v1",
+        "operation": "tree",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "key": "card_task",
+        "bench_id": "11111111111111111111111111111111",
+        "member": "a",
+        "path": ""
+      },
+      "status": 200
     }
   ],
   "lexical": [

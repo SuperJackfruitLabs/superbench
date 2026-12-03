@@ -17,10 +17,11 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacepolicy"
 )
 
-const SchemaVersion = 33
+const SchemaVersion = 34
 
 // recordSchema is the oldest schema whose bench records are current. Schema 33
-// added only the event log, so a schema 32 database reads exactly as before.
+// added only the event log and 34 only remote access tables, so a schema 32 or
+// 33 database reads exactly as before.
 const recordSchema = 32
 
 type Database map[string]*model.Bench
@@ -128,7 +129,7 @@ func Load(r Reader) (Database, error) {
 	if err = r.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return nil, err
 	}
-	current := version == recordSchema || version == SchemaVersion
+	current := version >= recordSchema && version <= SchemaVersion
 	if version < recordSchema {
 		if err = rejectHistoricalRegistration(r); err != nil {
 			return nil, err

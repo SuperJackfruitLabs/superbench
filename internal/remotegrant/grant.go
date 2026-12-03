@@ -29,11 +29,12 @@ var (
 	ErrNotFound = errors.New("remote grant not found")
 )
 
-// Scope names what a grant reaches: exactly one of a bench ID or a label
-// selector (benchlabels owns the syntax, the key list shares it).
+// Scope names what a grant reaches: exactly one of a bench ID, a label
+// selector or the whole host (benchlabels owns the syntax, the key list shares
+// it). The host scope is read only and operator-made (see Grant.Covers).
 type Scope = benchlabels.Scope
 
-// ParseScope reads "bench:<32 hex>" or "label:<k>=<v>"; it refuses with ErrGrant.
+// ParseScope reads "bench:<32 hex>", "label:<k>=<v>" or "host"; it refuses with ErrGrant.
 func ParseScope(s string) (Scope, error) {
 	scope, err := benchlabels.ParseScope(s)
 	if err != nil {
@@ -84,7 +85,7 @@ func (g Grant) Active(now time.Time) bool {
 // coordinator's grant also needs that coordinator still in the policy and b
 // within its ceiling, which includes b's labels having been set by its uid. An
 // operator's, key list's or issuer's label grant covers any bench carrying the
-// label.
+// label. An operator's host grant covers any bench in read mode, never write.
 func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepolicy.Policy) bool {
 	if !g.Active(now) || g.Mode != mode || g.Principal != principal || principal == "" {
 		return false
@@ -92,6 +93,11 @@ func (g Grant) Covers(b Bench, principal, mode string, now time.Time, p remotepo
 	scope, err := ParseScope(g.Scope)
 	if err != nil {
 		return false
+	}
+	if scope.Host {
+		// The host scope covers every bench, read only, and only as an
+		// operator made it: no coordinator, key list or issuer reaches it.
+		return mode == ModeRead && ByOperator(g)
 	}
 	if scope.BenchID != "" {
 		if b.ID != scope.BenchID {

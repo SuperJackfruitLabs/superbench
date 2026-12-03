@@ -83,6 +83,27 @@ func (m Manager) issuerCaller(id OIDCIdentity, mode string) (c Caller, usable fu
 	return c, func(g remotegrant.Grant) bool { return c.owns(g) && (ids[g.ID] || remotegrant.ByOperator(g)) }, nil
 }
 
+// CacheWebGrants caches the issuer grants of a verified web sign-in under the
+// grant write lock, only those whose rule the policy has now (none with
+// remote_oidc off), so a reload either precedes it or prunes after it, never
+// undone by it. It returns the grants cached.
+func (m Manager) CacheWebGrants(gs []remotegrant.Grant) ([]remotegrant.Grant, error) {
+	if err := m.grants(); err != nil {
+		return nil, err
+	}
+	grantWrites.Lock()
+	defer grantWrites.Unlock()
+	rules, now := m.issuerRules(m.policy()), m.now()
+	var out []remotegrant.Grant
+	for _, g := range gs {
+		if g.FromIssuer() && rules[g.CreatedBy] {
+			m.Grants.PutIssuer(g, now)
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
 // OIDCWatchGrant caches a verified token's grants, then is WatchGrant for its
 // principal with those grants and the operator's for that principal.
 func (m Manager) OIDCWatchGrant(id OIDCIdentity, key string) (WatchGrant, error) {

@@ -108,7 +108,7 @@ func RecordCertificate(tx *sql.Tx, r CertificateRecord) error {
 // StartSession records an open session and returns its row ID.
 func StartSession(tx *sql.Tx, r SessionRecord) (int64, error) {
 	mode, ok := access(r.Access)
-	if !ok || !signed(r.Serial) || r.Key == "" || r.BenchID == "" || r.Kind != "shell" && r.Kind != "exec" && r.Kind != "sftp" || CommandName(r.CommandName) != r.CommandName {
+	if !ok || !signed(r.Serial) || r.Key == "" || r.BenchID == "" || r.Kind != "shell" && r.Kind != "exec" && r.Kind != "sftp" && r.Kind != "attach" || CommandName(r.CommandName) != r.CommandName {
 		return 0, errAudit
 	}
 	result, err := tx.Exec(`INSERT INTO remote_sessions(serial,key,bench_id,fingerprint,source,kind,command_name,started_at,access,grant_id,principal) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
@@ -195,6 +195,65 @@ func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error
 		}
 	}
 	return nil
+}
+
+// A WebSession is one browser session's audit row. It holds no ID token or
+// session secret: ID is the session's public identifier.
+type WebSession struct {
+	ID, Principal, Method, Source string
+	StartedAt, EndedAt            time.Time
+	EndReason                     string
+	BytesOut                      int64
+}
+
+func webEnding(reason string) bool {
+	switch reason {
+	case "signed_out", "idle", "expired", "revoked", "restart":
+		return true
+	}
+	return false
+}
+
+// InsertWebSession records an open web session. Inserting prunes the oldest
+// ended rows past MaxAuditRows.
+func InsertWebSession(tx *sql.Tx, s WebSession) error {
+	if s.ID == "" || s.Principal == "" || s.Method != "oidc" && s.Method != "key" || s.EndReason != "" || !s.EndedAt.IsZero() || s.BytesOut < 0 {
+		return errAudit
+	}
+	if _, err := tx.Exec(`INSERT INTO remote_web_sessions(id,principal,method,source,started_at,bytes_out) VALUES (?,?,?,?,?,?)`, s.ID, s.Principal, s.Method, s.Source, stamp(s.StartedAt), s.BytesOut); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM remote_web_sessions WHERE rowid IN (SELECT rowid FROM remote_web_sessions WHERE end_reason!='' ORDER BY rowid LIMIT max(0,(SELECT count(*) FROM remote_web_sessions)-?))`, MaxAuditRows)
+	return err
+}
+
+// EndWebSession ends a web session with its byte count. A session already
+// ended keeps its reason and time and only gains bytes, which never go down.
+// An unknown session is an error.
+func EndWebSession(tx *sql.Tx, id, reason string, at time.Time, bytesOut int64) error {
+	if !webEnding(reason) || bytesOut < 0 {
+		return errAudit
+	}
+	result, err := tx.Exec(`UPDATE remote_web_sessions SET bytes_out=max(bytes_out,?),ended_at=CASE WHEN end_reason='' THEN ? ELSE ended_at END,end_reason=CASE WHEN end_reason='' THEN ? ELSE end_reason END WHERE id=?`, bytesOut, stamp(at), reason, id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(errors.New("web session not recorded"), err)
+	}
+	return nil
+}
+
+// EndLeftoverWebSessions ends, as "restart", every web session an earlier
+// process left open: sessions live in memory, so none survives a start. It
+// returns how many it ended.
+func EndLeftoverWebSessions(tx *sql.Tx, at time.Time) (int, error) {
+	result, err := tx.Exec(`UPDATE remote_web_sessions SET ended_at=?,end_reason='restart' WHERE end_reason=''`, stamp(at))
+	if err != nil {
+		return 0, err
+	}
+	n, err := result.RowsAffected()
+	return int(n), err
 }
 
 // Recent returns the newest rows first, for one key or, when key is empty, all.

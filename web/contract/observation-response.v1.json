@@ -65,7 +65,9 @@
                       "ready",
                       "archived",
                       "reaping",
-                      "reaped"
+                      "reaped",
+                      "reclaiming",
+                      "reclaimed"
                     ]
                   },
                   "availability": {
@@ -263,6 +265,12 @@
                       }
                     },
                     "required": ["name", "source", "display"]
+                  },
+                  "held_since": {
+                    "$ref": "#/$defs/timeObservation"
+                  },
+                  "needs_person": {
+                    "$ref": "#/$defs/needsPerson"
                   }
                 },
                 "required": [
@@ -579,6 +587,12 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "hidden": {
+                    "type": "boolean"
+                  },
+                  "ignored": {
+                    "type": "boolean"
                   }
                 },
                 "required": ["name", "kind", "readable"]
@@ -786,15 +800,104 @@
             },
             "complete": {
               "type": "boolean"
+            },
+            "compare": {
+              "enum": [
+                "worktree_base",
+                "checkpoint_base",
+                "worktree_checkpoint"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "files": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "repository": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "status": {
+                    "enum": ["added", "modified", "deleted", "renamed"]
+                  },
+                  "hidden": {
+                    "const": true
+                  },
+                  "binary": {
+                    "const": true
+                  },
+                  "too_large": {
+                    "const": true
+                  },
+                  "additions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "deletions": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["repository", "path", "status"]
+              }
             }
           },
-          "required": [
-            "key",
-            "bench_id",
-            "base_checkpoint",
-            "data_base64",
-            "content_sha256",
-            "complete"
+          "required": ["key", "bench_id", "complete"],
+          "if": {
+            "required": ["compare"],
+            "properties": {
+              "compare": {
+                "const": "worktree_base"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": ["base_checkpoint"]
+            }
+          },
+          "else": {
+            "required": ["base_checkpoint"]
+          },
+          "oneOf": [
+            {
+              "required": ["data_base64", "content_sha256"],
+              "not": {
+                "required": ["files"]
+              }
+            },
+            {
+              "required": ["files"],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["data_base64"]
+                  },
+                  {
+                    "required": ["content_sha256"]
+                  }
+                ]
+              }
+            }
           ]
         }
       },
@@ -929,7 +1032,640 @@
           "const": "superbench.observation.v1"
         },
         "operation": {
-          "enum": ["inventory", "checkpoints", "tree", "file", "diff", "log"]
+          "const": "now"
+        },
+        "ok": {
+          "const": true
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "observed_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "expires_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+            },
+            "bench_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "phase": {
+              "enum": [
+                "materializing",
+                "initializing",
+                "prepared",
+                "ready",
+                "archived",
+                "reaping",
+                "reaped",
+                "reclaiming",
+                "reclaimed"
+              ]
+            },
+            "availability": {
+              "enum": ["held", "unleased", "blocked"]
+            },
+            "holder": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "source": {
+                  "enum": ["local", "run", "agent", "unknown"]
+                },
+                "display": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "run": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "agent": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": ["name", "source", "display"]
+            },
+            "held_since": {
+              "$ref": "#/$defs/timeObservation"
+            },
+            "last_write": {
+              "$ref": "#/$defs/timeObservation"
+            },
+            "checkpoint": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "scalar"
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "commit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                    }
+                  },
+                  "required": ["kind", "id", "commit"]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "workspace"
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "generation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32,
+                      "pattern": "^[a-f0-9]{32}$"
+                    },
+                    "seal": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                    },
+                    "manifest_sha256": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "checkpoint_repository": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                    },
+                    "members": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                          },
+                          "branch": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255
+                          },
+                          "object_format": {
+                            "enum": ["sha1", "sha256"]
+                          },
+                          "commit": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "branch",
+                          "object_format",
+                          "commit"
+                        ]
+                      },
+                      "maxItems": 32
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "generation",
+                    "seal",
+                    "manifest_sha256",
+                    "checkpoint_repository",
+                    "members"
+                  ]
+                }
+              ]
+            },
+            "checkpoint_confirmed_at": {
+              "$ref": "#/$defs/timeObservation"
+            },
+            "pending_checkpoint": {
+              "type": "boolean"
+            },
+            "terminal_live": {
+              "type": "boolean"
+            },
+            "needs_person": {
+              "$ref": "#/$defs/needsPerson"
+            }
+          },
+          "required": [
+            "key",
+            "bench_id",
+            "phase",
+            "availability",
+            "held_since",
+            "last_write",
+            "pending_checkpoint",
+            "terminal_live",
+            "needs_person"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "operation",
+        "ok",
+        "snapshot",
+        "observed_at",
+        "expires_at",
+        "result"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "superbench.observation.v1"
+        },
+        "operation": {
+          "const": "host"
+        },
+        "ok": {
+          "const": true
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "observed_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "expires_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": ["id", "label"]
+            },
+            "disk": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "used": {
+                  "$ref": "#/$defs/byteObservation"
+                },
+                "available": {
+                  "$ref": "#/$defs/byteObservation"
+                },
+                "total": {
+                  "$ref": "#/$defs/byteObservation"
+                }
+              },
+              "required": ["used", "available", "total"]
+            },
+            "benches": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "benches_held": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["host", "disk", "benches", "benches_held"]
+        }
+      },
+      "required": [
+        "version",
+        "operation",
+        "ok",
+        "snapshot",
+        "observed_at",
+        "expires_at",
+        "result"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "superbench.observation.v1"
+        },
+        "operation": {
+          "const": "timeline"
+        },
+        "ok": {
+          "const": true
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "observed_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "expires_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+            },
+            "bench_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "coverage": {
+              "enum": ["retained", "unavailable"]
+            },
+            "dropped": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "const": "history"
+                      },
+                      "id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "at": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      "kind": {
+                        "enum": [
+                          "history_started",
+                          "created",
+                          "recovered",
+                          "setup_completed",
+                          "ready",
+                          "archived",
+                          "reclaimed",
+                          "reaped",
+                          "phase_changed",
+                          "leased",
+                          "lease_renewed",
+                          "stop_requested",
+                          "released",
+                          "checkpoint_recorded",
+                          "checkpoint_confirmed",
+                          "archive_refused"
+                        ]
+                      },
+                      "generation": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "lease_generation": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "holder": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "detail": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reason": {
+                            "enum": [
+                              "unmerged",
+                              "checkpoint_unconfirmed",
+                              "workspace_unreadable",
+                              "mirror_unavailable",
+                              "other"
+                            ]
+                          },
+                          "from": {
+                            "enum": [
+                              "materializing",
+                              "initializing",
+                              "prepared",
+                              "ready",
+                              "archived",
+                              "reaping",
+                              "reaped",
+                              "reclaiming",
+                              "reclaimed"
+                            ]
+                          },
+                          "to": {
+                            "enum": [
+                              "materializing",
+                              "initializing",
+                              "prepared",
+                              "ready",
+                              "archived",
+                              "reaping",
+                              "reaped",
+                              "reclaiming",
+                              "reclaimed"
+                            ]
+                          },
+                          "commit": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                          },
+                          "members": {
+                            "type": "array",
+                            "maxItems": 32,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64,
+                                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                                },
+                                "commit": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64,
+                                  "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                                }
+                              },
+                              "required": ["name", "commit"]
+                            }
+                          }
+                        }
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "last_at": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      }
+                    },
+                    "required": ["source", "id", "at", "kind", "generation"]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "const": "run"
+                      },
+                      "at": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      "run_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32,
+                        "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "finished_at": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      "outcome": {
+                        "enum": ["known", "unknown"]
+                      },
+                      "exit_code": {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": ["source", "at", "run_id", "outcome"]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "const": "setup"
+                      },
+                      "at": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      "run_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32,
+                        "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "outcome": {
+                        "enum": ["known", "unknown"]
+                      },
+                      "exit_code": {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": ["source", "at", "outcome"]
+                  }
+                ]
+              },
+              "maxItems": 100
+            },
+            "next_cursor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "complete": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "bench_id",
+            "coverage",
+            "dropped",
+            "items",
+            "complete"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "operation",
+        "ok",
+        "snapshot",
+        "observed_at",
+        "expires_at",
+        "result"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": "superbench.observation.v1"
+        },
+        "operation": {
+          "enum": [
+            "inventory",
+            "checkpoints",
+            "tree",
+            "file",
+            "diff",
+            "log",
+            "now",
+            "host",
+            "timeline"
+          ]
         },
         "ok": {
           "const": false
@@ -990,6 +1726,59 @@
           "required": ["status"]
         }
       ]
+    },
+    "timeObservation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "known"
+            },
+            "at": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          "required": ["status", "at"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "const": "unknown"
+            }
+          },
+          "required": ["status"]
+        }
+      ]
+    },
+    "needsPerson": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "archive_refused",
+              "held_for_reconciliation",
+              "setup_failed",
+              "over_quota"
+            ]
+          },
+          "since": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": ["reason"]
+      }
     }
   }
 }

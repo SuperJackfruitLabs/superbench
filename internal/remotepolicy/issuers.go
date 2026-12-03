@@ -43,6 +43,9 @@ type Issuer struct {
 	JWKS                            json.RawMessage
 	MaxTokenSeconds                 uint32
 	Rules                           []Rule
+	// WebClientID, AuthorizationEndpoint and TokenEndpoint are the web sign-in
+	// fields: all set or all empty.
+	WebClientID, AuthorizationEndpoint, TokenEndpoint string
 }
 
 func (p Policy) ByIssuerName(name string) (Issuer, bool) {
@@ -161,6 +164,24 @@ func (d decoder) issuer() (Issuer, error) {
 			var err error
 			i.JWKS, err = inlineJWKS(raw)
 			return err
+		case "web_client_id":
+			id, err := d.text(field)
+			if err != nil || id == "" || len(id) > maxAudienceBytes || !printable(id) {
+				return refuse("web_client_id must be 1 to 256 printable ASCII characters")
+			}
+			i.WebClientID = id
+			return nil
+		case "authorization_endpoint", "token_endpoint":
+			uri, err := d.text(field)
+			if err != nil || !httpsURL(uri) {
+				return refuse(field + " must be an https URL")
+			}
+			if field == "token_endpoint" {
+				i.TokenEndpoint = uri
+			} else {
+				i.AuthorizationEndpoint = uri
+			}
+			return nil
 		case "max_token_seconds":
 			secs, err := d.whole(field, 60, 3600)
 			i.MaxTokenSeconds = uint32(secs)
@@ -189,6 +210,12 @@ func (d decoder) issuer() (Issuer, error) {
 	}
 	if seen["jwks_uri"] == seen["jwks"] {
 		return Issuer{}, refuse("an issuer needs exactly one of jwks_uri and jwks")
+	}
+	if web := seen["web_client_id"]; seen["authorization_endpoint"] != web || seen["token_endpoint"] != web {
+		return Issuer{}, refuse("web_client_id, authorization_endpoint and token_endpoint go together: all or none")
+	}
+	if i.WebClientID == i.Audience && seen["web_client_id"] {
+		return Issuer{}, refuse("web_client_id must differ from audience")
 	}
 	for n := range i.Rules {
 		i.Rules[n].ID = i.ruleID(i.Rules[n])

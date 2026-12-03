@@ -93,6 +93,9 @@ func (d decoder) listed() (Key, error) {
 				if err != nil {
 					return err
 				}
+				if g.Scope.Host {
+					return refuse("a key grant cannot name the host scope")
+				}
 				for _, have := range entry.Grants {
 					if have == g {
 						return refuse("duplicate grant " + g.Mode + " " + g.Scope.String())

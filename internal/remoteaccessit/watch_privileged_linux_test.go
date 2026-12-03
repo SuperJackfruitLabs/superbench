@@ -64,6 +64,8 @@ func TestMain(m *testing.M) {
 		os.Exit(benchSFTP())
 	case os.Getenv(daemonMode) == "1":
 		os.Exit(watchDaemon())
+	case os.Getenv(webDaemonMode) == "1":
+		os.Exit(webDaemon())
 	}
 	os.Exit(m.Run())
 }
@@ -316,6 +318,14 @@ func appendLine(t *testing.T, path, line string) {
 // root, and the daemon serving the watcher's door, and the credential user
 // under remote's policy for the client key and bench when it is set.
 func installedWatcher(t *testing.T, remote func(publicKey, benchID string) []byte) *watcherFixture {
+	f, base, layoutID := installedWorld(t)
+	f.startDaemon(filepath.Join(base, "daemon"), layoutID, remote)
+	return f
+}
+
+// installedWorld is installedWatcher without the daemon: the installed
+// world, its base directory and the bench's layout ID.
+func installedWorld(t *testing.T) (*watcherFixture, string, string) {
 	guardNamespaces(t) // Before any mount, file or child.
 	cgroupRoot := os.Getenv("SUPERBENCH_EXECUTION_CGROUP_ROOT")
 	if !strings.HasPrefix(cgroupRoot, "/sys/fs/cgroup/superbench-identity-ci-") {
@@ -424,8 +434,7 @@ func installedWatcher(t *testing.T, remote func(publicKey, benchID string) []byt
 	if out, err := exec.Command("ip", "link", "set", "lo", "up").CombinedOutput(); err != nil {
 		t.Fatalf("ip link set lo up: %v %s", err, out)
 	}
-	f.startDaemon(filepath.Join(base, "daemon"), layoutID, remote)
-	return f
+	return f, base, layoutID
 }
 
 // repository makes the member a Git repository as bootstrap does: Git above

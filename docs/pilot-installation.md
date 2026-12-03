@@ -596,6 +596,48 @@ Then reinstall the v0.0.8 executables as under **Rollback** above and start the 
 history is lost; running `bench migrate` on v0.0.9 later starts it again with a new
 `history_started` event per bench.
 
+**From v0.0.9: migrate the state to schema 34 before the first start.** This is required on every
+activated host. This revision adds state schema 34, the web session audit, the `attach` session
+kind and web watch scopes (v0.0.9 is at 33), and an activated benchd never migrates: after the
+binaries are replaced it refuses to start with `activated paths need state migrated by a start
+without them: unsupported state schema 33 (expected 34)`. Do the steps in this order:
+
+1. Stop the unit: `systemctl stop superbench.service`.
+2. Back up the state: `cp -a /var/lib/superbench/state
+   /var/lib/superbench-upgrade/<previous-revision>-state`.
+3. Install the new executables with `install.py --upgrade`, as above.
+4. Migrate as the service account:
+
+```sh
+sudo -u superbench /usr/local/bin/bench migrate \
+  --state /var/lib/superbench/state --data /srv/superbench-data
+# {"migration":"complete"}
+```
+
+5. Start the unit: `systemctl start superbench.service`.
+
+The step is additive (a web session table, one watch-scope column, and the session table rebuilt
+to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
+remote policy turn it on. A host that was never activated also migrates on its own at its next
+start.
+
+**Rollback across schema 34.** After `bench migrate` or the first start on schema 34, v0.0.9 refuses
+the state with `unsupported state schema 34 (expected 33)`. Before the rollback, remove what v0.0.9
+refuses as unknown: any `web*` key from `/etc/superbench/activation.json`, and from
+`/etc/superbench/remote-policy.json` any `web` block and any `web_client_id`,
+`authorization_endpoint` or `token_endpoint` field, and any `host` grant. Then, with the unit
+stopped, as the service account:
+
+```sh
+sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
+  'DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; PRAGMA user_version=33;'
+```
+
+The downgrade is lossless for every bench change; only the web session audit rows are lost. The
+rebuilt session table, which also allows `attach`, stays. Then reinstall the v0.0.9 executables as
+under **Rollback** above and start the unit. To go on to v0.0.8, follow **Rollback across schema 33**
+above as well.
+
 ### Indexed storage
 
 `--storage` sets up the storage the Fresh payload layout needs. The payload

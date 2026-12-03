@@ -9,12 +9,13 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 )
 
-const SchemaVersion = 32
+const SchemaVersion = 34
 
 // ErrAuthority refuses state that already holds remote access tables a schema
 // has not created (certificates and sessions below 31, grants and watch scopes
-// below 32), and a version this package does not know: an old or foreign schema
-// never adopts certificate, session, grant or watch authority.
+// below 32, web sessions below 34), and a version this package does not know:
+// an old or foreign schema never adopts certificate, session, grant, watch or
+// web session authority.
 var ErrAuthority = errors.New("remote access tables require their state schema")
 
 // An open session has an empty ended_at and end_reason.
@@ -96,9 +97,36 @@ PRAGMA user_version=32`)
 	return err
 }
 
-// Upgrade runs the remote access upgrades from state schema v: 30 passes
-// through 31, 31 through 32, and 32 is already current, so it does nothing.
-// Any other version is refused.
+// sessions34 is remote_sessions as schema 34 has it: kind also allows attach.
+const sessions34 = `CREATE TABLE remote_sessions_34(id INTEGER PRIMARY KEY,serial INTEGER NOT NULL,key TEXT NOT NULL,bench_id TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('shell','exec','sftp','attach')),command_name TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',bytes_in INTEGER NOT NULL DEFAULT 0,bytes_out INTEGER NOT NULL DEFAULT 0,end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','exit','closed','fenced','expired','revoked','refused')),access TEXT NOT NULL DEFAULT 'write' CHECK(access IN ('write','read')),grant_id TEXT NOT NULL DEFAULT '',principal TEXT NOT NULL DEFAULT '');
+INSERT INTO remote_sessions_34(id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason,access,grant_id,principal) SELECT id,serial,key,bench_id,fingerprint,source,kind,command_name,started_at,ended_at,bytes_in,bytes_out,end_reason,access,grant_id,principal FROM remote_sessions;
+DROP TABLE remote_sessions;
+ALTER TABLE remote_sessions_34 RENAME TO remote_sessions;
+CREATE INDEX remote_sessions_key ON remote_sessions(key);
+CREATE INDEX remote_sessions_open ON remote_sessions(bench_id,end_reason);
+ALTER TABLE remote_watch_scopes ADD COLUMN web_session TEXT NOT NULL DEFAULT '';
+CREATE TABLE remote_web_sessions(id TEXT PRIMARY KEY,principal TEXT NOT NULL,method TEXT NOT NULL CHECK(method IN ('oidc','key')),source TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','signed_out','idle','expired','revoked','restart')),bytes_out INTEGER NOT NULL DEFAULT 0);
+PRAGMA user_version=34`
+
+// Upgrade34 moves schema 33 state to 34 inside the caller's transaction: it
+// rebuilds remote_sessions so kind also allows attach, keeping every row and
+// index; gives watch scopes a web session (empty for a watcher's); and creates
+// the web session audit table. It refuses state that already holds that table.
+func Upgrade34(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('remote_web_sessions','remote_sessions_34')`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return ErrAuthority
+	}
+	_, err := tx.Exec(sessions34)
+	return err
+}
+
+// Upgrade runs the remote access upgrades from state schema v up to 32: 30
+// passes through 31, 31 through 32, and 32 needs nothing. Schema 33 belongs to
+// the bench event log; Upgrade34 follows it. Any other version is refused.
 func Upgrade(tx *sql.Tx, v int) error {
 	switch {
 	case v == 30:
@@ -108,7 +136,7 @@ func Upgrade(tx *sql.Tx, v int) error {
 		return Upgrade32(tx)
 	case v == 31:
 		return Upgrade32(tx)
-	case v == SchemaVersion:
+	case v == 32:
 		return nil
 	}
 	return ErrAuthority

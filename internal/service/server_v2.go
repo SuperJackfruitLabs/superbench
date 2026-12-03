@@ -27,11 +27,11 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 	s.admission.Unlock()
 	defer s.handlers.Done()
 	uid, ok := r.Context().Value(uidKey{}).(uint32)
-	if !ok || (!s.config.Operators[uid] && !s.config.Readers[uid]) {
+	if !ok || (!s.config.Operators[uid] && !s.config.Readers[uid] && (s.config.Remote == nil || !strings.HasPrefix(r.URL.Path, "/v2/web/"))) {
 		s.replyV2(w, protocolv2.Request{}, nil, 403, "forbidden", "Unix peer is not authorized")
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/v2/remote/") && s.config.Remote != nil {
+	if (strings.HasPrefix(r.URL.Path, "/v2/remote/") || strings.HasPrefix(r.URL.Path, "/v2/web/")) && s.config.Remote != nil {
 		s.config.Remote.Route(w, r, uid, s.promoteNormal)
 		return
 	}

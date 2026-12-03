@@ -1,0 +1,35 @@
+{
+  "repository": "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty",
+  "revision": "f7d412c4059edfb79497ccc27e97fa23f8798d8f",
+  "status": "proposed web session and observation contracts; no deployment implied",
+  "files": {
+    "schemas/superbench/observation-request.v1.json": {
+      "local": "observation-request.v1.json",
+      "sha256": "7b97082ddbe8393a5120526e0b536a5123cdbfe9ffd530f39e309f4bea23babe"
+    },
+    "schemas/superbench/observation-response.v1.json": {
+      "local": "observation-response.v1.json",
+      "sha256": "c911b726c34a51cb648a3efb372fa4f4166dc9e0b0df322dfcbb147b5b43fd91"
+    },
+    "schemas/superbench/web-session-request.v1.json": {
+      "local": "web-session-request.v1.json",
+      "sha256": "fd1508cf7d773bf31db3274a3657ba9d977a1f1bdfd17109f7c332600178400c"
+    },
+    "schemas/superbench/web-session-response.v1.json": {
+      "local": "web-session-response.v1.json",
+      "sha256": "7937371adf7c59b0c4bff23c780dd6588b7f8a59c1276f34d70101a2bf8ff5f1"
+    },
+    "schemas/superbench/web-config-response.v1.json": {
+      "local": "web-config-response.v1.json",
+      "sha256": "3bd668fcc98ebd1a8d3a0142896a5613774b7f31e8aaeddb5ce4fd20af334b70"
+    },
+    "fixtures/superbench-api/observations.json": {
+      "local": "observations.json",
+      "sha256": "08a90e9b209763833bcb038336123306c55e954060b17ad82d632d5ae878e302"
+    },
+    "fixtures/superbench-api/web-sessions.json": {
+      "local": "web-sessions.json",
+      "sha256": "8532517937e4aeca55265251ee895c987e6a53b1f79170faf202b20827f24659"
+    }
+  }
+}
