@@ -652,6 +652,7 @@ reach a host through the host's socket: it holds one ed25519 key, the host lists
 **relay**, and the front opens long-lived SSH connections to the host's fleet listener. A relay
 carries web requests only; it is not a person, holds no grant and cannot ask for a certificate.
 It stays off until the host turns on `web_relay` and lists the relay in the remote policy.
+To set one up, see [Run a workspace front](/concepts/workspace-front/).
 
 ### The relay entry
 
