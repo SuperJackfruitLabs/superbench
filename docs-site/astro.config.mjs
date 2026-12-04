@@ -73,6 +73,7 @@ export default defineConfig({
             { label: 'Archive and reap', slug: 'concepts/archive-and-reap' },
             { label: 'Payload identity and the fixed helpers', slug: 'concepts/payload-identity' },
             { label: 'Remote access', slug: 'concepts/remote-access' },
+            { label: 'Run a workspace front', slug: 'concepts/workspace-front' },
             { label: 'Fresh allocations and recovery', slug: 'concepts/fresh-allocations' },
           ],
         },

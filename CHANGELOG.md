@@ -6,6 +6,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Docs: "Run a workspace front" walks through setting up a front, adding a host, the order to
+  roll it out in and what a front can and cannot do, including that the issuer's ID tokens must
+  live no longer than each host's `max_token_seconds`.
+- New: `bench-web` answers `GET /healthz` with `200 ok` in both modes, with no session and nothing
+  about hosts, `benchd` or the issuer, so a tunnel or proxy can probe it.
 - Fixed: an operator could not see relays. `bench workspace remote-policy show` (and the
   `reload` reply) now lists the relay entries under `relays`, by name and fingerprint in file
   order, never the key; the reload's log line counts them (`N coordinators, N keys, N relays`).
