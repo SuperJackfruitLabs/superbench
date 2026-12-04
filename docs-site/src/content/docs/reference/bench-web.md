@@ -60,6 +60,7 @@ also refuses a relay uid of `0`, its own uid, or one that is an operator or read
 | Key | Meaning |
 | --- | --- |
 | `web` | Turns web on. Requires `remote_access`, `remote_watchers`, and `remote_keys` or `remote_oidc`, plus `web_address`. |
+| `web_relay` | Builds the web handler for workspace front relay keys only: no `web_address`, no socket relay uid and no web sign-in link. Requires `remote_access`, `remote_watchers`, `remote_keys` and `remote_oidc`. It may be on with or without `web`; with `web` off, no uid may act as the socket relay and `/v2/web/*` on the socket is refused for every peer. |
 | `web_address` | The `ip:port` `bench-web` binds: a specific address, never a wildcard, different from the remote listeners' addresses. A loopback address may serve plain HTTP; any other address needs `web_public_url` and either both TLS files or `web_acme`. A public address also needs `remote_access_public`. |
 | `web_tls_cert` | Absolute path to the certificate chain (PEM). Set together with `web_tls_key`. |
 | `web_tls_key` | Absolute path to the private key (PEM). Set together with `web_tls_cert`. |

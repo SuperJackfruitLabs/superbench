@@ -66,14 +66,14 @@ func assertCurrent(t *testing.T, db *sql.DB) {
 	t.Helper()
 	var version, tables int
 	// The remote access tables reach 32, the bench event log 33, and the web
-	// session audit 34.
-	if remoteschema.SchemaVersion != 34 || benchstate.SchemaVersion != 34 {
+	// session audit 34, the relay connection audit 35.
+	if remoteschema.SchemaVersion != 35 || benchstate.SchemaVersion != 35 {
 		t.Fatal("remote schema", remoteschema.SchemaVersion, "state schema", benchstate.SchemaVersion)
 	}
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 34 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 35 {
 		t.Fatal("version", version, err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('remote_certificates','remote_sessions','remote_grants','remote_watch_scopes','remote_web_sessions')").Scan(&tables); err != nil || tables != 5 {
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('remote_certificates','remote_sessions','remote_grants','remote_watch_scopes','remote_web_sessions','remote_relay_connections')").Scan(&tables); err != nil || tables != 6 {
 		t.Fatal("audit tables", tables, err)
 	}
 	if err := benchstate.CheckVersion(db); err != nil {
@@ -92,7 +92,7 @@ func thirty(t *testing.T, rows ...*model.Bench) (*sql.DB, string) {
 	// A schema 30 database is the current one without the remote access and
 	// bench event tables.
 	migrate(t, db, state)
-	if _, err := db.Exec("DROP TABLE bench_events; DROP TABLE bench_event_trims; DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_web_sessions"); err != nil {
+	if _, err := db.Exec("DROP TABLE bench_events; DROP TABLE bench_event_trims; DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_relay_connections; DROP TABLE remote_web_sessions"); err != nil {
 		t.Fatal(err)
 	}
 	for i, b := range rows {
@@ -202,7 +202,7 @@ func TestUpgradeRefusesRemoteTablesBelowThirtyOne(t *testing.T) {
 func TestUpgradeFromThirtyOneAddsGrantsAndWatchScopes(t *testing.T) {
 	db, state := thirty(t, scalar("leased", &model.Lease{Token: "t", Holder: "writer"}))
 	migrate(t, db, state)
-	if _, err := db.Exec(`DROP TABLE bench_events; DROP TABLE bench_event_trims; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_web_sessions; DROP TABLE remote_certificates; DROP TABLE remote_sessions;
+	if _, err := db.Exec(`DROP TABLE bench_events; DROP TABLE bench_event_trims; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_relay_connections; DROP TABLE remote_web_sessions; DROP TABLE remote_certificates; DROP TABLE remote_sessions;
 CREATE TABLE remote_certificates(serial INTEGER NOT NULL UNIQUE,key TEXT NOT NULL,bench_id TEXT NOT NULL,lease_id TEXT NOT NULL,generation INTEGER NOT NULL,execution_id TEXT NOT NULL,holder TEXT NOT NULL,fingerprint TEXT NOT NULL,issued_at TEXT NOT NULL,valid_before TEXT NOT NULL);
 CREATE TABLE remote_sessions(id INTEGER PRIMARY KEY,serial INTEGER NOT NULL,key TEXT NOT NULL,bench_id TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,command_name TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',bytes_in INTEGER NOT NULL DEFAULT 0,bytes_out INTEGER NOT NULL DEFAULT 0,end_reason TEXT NOT NULL DEFAULT '');
 INSERT INTO remote_certificates VALUES (1,'leased','b','l',1,'e','h','f','','');
@@ -232,7 +232,7 @@ func TestUpgradeIsIdempotentAtThirtyTwoNoOp(t *testing.T) {
 	if err = remoteschema.Upgrade(tx, 32); err != nil {
 		t.Fatal("upgrade at 32", err)
 	}
-	for _, v := range []int{33, 34} {
+	for _, v := range []int{33, 34, 35} {
 		if err = remoteschema.Upgrade(tx, v); !errors.Is(err, remoteschema.ErrAuthority) {
 			t.Fatal("upgrade at", v, err)
 		}

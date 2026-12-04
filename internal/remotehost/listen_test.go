@@ -1,4 +1,4 @@
-package remoteaccess
+package remotehost
 
 import (
 	"context"
@@ -11,15 +11,15 @@ import (
 // fleet address is still refused before any socket is opened.
 func TestFleetListenerRefusesWildcards(t *testing.T) {
 	for _, text := range []string{"0.0.0.0:0", "[::]:0", "[::ffff:0.0.0.0]:0", "[fe80::1%lo]:0"} {
-		l, err := listenOn(context.Background(), netip.MustParseAddrPort(text))
+		l, err := ListenOn(context.Background(), netip.MustParseAddrPort(text))
 		if l != nil {
 			l.Close()
 		}
-		if !errors.Is(err, errWildcard) {
-			t.Fatalf("%s: listenOn %v", text, err)
+		if !errors.Is(err, ErrWildcard) {
+			t.Fatalf("%s: ListenOn %v", text, err)
 		}
 	}
-	if l, err := listenOn(context.Background(), netip.AddrPort{}); l != nil || !errors.Is(err, errWildcard) {
+	if l, err := ListenOn(context.Background(), netip.AddrPort{}); l != nil || !errors.Is(err, ErrWildcard) {
 		t.Fatal("an unset address bound", err)
 	}
 }

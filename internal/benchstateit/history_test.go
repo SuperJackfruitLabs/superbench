@@ -46,7 +46,7 @@ func registered(key string) *model.Bench {
 	return &model.Bench{RegistrationID: strings.Repeat("e", 32), Key: key, Path: "/fixed/benches/" + key, Mirror: "/fixed/mirrors/repo", Repo: "repo", Branch: "card/" + key}
 }
 
-// schema builds a database at version 30, 31, 32 or 33 holding b, stepping up
+// schema builds a database at version 30 to 34 holding b, stepping up
 // through the remote access and event log upgrades as a real installation did.
 func schema(t *testing.T, version int, b *model.Bench) *sql.DB {
 	t.Helper()
@@ -64,7 +64,7 @@ func schema(t *testing.T, version int, b *model.Bench) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("DROP TABLE IF EXISTS bench_events; DROP TABLE IF EXISTS bench_event_trims; DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_web_sessions; INSERT INTO benches VALUES (?,?); PRAGMA user_version=30", b.Key, string(raw)); err != nil {
+	if _, err = db.Exec("DROP TABLE IF EXISTS bench_events; DROP TABLE IF EXISTS bench_event_trims; DROP TABLE remote_certificates; DROP TABLE remote_sessions; DROP TABLE remote_grants; DROP TABLE remote_watch_scopes; DROP TABLE remote_relay_connections; DROP TABLE remote_web_sessions; INSERT INTO benches VALUES (?,?); PRAGMA user_version=30", b.Key, string(raw)); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.Begin()
@@ -77,9 +77,12 @@ func schema(t *testing.T, version int, b *model.Bench) *sql.DB {
 		err = remoteschema.Upgrade31(tx)
 	case 32:
 		err = remoteschema.Upgrade(tx, 30)
-	case 33:
+	case 33, 34:
 		if err = remoteschema.Upgrade(tx, 30); err == nil {
 			err = benchhistory.Upgrade33(tx, "2026-12-03T00:00:00Z")
+		}
+		if err == nil && version == 34 {
+			err = remoteschema.Upgrade34(tx)
 		}
 	}
 	if err != nil {
@@ -182,7 +185,7 @@ func TestMigrateFrom30_31_32ReachesHistory(t *testing.T) {
 			if err := migrateForTest(db, t.TempDir(), nil); err != nil {
 				t.Fatal(err)
 			}
-			assertVersion(t, db, 34)
+			assertVersion(t, db, 35)
 			if err := CheckVersion(db); err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +206,7 @@ func TestMigrateFrom30_31_32ReachesHistory(t *testing.T) {
 	}
 }
 
-func TestFreshStateReaches34(t *testing.T) {
+func TestFreshStateReachesCurrent(t *testing.T) {
 	state := t.TempDir()
 	raw, err := json.Marshal(Database{"card": {Key: "card", Repo: "/srv/repo", Path: "/srv/card", Mirror: "/srv/mirror"}})
 	if err != nil {
@@ -220,8 +223,8 @@ func TestFreshStateReaches34(t *testing.T) {
 	if err = migrateForTest(db, state, nil); err != nil {
 		t.Fatal(err)
 	}
-	assertVersion(t, db, 34)
-	if SchemaVersion != 34 {
+	assertVersion(t, db, 35)
+	if SchemaVersion != 35 {
 		t.Fatal(SchemaVersion)
 	}
 	if got := eventKinds(t, db, "card"); strings.Join(got, ",") != "history_started" {
@@ -280,7 +283,7 @@ func TestDowngradeFrom33KeepsBenchChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Schema 34's objects go first, then schema 33's.
-	if _, err = db.Exec("DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; DROP TABLE bench_events; DROP TABLE bench_event_trims; PRAGMA user_version=32;"); err != nil {
+	if _, err = db.Exec("DROP TABLE remote_relay_connections; DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; DROP TABLE bench_events; DROP TABLE bench_event_trims; PRAGMA user_version=32;"); err != nil {
 		t.Fatal(err)
 	}
 	assertVersion(t, db, 32)
@@ -295,7 +298,7 @@ func TestDowngradeFrom33KeepsBenchChanges(t *testing.T) {
 	if err = migrateForTest(db, state, nil); err != nil {
 		t.Fatal("migrating again", err)
 	}
-	assertVersion(t, db, 34)
+	assertVersion(t, db, 35)
 	if got := eventKinds(t, db, "card"); strings.Join(got, ",") != "history_started" {
 		t.Fatal(got)
 	}
@@ -305,14 +308,15 @@ func TestDowngradeFrom33KeepsBenchChanges(t *testing.T) {
 }
 
 // The documented downgrade (docs/pilot-installation.md, Rollback across
-// schema 34) is exactly the SQL below: the state then reads at schema 33 with
+// schemas 35 and 34) is exactly the SQL below, after the schema 35 step: the
+// state then reads at schema 33 with
 // every bench change, and migrating again brings it back to 34.
 func TestDowngradeFrom34KeepsBenchChanges(t *testing.T) {
 	db := schema(t, 33, registered("card"))
 	if err := migrateForTest(db, t.TempDir(), nil); err != nil {
 		t.Fatal(err)
 	}
-	assertVersion(t, db, 34)
+	assertVersion(t, db, 35)
 	tx, err := update(db, func(rows Database, _ *sql.Tx) error {
 		rows["card"].Lease = &model.Lease{ID: strings.Repeat("1", 32), Generation: 1, Token: strings.Repeat("a", 32), Holder: "worker"}
 		return nil
@@ -324,6 +328,9 @@ func TestDowngradeFrom34KeepsBenchChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO remote_web_sessions(id,principal,method,source,started_at) VALUES ('web1','alice','key','127.0.0.1','2026-12-03T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TABLE remote_relay_connections; PRAGMA user_version=34;"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; PRAGMA user_version=33;"); err != nil {
@@ -341,7 +348,7 @@ func TestDowngradeFrom34KeepsBenchChanges(t *testing.T) {
 	if err = migrateForTest(db, state, nil); err != nil {
 		t.Fatal("migrating again", err)
 	}
-	assertVersion(t, db, 34)
+	assertVersion(t, db, 35)
 	if rows, err = Load(db); err != nil || rows["card"].Lease == nil || rows["card"].Lease.Holder != "worker" {
 		t.Fatal("change lost by the re-migration", rows, err)
 	}

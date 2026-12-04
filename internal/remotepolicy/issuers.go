@@ -17,6 +17,9 @@ const (
 	// one rule's match entries and MaxInlineKeys an inline JWK Set.
 	MaxIssuers, MaxRules, MaxRuleMatch, MaxInlineKeys = 8, 64, 8, 16
 
+	// MaxWebClientIDs bounds one issuer's web client ids.
+	MaxWebClientIDs = 8
+
 	defaultMaxTokenSeconds = 900
 	maxURLBytes            = 512
 	maxAudienceBytes       = 256
@@ -43,9 +46,11 @@ type Issuer struct {
 	JWKS                            json.RawMessage
 	MaxTokenSeconds                 uint32
 	Rules                           []Rule
-	// WebClientID, AuthorizationEndpoint and TokenEndpoint are the web sign-in
-	// fields: all set or all empty.
-	WebClientID, AuthorizationEndpoint, TokenEndpoint string
+	// WebClientIDs, AuthorizationEndpoint and TokenEndpoint are the web sign-in
+	// fields: all set or all empty. The single web_client_id of older files
+	// parses as a one-element WebClientIDs.
+	WebClientIDs                         []string
+	AuthorizationEndpoint, TokenEndpoint string
 }
 
 func (p Policy) ByIssuerName(name string) (Issuer, bool) {
@@ -165,12 +170,27 @@ func (d decoder) issuer() (Issuer, error) {
 			i.JWKS, err = inlineJWKS(raw)
 			return err
 		case "web_client_id":
-			id, err := d.text(field)
-			if err != nil || id == "" || len(id) > maxAudienceBytes || !printable(id) {
-				return refuse("web_client_id must be 1 to 256 printable ASCII characters")
-			}
-			i.WebClientID = id
-			return nil
+			id, err := d.webClientID(field)
+			i.WebClientIDs = []string{id}
+			return err
+		case "web_client_ids":
+			i.WebClientIDs = []string{}
+			return d.array(field, func() error {
+				if len(i.WebClientIDs) == MaxWebClientIDs {
+					return refuse("at most 8 web_client_ids")
+				}
+				id, err := d.webClientID(field)
+				if err != nil {
+					return err
+				}
+				for _, have := range i.WebClientIDs {
+					if have == id {
+						return refuse("duplicate web client id")
+					}
+				}
+				i.WebClientIDs = append(i.WebClientIDs, id)
+				return nil
+			})
 		case "authorization_endpoint", "token_endpoint":
 			uri, err := d.text(field)
 			if err != nil || !httpsURL(uri) {
@@ -211,16 +231,30 @@ func (d decoder) issuer() (Issuer, error) {
 	if seen["jwks_uri"] == seen["jwks"] {
 		return Issuer{}, refuse("an issuer needs exactly one of jwks_uri and jwks")
 	}
-	if web := seen["web_client_id"]; seen["authorization_endpoint"] != web || seen["token_endpoint"] != web {
-		return Issuer{}, refuse("web_client_id, authorization_endpoint and token_endpoint go together: all or none")
+	if seen["web_client_id"] && seen["web_client_ids"] {
+		return Issuer{}, refuse("give web_client_id or web_client_ids, not both")
 	}
-	if i.WebClientID == i.Audience && seen["web_client_id"] {
-		return Issuer{}, refuse("web_client_id must differ from audience")
+	if web := len(i.WebClientIDs) > 0; seen["authorization_endpoint"] != web || seen["token_endpoint"] != web {
+		return Issuer{}, refuse("web_client_ids, authorization_endpoint and token_endpoint go together: all or none")
+	}
+	for _, id := range i.WebClientIDs {
+		if id == i.Audience {
+			return Issuer{}, refuse("web_client_id must differ from audience")
+		}
 	}
 	for n := range i.Rules {
 		i.Rules[n].ID = i.ruleID(i.Rules[n])
 	}
 	return i, nil
+}
+
+// webClientID reads one web client id: 1 to 256 printable ASCII characters.
+func (d decoder) webClientID(field string) (string, error) {
+	id, err := d.text(field)
+	if err != nil || id == "" || len(id) > maxAudienceBytes || !printable(id) {
+		return "", refuse(field + " must hold 1 to 256 printable ASCII characters")
+	}
+	return id, nil
 }
 
 func (d decoder) rule() (Rule, error) {

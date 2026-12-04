@@ -128,6 +128,7 @@ type fixture struct {
 	benchID string
 	priv    ed25519.PrivateKey
 	skew    atomic.Int64
+	frozen  atomic.Int64 // when set, every clock but the verifier's stops at this Unix nanosecond
 	jti     int
 }
 
@@ -196,7 +197,12 @@ func (f *fixture) policy(t *testing.T, rules string) remotepolicy.Policy {
 	return p
 }
 
-func (f *fixture) now() time.Time { return time.Now().Add(time.Duration(f.skew.Load())) }
+func (f *fixture) now() time.Time {
+	if at := f.frozen.Load(); at != 0 {
+		return time.Unix(0, at)
+	}
+	return time.Now().Add(time.Duration(f.skew.Load()))
+}
 
 // token is a fresh acme web token for sub with the relay's nonce.
 func (f *fixture) token(sub, withNonce string) string {
@@ -313,14 +319,14 @@ func (f *fixture) audit(t *testing.T) []remoteschema.WebSession {
 	t.Helper()
 	var out []remoteschema.WebSession
 	err := f.m.Prep.Update(func(_ benchstate.Database, tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT id,principal,method,source,end_reason,bytes_out FROM remote_web_sessions ORDER BY rowid`)
+		rows, err := tx.Query(`SELECT id,principal,method,source,via,end_reason,bytes_out FROM remote_web_sessions ORDER BY rowid`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var s remoteschema.WebSession
-			if err := rows.Scan(&s.ID, &s.Principal, &s.Method, &s.Source, &s.EndReason, &s.BytesOut); err != nil {
+			if err := rows.Scan(&s.ID, &s.Principal, &s.Method, &s.Source, &s.Via, &s.EndReason, &s.BytesOut); err != nil {
 				return err
 			}
 			out = append(out, s)
@@ -590,16 +596,17 @@ func TestRestartEndsLeftovers(t *testing.T) {
 }
 
 // remote status lists the open web sessions beside the SSH ones: principal,
-// method, source and start, never a handle.
+// method, source, opener and start, never a handle.
 func TestRemoteStatusListsWebSessions(t *testing.T) {
 	f := newFixture(t)
 	s := f.session(t, oidcBody(f.token("carol", nonce), nonce))
 	k := f.keySession(t, "bob", nil)
+	fr := f.relaySession(t, "front", oidcBody(f.token("carol", nonce), nonce), "203.0.113.9")
 	authority, err := remoteca.Open(filepath.Join(t.TempDir(), "remote"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := remoteapi.Handler{Authority: authority, State: func() (remotestate.Manager, error) { return f.m, nil }, Readers: map[uint32]bool{stranger: true}, Watchers: true, WebSessions: f.h.Sessions}
+	h := remoteapi.Handler{Authority: authority, State: func() (remotestate.Manager, error) { return f.m, nil }, Readers: map[uint32]bool{stranger: true}, Watchers: true, Web: true, WebSessions: f.h.Sessions}
 	raw, _ := json.Marshal(remoteproto.StatusRequest{Version: remoteproto.Version, Operation: remoteproto.OperationStatus})
 	r := httptest.NewRequest("POST", "/v2/remote/status", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
@@ -607,19 +614,23 @@ func TestRemoteStatusListsWebSessions(t *testing.T) {
 	h.Serve(w, r, stranger, nil)
 	result, err := remoteproto.ParseResponse(w.Body.Bytes(), w.Code, remoteproto.OperationStatus)
 	var st remoteproto.Status
-	if err != nil || remoteproto.Decode(result, &st) != nil || len(st.WebSessions) != 2 || !slices.Contains(st.Features, "web") {
+	if err != nil || remoteproto.Decode(result, &st) != nil || len(st.WebSessions) != 3 || !slices.Contains(st.Features, "web") {
 		t.Fatal(w.Code, w.Body.String(), err)
 	}
-	if a := st.WebSessions[0]; a.Principal != "acme:carol" || a.Method != "oidc" || a.Source != "192.0.2.7" || a.StartedAt == "" || st.WebSessions[1].Method != "key" {
+	vias := map[string]remoteproto.WebSession{}
+	for _, row := range st.WebSessions {
+		vias[row.Method+" "+row.Via] = row
+	}
+	if a := vias["oidc socket"]; a.Principal != "acme:carol" || a.Source != "192.0.2.7" || a.StartedAt == "" || vias["key socket"].Principal != "bob" || vias["oidc relay:front"].Source != "203.0.113.9" {
 		t.Fatalf("%+v", st.WebSessions)
 	}
-	if strings.Contains(w.Body.String(), s.Session) || strings.Contains(w.Body.String(), k.Session) {
+	if strings.Contains(w.Body.String(), s.Session) || strings.Contains(w.Body.String(), k.Session) || strings.Contains(w.Body.String(), fr.Session) {
 		t.Fatal("a handle in status")
 	}
 	if _, ok := f.h.sessions.End(k.Session, "signed_out"); !ok {
 		t.Fatal("end")
 	}
-	if l := f.h.Sessions(); len(l) != 1 {
+	if l := f.h.Sessions(); len(l) != 2 {
 		t.Fatal("ended session listed", l)
 	}
 }
@@ -699,4 +710,19 @@ type reloading struct {
 func (r reloading) Keys(ctx context.Context, iss remotepolicy.Issuer, kid string) ([]remoteoidc.JWK, error) {
 	r.reload()
 	return r.keys.Keys(ctx, iss, kid)
+}
+
+// With web off and web_relay on there is no socket relay: not even the uid
+// the config names gets past the routes.
+func TestNoSocketRelayRefusesEveryUID(t *testing.T) {
+	h := New(Config{RelayUID: relay, NoSocketRelay: true})
+	for _, uid := range []uint32{relay, 0, stranger} {
+		for _, path := range []string{"/v2/web/sessions", "/v2/web/observe", "/v2/web/config"} {
+			w := httptest.NewRecorder()
+			h.Route(w, httptest.NewRequest("POST", path, strings.NewReader("{}")), uid, true, func(*http.Request) error { t.Fatal("admitted"); return nil })
+			if w.Code != 403 {
+				t.Fatal(uid, path, w.Code)
+			}
+		}
+	}
 }

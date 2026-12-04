@@ -102,3 +102,55 @@ func TestWebAudienceAndNonce(t *testing.T) {
 		t.Errorf("replay: %v", err)
 	}
 }
+
+// twoClientPolicy is webPolicy with two web client ids.
+func twoClientPolicy(t *testing.T) (remotepolicy.Policy, *fixture) {
+	t.Helper()
+	f := fixtureOnce()
+	acme := `{"name":"acme","issuer":"` + acmeURL + `","audience":"` + acmeAud + `","max_token_seconds":600,` +
+		`"web_client_ids":["` + webAud + `","web-client-2"],"authorization_endpoint":"https://id.example/authorize","token_endpoint":"https://id.example/token",` +
+		`"jwks":{"keys":[` + jwkJSON(f.ed) + `]},"rules":[` + ruleAlice + `,` + ruleOps + `,` + ruleBob + `]}`
+	p, err := remotepolicy.Parse([]byte(`{"version":"superbench.remote-policy.v1","coordinators":[],"issuers":[` + acme + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, f
+}
+
+func TestVerifyWebAnyListedClient(t *testing.T) {
+	p, f := twoClientPolicy(t)
+	ctx := context.Background()
+	for _, aud := range []any{webAud, "web-client-2", []string{"other", "web-client-2"}} {
+		v, _ := newVerifier(inlineKeys{})
+		tok := webToken(f, func(c map[string]any) { c["aud"] = aud })
+		if id, err := v.VerifyWeb(ctx, p, tok, webNonce); err != nil || id.Principal != "acme:alice" {
+			t.Errorf("aud %v: %+v %v", aud, id, err)
+		}
+	}
+	for name, aud := range map[string]any{
+		"unlisted client":        "web-client-3",
+		"the door audience":      acmeAud,
+		"both clients and door":  []string{webAud, "web-client-2", acmeAud},
+		"first client and door":  []string{webAud, acmeAud},
+		"second client and door": []string{"web-client-2", acmeAud},
+		"door and second client": []string{acmeAud, "web-client-2"},
+	} {
+		v, _ := newVerifier(inlineKeys{})
+		tok := webToken(f, func(c map[string]any) { c["aud"] = aud })
+		if _, err := v.VerifyWeb(ctx, p, tok, webNonce); classOf(t, err) != ClassAudience {
+			t.Errorf("%s: %v, want %s", name, err, ClassAudience)
+		}
+	}
+	// The door refuses a token naming any listed web client, too.
+	for _, web := range []string{webAud, "web-client-2"} {
+		v, _ := newVerifier(inlineKeys{})
+		tok := mint(f.ed, header("EdDSA", "ed1"), claims(func(c map[string]any) { c["aud"] = []string{acmeAud, web} }))
+		if _, err := v.Verify(ctx, p, tok); classOf(t, err) != ClassAudience {
+			t.Errorf("door with %s: %v", web, err)
+		}
+	}
+	v, _ := newVerifier(inlineKeys{})
+	if _, err := v.Verify(ctx, p, mint(f.ed, header("EdDSA", "ed1"), claims(nil))); err != nil {
+		t.Errorf("door token: %v", err)
+	}
+}

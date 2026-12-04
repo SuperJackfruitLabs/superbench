@@ -24,28 +24,28 @@ func TestIdleAndAbsoluteLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.add(29 * time.Minute)
-	if _, ok := st.Get(s.ID); !ok {
+	if _, ok := st.Get(s.ID, ""); !ok {
 		t.Fatal("29 min idle should be alive")
 	}
 	c.add(29 * time.Minute)
-	if _, ok := st.Get(s.ID); !ok {
+	if _, ok := st.Get(s.ID, ""); !ok {
 		t.Fatal("Get should have refreshed LastSeen")
 	}
 	c.add(31 * time.Minute)
-	if _, ok := st.Get(s.ID); ok {
+	if _, ok := st.Get(s.ID, ""); ok {
 		t.Fatal("31 min idle should be gone")
 	}
 
 	s, _ = st.Open(sess("b"))
 	for i := 0; i < 48; i++ {
 		c.add(10 * time.Minute)
-		if _, ok := st.Get(s.ID); !ok {
+		if _, ok := st.Get(s.ID, ""); !ok {
 			t.Fatalf("alive at %d0 min", i+1)
 		}
 	}
 	// 8 h so far; one more second passes the limit.
 	c.add(time.Second)
-	if _, ok := st.Get(s.ID); ok {
+	if _, ok := st.Get(s.ID, ""); ok {
 		t.Fatal("must be gone at 8 h 1 s despite activity")
 	}
 }
@@ -58,7 +58,7 @@ func TestRenew(t *testing.T) {
 	if err := st.Renew(s.ID, grants("a"), until); err != nil {
 		t.Fatal(err)
 	}
-	got, ok := st.Get(s.ID)
+	got, ok := st.Get(s.ID, "")
 	if !ok || got.ID != s.ID || len(got.Grants) != 1 || !got.GrantsUntil.Equal(until) {
 		t.Fatalf("renewed session %+v", got)
 	}
@@ -69,7 +69,7 @@ func TestRenew(t *testing.T) {
 	s2, _ := st.Open(sess("b"))
 	for i := 0; i < 48; i++ {
 		c.add(10 * time.Minute)
-		st.Get(s2.ID)
+		st.Get(s2.ID, "")
 	}
 	c.add(time.Second)
 	if err := st.Renew(s2.ID, grants("b"), c.now()); err == nil {
@@ -146,7 +146,7 @@ func TestEndAndSweep(t *testing.T) {
 	for i := 0; i < 49; i++ {
 		c.add(10 * time.Minute)
 		if i < 47 {
-			st.Get(d.ID)
+			st.Get(d.ID, "")
 		}
 	}
 	e := st.Sweep()
@@ -254,5 +254,40 @@ func TestLiveRefreshesNothing(t *testing.T) {
 	c.add(2 * time.Minute)
 	if st.Live(s.ID) {
 		t.Fatal("Live refreshed the session, or an idle one is live")
+	}
+}
+
+// A session is usable only through the path that opened it: through another
+// it is unknown (not refreshed), and signing out through another leaves it.
+func TestSessionBoundToItsPath(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	st := New(func() time.Time { return now })
+	s, err := st.Open(Session{Principal: "alice", Method: "key", Via: "relay:a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(IdleLimit / 2)
+	for _, via := range []string{"socket", "relay:b", "", "relay:A"} {
+		if _, ok := st.Get(s.ID, via); ok {
+			t.Fatal("used through", via)
+		}
+		if _, ok := st.SignOut(s.ID, via); ok {
+			t.Fatal("signed out through", via)
+		}
+	}
+	if got, ok := st.Get(s.ID, "relay:a"); !ok || got.Via != "relay:a" {
+		t.Fatal("the opening path", got, ok)
+	}
+	now = now.Add(IdleLimit / 2)
+	if _, ok := st.SignOut(s.ID, "relay:a"); !ok || st.Live(s.ID) {
+		t.Fatal("sign-out through the opening path")
+	}
+	// A use through another path does not keep the session alive.
+	c, _ := st.Open(Session{Principal: "alice", Method: "key", Via: "socket"})
+	now = now.Add(IdleLimit - time.Minute)
+	st.Get(c.ID, "relay:a")
+	now = now.Add(2 * time.Minute)
+	if _, ok := st.Get(c.ID, "socket"); ok {
+		t.Fatal("refreshed through another path")
 	}
 }

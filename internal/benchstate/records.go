@@ -17,11 +17,11 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacepolicy"
 )
 
-const SchemaVersion = 34
+const SchemaVersion = 35
 
 // recordSchema is the oldest schema whose bench records are current. Schema 33
-// added only the event log and 34 only remote access tables, so a schema 32 or
-// 33 database reads exactly as before.
+// added only the event log and 34 and 35 only remote access tables, so a schema
+// 32, 33 or 34 database reads exactly as before.
 const recordSchema = 32
 
 type Database map[string]*model.Bench

@@ -32,9 +32,11 @@ var ErrFull = errors.New("websession: too many sessions or codes")
 // absolute limit.
 var ErrGone = errors.New("websession: session gone")
 
-// Session is one signed-in browser.
+// Session is one signed-in browser. Via names the path that opened it (the
+// socket relay or one workspace front); only that path may use it.
 type Session struct {
 	ID, Principal, Method, Source string
+	Via                           string
 	Grants                        []remotegrant.Grant
 	GrantsUntil                   time.Time
 	StartedAt, LastSeen           time.Time
@@ -127,13 +129,15 @@ func (st *Store) Open(s Session) (Session, error) {
 	return s.snapshot(), nil
 }
 
-// Get returns the live session and refreshes its LastSeen. A dead session is
-// reported absent but stays until Sweep, so the audit sees it end.
-func (st *Store) Get(id string) (Session, bool) {
+// Get returns the live session opened through via and refreshes its
+// LastSeen. A session opened through another path is reported absent, as an
+// unknown one, and is not refreshed. A dead session is reported absent but
+// stays until Sweep, so the audit sees it end.
+func (st *Store) Get(id, via string) (Session, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	s, ok := st.sessions[id]
-	if !ok {
+	if !ok || s.Via != via {
 		return Session{}, false
 	}
 	t := st.now()
@@ -200,6 +204,19 @@ func (st *Store) End(id, reason string) (Session, bool) {
 	}
 	delete(st.sessions, id)
 	return s.snapshot(), true
+}
+
+// SignOut ends ("signed_out") the session opened through via; one opened
+// through another path is unknown here and stays.
+func (st *Store) SignOut(id, via string) (Session, bool) {
+	st.mu.Lock()
+	s, ok := st.sessions[id]
+	ok = ok && s.Via == via
+	st.mu.Unlock()
+	if !ok {
+		return Session{}, false
+	}
+	return st.End(id, "signed_out")
 }
 
 // Sweep removes sessions that ran out of idle time or absolute time.

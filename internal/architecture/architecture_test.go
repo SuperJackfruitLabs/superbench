@@ -154,8 +154,9 @@ func TestArchitecture(t *testing.T) {
 				"internal/peercred":                {}, // Kernel peer credential lookup; no other authority.
 				"internal/remoteschema":            {"internal/model"},
 				"internal/benchhistory":            {"internal/model"},
-				"internal/remoteca":                {"internal/benchlabels"}, // benchd's SSH CA and host key; with remotessh, the only x/crypto/ssh users.
+				"internal/remoteca":                {"internal/benchlabels"}, // benchd's SSH CA and host key; with remotessh and remoterelay, the only x/crypto/ssh users.
 				"internal/remotestate":             {"internal/bench", "internal/benchstate", "internal/execution", "internal/model", "internal/operationcontrol", "internal/payloadpolicy", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteschema", "internal/workspaceprep"},
+				"internal/remotestateit":           {},                                                                   // Test-only: remotestate black-box tests.
 				"internal/remotelimit":             {},                                                                   // Per-source failed-authentication limits; pure, no authority.
 				"internal/remotesftp":              {},                                                                   // SFTP confined to one os.Root; no other authority.
 				"internal/remotepolicy":            {"internal/activation", "internal/benchlabels", "internal/remoteca"}, // Coordinator ceilings; InCeiling is the one ceiling check.
@@ -165,6 +166,7 @@ func TestArchitecture(t *testing.T) {
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"cmd/bench-web":                    {"internal/activation", "internal/webserver"},
 				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webui"},
+				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.
 				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.
 				"internal/webui":                   {},                       // The built page app, embedded; no code.
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
@@ -173,13 +175,15 @@ func TestArchitecture(t *testing.T) {
 				"internal/webread":                 {"internal/bench", "internal/benchhistory", "internal/benchstate", "internal/history", "internal/model", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remotessh", "internal/remotestate", "internal/statestore", "internal/webproto"},
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
 				"internal/remotecli":               {"internal/client", "internal/remoteproto"},
-				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                                                                                                          // Session-mode leaves of the fixed helper.
-				"internal/remotessh":               {"internal/remoteca", "internal/remotelimit", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},                                                                                                                                                                                  // The SSH door; x/crypto/ssh below.
-				"internal/remotessh/remotesshtest": {"internal/remotesftp", "internal/remotessh", "internal/remotestate"},                                                                                                                                                                                                                                   // Test-only launcher.
-				"internal/remotesshit":             {"internal/remoteca", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotessh/remotesshtest", "internal/remotestate"},                                                                                                                                                // Test-only: remotessh black-box tests.
-				"internal/remoteaccessit":          {},                                                                                                                                                                                                                                                                                                      // Test-only: remote access's root fixtures.
-				"internal/remoteaccess":            {"internal/activation", "internal/bench", "internal/remoteapi", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotelimit", "internal/remotepolicy", "internal/remoteproto", "internal/remotesession", "internal/remotessh", "internal/remotestate", "internal/webapi"}, // Composition: listener lifecycle and routes.
+				"internal/payloadsession":          {"internal/payloadconfine", "internal/payloadpolicy", "internal/payloadwire", "internal/registeredinspection"},                                                                                                                                                                                                                                         // Session-mode leaves of the fixed helper.
+				"internal/remotessh":               {"internal/remoteca", "internal/remotelimit", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},                                                                                                                                                                                                        // The SSH door; x/crypto/ssh below.
+				"internal/remoterelay":             {"internal/remotelimit", "internal/remotepolicy", "internal/remoteschema", "internal/webproto"},                                                                                                                                                                                                                                                        // The door's relay path; x/crypto/ssh below.
+				"internal/remotessh/remotesshtest": {"internal/remotesftp", "internal/remotessh", "internal/remotestate"},                                                                                                                                                                                                                                                                                  // Test-only launcher.
+				"internal/remotesshit":             {"internal/remoteca", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotessh/remotesshtest", "internal/remotestate"},                                                                                                                                                                                               // Test-only: remotessh black-box tests.
+				"internal/remoteaccessit":          {},                                                                                                                                                                                                                                                                                                                                                     // Test-only: remote access's root fixtures.
+				"internal/remoteaccess":            {"internal/activation", "internal/bench", "internal/remoteapi", "internal/remoteca", "internal/remotegrant", "internal/remotehost", "internal/remoteoidc", "internal/remotelimit", "internal/remotepolicy", "internal/remoteproto", "internal/remoterelay", "internal/remotesession", "internal/remotessh", "internal/remotestate", "internal/webapi"}, // Composition: listener lifecycle and routes.
 				"internal/remotesession":           {"internal/execution", "internal/payloadexec", "internal/payloadwire", "internal/remotessh", "internal/remotestate", "internal/serviceidentity"},
+				"internal/remotehost":              {"internal/bench"},
 			}
 			allowed := !strings.Contains(strings.Split(p, "/")[0], ".")
 			for _, target := range edges[rel] {
@@ -190,7 +194,8 @@ func TestArchitecture(t *testing.T) {
 			if p == "modernc.org/sqlite" && (rel == "internal/statestore" && filepath.Base(path) == "sqlite.go" || rel == "internal/operationreceipts" && filepath.Base(path) == "receipts.go" || rel == "internal/quotaoperationjournal" && filepath.Base(path) == "store.go") {
 				allowed = true
 			}
-			if p == "golang.org/x/crypto/ssh" && (rel == "internal/remoteca" || rel == "internal/remotessh") {
+			// x/crypto/ssh: the CA, the door and the door's relay path only.
+			if p == "golang.org/x/crypto/ssh" && (rel == "internal/remoteca" || rel == "internal/remotessh" || rel == "internal/remoterelay") {
 				allowed = true
 			}
 			// bench-web's own certificate (TLS-ALPN-01): only internal/webreach.
@@ -205,7 +210,7 @@ func TestArchitecture(t *testing.T) {
 			if p == "github.com/pelletier/go-toml/v2" && rel == "internal/setup" && filepath.Base(path) == "config.go" {
 				allowed = true
 			}
-			if p == "golang.org/x/sys/unix" && (rel == "internal/peercred" && filepath.Base(path) == "peer_darwin.go" || rel == "internal/retainedfile" && filepath.Base(path) == "publish_linux.go" || rel == "internal/freshretirement" && filepath.Base(path) == "retire_linux.go" || rel == "internal/cleanworker" && filepath.Base(path) == "purge_linux.go" || rel == "internal/freshliveness" && (filepath.Base(path) == "liveness_linux.go" || filepath.Base(path) == "adapter_unix.go") || rel == "internal/freshrecovery" && strings.HasSuffix(path, "_linux.go") || rel == "internal/remoteaccess" && filepath.Base(path) == "listen_linux.go") {
+			if p == "golang.org/x/sys/unix" && (rel == "internal/peercred" && filepath.Base(path) == "peer_darwin.go" || rel == "internal/retainedfile" && filepath.Base(path) == "publish_linux.go" || rel == "internal/freshretirement" && filepath.Base(path) == "retire_linux.go" || rel == "internal/cleanworker" && filepath.Base(path) == "purge_linux.go" || rel == "internal/freshliveness" && (filepath.Base(path) == "liveness_linux.go" || filepath.Base(path) == "adapter_unix.go") || rel == "internal/freshrecovery" && strings.HasSuffix(path, "_linux.go") || rel == "internal/remotehost" && filepath.Base(path) == "listen_linux.go") {
 				allowed = true
 			}
 			if !allowed {

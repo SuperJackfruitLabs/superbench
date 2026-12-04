@@ -9,11 +9,11 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 )
 
-const SchemaVersion = 34
+const SchemaVersion = 35
 
 // ErrAuthority refuses state that already holds remote access tables a schema
 // has not created (certificates and sessions below 31, grants and watch scopes
-// below 32, web sessions below 34), and a version this package does not know:
+// below 32, web sessions below 34, relay connections below 35), and a version this package does not know:
 // an old or foreign schema never adopts certificate, session, grant, watch or
 // web session authority.
 var ErrAuthority = errors.New("remote access tables require their state schema")
@@ -124,9 +124,32 @@ func Upgrade34(tx *sql.Tx) error {
 	return err
 }
 
+// relay35 creates the relay connection audit: one row per connection a relay
+// made, open until it has an end reason. It holds no key, only its fingerprint.
+// It also records which path opened each web session: via is "socket" or
+// "relay:<name>" (empty for a row from schema 34).
+const relay35 = `ALTER TABLE remote_web_sessions ADD COLUMN via TEXT NOT NULL DEFAULT '';
+CREATE TABLE remote_relay_connections(id INTEGER PRIMARY KEY,relay TEXT NOT NULL,fingerprint TEXT NOT NULL,source TEXT NOT NULL,started_at TEXT NOT NULL,ended_at TEXT NOT NULL DEFAULT '',end_reason TEXT NOT NULL DEFAULT '' CHECK(end_reason IN ('','closed','revoked','restart','limit')),channels INTEGER NOT NULL DEFAULT 0);
+PRAGMA user_version=35`
+
+// Upgrade35 moves schema 34 state to 35 inside the caller's transaction: it
+// creates the relay connection audit table and gives the web session audit its
+// via column. It refuses state that already holds that table.
+func Upgrade35(tx *sql.Tx) error {
+	var n int
+	if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='remote_relay_connections'`).Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return ErrAuthority
+	}
+	_, err := tx.Exec(relay35)
+	return err
+}
+
 // Upgrade runs the remote access upgrades from state schema v up to 32: 30
 // passes through 31, 31 through 32, and 32 needs nothing. Schema 33 belongs to
-// the bench event log; Upgrade34 follows it. Any other version is refused.
+// the bench event log; Upgrade34 and Upgrade35 follow it. Any other version is refused.
 func Upgrade(tx *sql.Tx, v int) error {
 	switch {
 	case v == 30:

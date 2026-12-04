@@ -1,6 +1,6 @@
 //go:build !linux
 
-package remoteaccess
+package remotehost
 
 import "syscall"
 

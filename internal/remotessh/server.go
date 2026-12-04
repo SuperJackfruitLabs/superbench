@@ -79,6 +79,9 @@ type Config struct {
 	// Credential serves the credential user; nil refuses it at
 	// PublicKeyCallback.
 	Credential CredentialDoor
+	// Relay serves relay keys on the credential user; nil treats a relay
+	// key as any other key.
+	Relay Relay
 	// Public marks the public listener: each accepted connection's source
 	// (TCP/IP only) passes Sources first, failed authentications count
 	// against it, and the Public* sub-caps apply. Sources is set iff Public.
@@ -166,6 +169,12 @@ func serverConfig(c Config) *ssh.ServerConfig {
 			return &ssh.Permissions{ExtraData: map[any]any{identityKey{}: id}}, nil
 		},
 		VerifiedPublicKeyCallback: func(_ ssh.ConnMetadata, _ ssh.PublicKey, p *ssh.Permissions, _ string) (*ssh.Permissions, error) {
+			if relay, listed := c.relayListed(p); relay {
+				if listed {
+					return p, nil
+				}
+				return nil, errRefused
+			}
 			if key, ok := p.ExtraData[keyIdentityKey{}].(*keyIdentity); ok && c.stillListed(key) {
 				return p, nil
 			}
@@ -225,6 +234,9 @@ func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 	c.Registry.leaveHandshake(src)
 	handshaking = false
 	_ = nc.SetDeadline(time.Time{})
+	if c.serveRelay(ctx, nc, sc, chans, reqs) {
+		return
+	}
 	if key, ok := sc.Permissions.ExtraData[keyIdentityKey{}].(*keyIdentity); ok {
 		serveCredential(ctx, c, sc, key, src, chans, reqs)
 		return
@@ -305,7 +317,11 @@ func sweepLoop(ctx context.Context, c Config) {
 // sweep closes every connection whose deadline passed ("expired") or whose
 // lease (a watcher's: grant and bench) no longer admits its claims ("revoked"). Any refusal or error
 // closes: the sweep fails closed, and a panic in it closes every connection.
+// The relay path sweeps its own connections against the live policy first.
 func sweep(c Config) {
+	if c.Relay != nil {
+		c.Relay.Sweep()
+	}
 	conns := c.Registry.snapshot()
 	defer func() {
 		if recovered(recover()) {

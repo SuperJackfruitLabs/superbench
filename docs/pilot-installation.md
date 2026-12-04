@@ -602,11 +602,11 @@ Then reinstall the v0.0.8 executables as under **Rollback** above and start the 
 history is lost; running `bench migrate` on v0.0.9 later starts it again with a new
 `history_started` event per bench.
 
-**From v0.0.9: migrate the state to schema 34 before the first start.** This is required on every
-activated host. This revision adds state schema 34, the web session audit, the `attach` session
-kind and web watch scopes (v0.0.9 is at 33), and an activated benchd never migrates: after the
-binaries are replaced it refuses to start with `activated paths need state migrated by a start
-without them: unsupported state schema 33 (expected 34)`. Do the steps in this order:
+**From v0.0.9: migrate the state to schema 35 before the first start.** This is required on every
+activated host. This revision adds state schemas 34 and 35: the web session audit, the `attach` session
+kind, web watch scopes and the relay connection audit (v0.0.9 is at 33). An activated benchd never
+migrates: after the binaries are replaced it refuses to start with `activated paths need state
+migrated by a start without them: unsupported state schema 33 (expected 35)`. Do the steps in this order:
 
 1. Stop the unit: `systemctl stop superbench.service`.
 2. Back up the state: `cp -a /var/lib/superbench/state
@@ -627,31 +627,38 @@ sudo -u superbench /usr/local/bin/bench migrate \
    `systemctl start superbench-web.service` (its unit `Requires=` benchd's, so stopping
    `superbench.service` in step 1 stopped it as well).
 
-The step is additive (a web session table, one watch-scope column, and the session table rebuilt
-to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
+The step is additive (a web session table, a relay connection table, one watch-scope column, one web-session column, and the
+session table rebuilt to allow `attach`) and opens no socket. Web read access stays off until the activation file and the
 remote policy turn it on. A host that was never activated also migrates on its own at its next
 start.
 
-**Rollback across schema 34.** After `bench migrate` or the first start on schema 34, v0.0.9 refuses
-the state with `unsupported state schema 34 (expected 33)`. Before the rollback, remove what v0.0.9
-refuses as unknown: any `web*` key from `/etc/superbench/activation.json`, and from
-`/etc/superbench/remote-policy.json` any `web` block and any `web_client_id`,
-`authorization_endpoint` or `token_endpoint` field, and any `host` grant. If you turned web on,
+**Rollback across schemas 35 and 34.** After `bench migrate` or the first start on schema 35, v0.0.9
+refuses the state with `unsupported state schema 35 (expected 33)`. Before the rollback, remove what
+v0.0.9 refuses as unknown: any `web*` key (including `web_relay`) from `/etc/superbench/activation.json`, and from
+`/etc/superbench/remote-policy.json` any `web` block, any `web_client_id` or `web_client_ids`,
+`authorization_endpoint` or `token_endpoint` field, any `"kind": "relay"` key and any `host` grant. If you turned web on,
 stop and disable it first: `systemctl disable --now superbench-web.service`. Then, with the unit
-stopped, as the service account:
+stopped, as the service account, take schema 35 down to 34 first:
+
+```sh
+sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
+  'ALTER TABLE remote_web_sessions DROP COLUMN via; DROP TABLE remote_relay_connections; PRAGMA user_version=34;'
+```
+
+and then 34 down to 33:
 
 ```sh
 sudo -u superbench sqlite3 /var/lib/superbench/state/bench.db \
   'DROP TABLE remote_web_sessions; ALTER TABLE remote_watch_scopes DROP COLUMN web_session; PRAGMA user_version=33;'
 ```
 
-The downgrade is lossless for every bench change; only the web session audit rows are lost. The
-rebuilt session table, which also allows `attach`, stays. Then reinstall the v0.0.9 executables as
-under **Rollback** above and start the unit. The rollback keeps this revision's `bench-web`, its
-unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's benchd ignores all four,
-and a later roll forward finds them in place. v0.0.9's `install.py`, however, refuses
-`BENCHD_WEB_RELAY_UID` in `benchd.env` as an unknown setting: before rerunning the v0.0.9
-installer, remove that line (a later roll forward writes it again). To go on to v0.0.8, follow **Rollback across schema 33**
+The downgrade is lossless for every bench change; only the relay connection and web session audit
+rows are lost (and, from the web session rows, which path opened each). The rebuilt session table, which also allows `attach`, stays. Then reinstall the
+v0.0.9 executables as under **Rollback** above and start the unit. The rollback keeps this
+revision's `bench-web`, its unit, the `superbench-web` account and `BENCHD_WEB_RELAY_UID`: v0.0.9's
+benchd ignores all four, and a later roll forward finds them in place. v0.0.9's `install.py`,
+however, refuses `BENCHD_WEB_RELAY_UID` in `benchd.env` as an unknown setting: before rerunning the
+v0.0.9 installer, remove that line (a later roll forward writes it again). To go on to v0.0.8, follow **Rollback across schema 33**
 above as well.
 
 ### Indexed storage
@@ -942,6 +949,7 @@ the socket, and refuses a file that breaks one:
 | `remote_keys` | `remote_access` | The credential user is on the remote listener. The file is refused with `remote_keys requires remote_access`. |
 | `remote_oidc` | `remote_access` | OIDC runs on the remote listener. The file is refused with `remote_oidc requires remote_access`. |
 | `remote_access_public` | `remote_access` and `remote_public_address` | The public listener shares the fleet listener's CA and host key. The file is refused without `remote_access`, or without the address. The address is refused without `remote_access_public`, and when it equals `remote_fleet_address`. |
+| `web_relay` | `remote_access`, `remote_watchers`, `remote_keys` and `remote_oidc` | The workspace front's relay keys use the remote listener and need both sign-in sources. Each missing one is refused with `web_relay requires <switch>`. It needs no `web_address` or relay uid and may be on with or without `web`. |
 | `receipt_lookup`, `cancellation` | nothing | |
 
 So the registered launch, which needs all five, sets every switch to `true`, and
@@ -1342,6 +1350,47 @@ viewers on public addresses sign in with an issuer.
 To turn web off, `systemctl disable --now superbench-web.service` and set `web` to `false` (and
 remove the other `web_*` settings) before restarting benchd; then run the installer with
 `--web-capability` again to remove the port drop-in.
+
+### Adding a host to a workspace front
+
+A workspace front reaches the host over the tailnet with its own key; see
+the "Workspace fronts" section of the remote access page in the docs site. The host needs no `bench-web` of
+its own for this.
+
+**Order.** Upgrade the host first, to a build that knows relays, and only then add the relay
+entry. An older `benchd` refuses a policy file holding a `"kind": "relay"` entry and keeps the
+policy that is running, and an older start on a file that holds one cannot use it. The same goes for
+`web_client_ids`: write it only after the upgrade.
+
+1. Upgrade the host as above, migrate to schema 35 and start it. Check `bench doctor`.
+2. Get the front's public key (one `ssh-ed25519` line) and the front's OIDC client id from whoever
+   runs the front.
+3. In `/etc/superbench/remote-policy.json` add the relay to `keys`:
+
+   ```json
+   {"kind": "relay", "name": "front-1", "public_key": "ssh-ed25519 AAAA... front"}
+   ```
+
+   and, for each issuer that signs people in at the front, list the client ids with the host's
+   own page first: `"web_client_ids": ["<host page id>", "<front id>"]` (an issuer with only a
+   `web_client_id` keeps working; replace it with the list). A host with no page of its own and no
+   web issuer fields needs no change here beyond the relay entry, but the front can sign people in
+   only through issuers that carry `web_client_ids`, `authorization_endpoint` and `token_endpoint`.
+4. In `/etc/superbench/activation.json` set `"web_relay": true`. It needs `remote_access`,
+   `remote_watchers`, `remote_keys` and `remote_oidc`; it needs no `web` setting. A relay is
+   accepted on the fleet listener only, so the front must be on the tailnet.
+5. With the unit stopped, edit both files, then `systemctl start superbench.service`. A host that
+   already runs with the switches on can apply a changed policy file with
+   `bench workspace remote-policy --socket /run/superbench/benchd.sock reload`; the switch itself
+   needs the restart.
+6. Add the host's address and host key fingerprint to the front, and confirm the front lists it.
+   The connection is recorded in the `remote_relay_connections` table (`remote-status` does not
+   list it). Web sessions opened through the front appear in `remote-status` under
+   `web_sessions` with `via` set to `relay:<name>`. People sign in at the front through an issuer
+   only: a `bench web-login` link works on the host's own page, never through a front.
+
+To remove a front, delete its relay entry and reload: its connections close within a second. To
+turn the path off, set `web_relay` to `false` and restart.
 
 ## 2. Configure the AgentPod Node
 

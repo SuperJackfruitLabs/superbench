@@ -38,7 +38,7 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 	if version == SchemaVersion {
 		return nil
 	}
-	if version >= 30 && version <= 33 {
+	if version >= 30 && version <= 34 {
 		return finish(tx, version)
 	}
 	if version < 29 {
@@ -211,9 +211,9 @@ func Migrate(tx *sql.Tx, state string, pinMigratedInodes func(*model.Bench) erro
 	return finish(tx, 30)
 }
 
-// finish ends every upgrade path from schema version (30 to 33): the remote
-// access tables reach 32, the bench event log reaches 33, then the web session
-// audit reaches 34.
+// finish ends every upgrade path from schema version (30 to 34): the remote
+// access tables reach 32, the bench event log reaches 33, the web session
+// audit reaches 34, then the relay connection audit reaches 35.
 func finish(tx *sql.Tx, version int) error {
 	if version < 33 {
 		if err := remoteschema.Upgrade(tx, version); err != nil {
@@ -223,7 +223,12 @@ func finish(tx *sql.Tx, version int) error {
 			return err
 		}
 	}
-	return remoteschema.Upgrade34(tx)
+	if version < 34 {
+		if err := remoteschema.Upgrade34(tx); err != nil {
+			return err
+		}
+	}
+	return remoteschema.Upgrade35(tx)
 }
 
 func historicalTransfers(r Reader) error {

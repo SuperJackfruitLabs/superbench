@@ -22,10 +22,12 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotehost"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoterelay"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -37,6 +39,9 @@ var (
 	ErrOff = errors.New("remote access is not enabled")
 	// ErrServing is a second Serve on the same Access.
 	ErrServing = errors.New("remote access is already serving")
+	// ErrHost is a host that lacks what a remote session needs. Serve refuses
+	// it before it opens the CA, the host key or the listener.
+	ErrHost = remotehost.ErrHost
 )
 
 // policyPath is the remote policy New reads when remote_watchers,
@@ -65,12 +70,14 @@ type Access struct {
 	listener           net.Listener       // tests only: a pre-bound listener
 	now                func() time.Time   // tests only: the certificate clock
 	limitNow           func() time.Time   // tests only: the public source table's clock
-	host               *host              // tests only: nil means the installed host
+	host               *remotehost.Host   // tests only: nil means the installed host
 	// verifier and jwks exist only with remote_oidc on: one of each for the
 	// process's life, so a reload keeps the replay set and the fetched keys.
 	verifier *remoteoidc.Verifier
 	jwks     *remoteoidc.Source
-	web      *webapi.Handler // nil unless web is on
+	web      *webapi.Handler // nil unless web or web_relay is on
+	webOn    bool            // web (the socket relay and its sign-in link) is on
+	relayOn  bool            // web_relay with remote_keys: relay keys reach the door's relay path
 
 	mu        sync.Mutex
 	serving   bool
@@ -85,7 +92,8 @@ type Access struct {
 // policy, and refuses one that does not load or whose inline key set does not
 // parse; otherwise it opens no file, and never a key or socket. With
 // remote_oidc on it makes the token verifier, which fetches nothing yet. With
-// web on it builds the /v2/web/ routes for the relay uid alone.
+// web on it builds the /v2/web/ routes for the relay uid alone; with only
+// web_relay on it builds them for relay keys, and no socket uid is the relay.
 func New(store bench.Store, s activation.Switches, operators, readers map[uint32]bool, relay uint32) (*Access, error) {
 	switch {
 	case !s.RemoteAccess:
@@ -111,8 +119,9 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 		a.jwks.Retain(a.policy)
 		a.verifier = remoteoidc.NewVerifier(a.jwks, nil)
 	}
-	if s.Web {
-		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
+	if s.Web || s.WebRelay {
+		a.webOn, a.relayOn = s.Web, s.WebRelay && s.RemoteKeys
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
 	}
 	return a, nil
 }
@@ -158,16 +167,16 @@ func (a *Access) Serve(ctx context.Context) error {
 			_ = l.Close()
 		}
 	}
-	h := installedHost
+	h := remotehost.Installed()
 	if a.host != nil {
 		h = *a.host
 	}
-	if err := h.check(a.store); err != nil {
+	if err := h.Check(a.store); err != nil {
 		closeListener()
 		return err
 	}
 	if a.watchers {
-		if why := h.watchable(a.store.Data); why != "" {
+		if why := h.Watchable(a.store.Data); why != "" {
 			log.Printf("remote access: watchers refused, writers still served: %s", why)
 			a.mu.Lock()
 			a.watchers = false // The routes answer watchers_off; no read certificate is accepted.
@@ -197,8 +206,8 @@ func (a *Access) Serve(ctx context.Context) error {
 		closeListener()
 		return err
 	}
-	// Their scopes are gone, so their session rows end too (N2).
-	if err := state.EndLeftoverWatchSessions(); err != nil {
+	// Their scopes are gone, so their session rows end too (N2); relay rows end "restart".
+	if err := errors.Join(state.EndLeftoverWatchSessions(), state.EndLeftoverRelayConns()); err != nil {
 		closeListener()
 		return err
 	}
@@ -211,13 +220,13 @@ func (a *Access) Serve(ctx context.Context) error {
 		defer stop()
 	}
 	if l == nil {
-		if l, err = listenOn(ctx, a.address); err != nil {
+		if l, err = remotehost.ListenOn(ctx, a.address); err != nil {
 			return err
 		}
 	}
 	var public net.Listener
 	if a.publicAddress.IsValid() {
-		if public, err = listenOn(ctx, a.publicAddress); err != nil {
+		if public, err = remotehost.ListenOn(ctx, a.publicAddress); err != nil {
 			log.Printf("remote access: public listener stopped: %v", err)
 		}
 	}
@@ -249,6 +258,13 @@ func (a *Access) Serve(ctx context.Context) error {
 	if a.keys || a.oidc {
 		cfg.Credential = door{state, a}
 	}
+	if a.relayOn {
+		relay := &remoterelay.Server{Policy: state.Policy.Load, Audit: state}
+		if a.web != nil { // never a typed nil Handler
+			relay.Handler = a.web
+		}
+		cfg.Relay = relay
+	}
 	if public == nil {
 		return remotessh.Serve(ctx, l, cfg)
 	}
@@ -267,6 +283,7 @@ func (a *Access) Serve(ctx context.Context) error {
 		pub := cfg
 		// The fleet Serve sweeps the shared Registry, public connections included.
 		pub.Public, pub.Sources, pub.NoSweep = true, remotelimit.New(a.limitNow), true
+		pub.Relay = nil // Relay keys reach the relay path on the fleet listener only.
 		if err := remotessh.Serve(ctx, public, pub); err != nil {
 			a.mu.Lock()
 			a.public = ""
@@ -377,7 +394,10 @@ func (a *Access) handler() remoteapi.Handler {
 	h := remoteapi.Handler{Address: a.address.String(), PublicAddress: a.public, Operators: a.operators, Readers: a.readers, Watchers: a.watchers, Keys: a.keys, OIDCOn: a.oidc, OIDC: a.verifier, JWKS: a.jwks, Extend: a.registry.Extend, Now: a.now}
 	h.Reload = readPolicy
 	if a.web != nil {
-		h.WebSessions, h.WebLogin = a.web.Sessions, a.web.WebLogin
+		h.WebSessions = a.web.Sessions
+	}
+	if a.webOn {
+		h.Web, h.WebLogin = true, a.web.WebLogin
 	}
 	if a.jwks != nil {
 		h.Reloaded = a.jwks.Retain

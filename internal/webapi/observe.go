@@ -10,11 +10,12 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webread"
 )
 
-// observe answers one observation for the session the header names, with
+// observe answers one observation for the session the header names (one via
+// opened; any other is refused as a dead one), with
 // the grants its principal holds at this call. Every reply, a refusal
 // included, is encoded by webproto.EncodeObservation; a bench the viewer
 // cannot see and one that does not exist share one refusal, byte for byte.
-func (h *Handler) observe(w http.ResponseWriter, r *http.Request, admit func(*http.Request) error) {
+func (h *Handler) observe(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	raw, ok := body(r)
 	if !ok {
 		h.refuseObservation(w, "", webproto.Observation{}, webproto.CodeInvalidRequest)
@@ -26,7 +27,7 @@ func (h *Handler) observe(w http.ResponseWriter, r *http.Request, admit func(*ht
 		return
 	}
 	handle := r.Header.Get(webproto.HeaderSession)
-	s, live := h.sessions.Get(handle)
+	s, live := h.sessions.Get(handle, via)
 	if !live {
 		h.refuseObservation(w, req.Operation, req, webproto.CodeForbidden)
 		return
@@ -83,8 +84,8 @@ func (h *Handler) config(w http.ResponseWriter, r *http.Request, admit func(*htt
 	out := webproto.Config{Issuers: []webproto.ConfigIssuer{}}
 	if m.OIDC && m.Policy != nil && h.verifier != nil {
 		for _, i := range m.Policy.Load().Issuers {
-			if i.WebClientID != "" && len(out.Issuers) < 8 {
-				out.Issuers = append(out.Issuers, webproto.ConfigIssuer{Name: i.Name, Issuer: i.Issuer, AuthorizationEndpoint: i.AuthorizationEndpoint, TokenEndpoint: i.TokenEndpoint, ClientID: i.WebClientID})
+			if len(i.WebClientIDs) > 0 && len(out.Issuers) < 8 {
+				out.Issuers = append(out.Issuers, webproto.ConfigIssuer{Name: i.Name, Issuer: i.Issuer, AuthorizationEndpoint: i.AuthorizationEndpoint, TokenEndpoint: i.TokenEndpoint, ClientID: i.WebClientIDs[0]})
 			}
 		}
 	}

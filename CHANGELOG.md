@@ -6,6 +6,15 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- New: a host can serve a workspace front. The remote policy's `keys` list takes `{"kind": "relay",
+  "name", "public_key"}` entries (ed25519 only, no principal or grants, at most 32), an issuer's
+  `web_client_ids` list (the host's own page first; the single `web_client_id` still works) lets
+  fronts sign people in, and the activation switch `web_relay` accepts relay connections on the
+  fleet listener only. A relay opens only the web subsystem (2 connections per key, 4 in all),
+  each web session belongs to the path that opened it, sign-in limits are kept per front, and a
+  reload closes a relay the list dropped. Relay connections are audited in
+  `remote_relay_connections` and web sessions record their opener. State schema 35. Upgrade the
+  host before adding a relay entry: an older `benchd` refuses the policy.
 - New: browser sign-in and read-only pages in `bench-web`. Signing in is the OpenID Connect code
   flow with PKCE and a nonce against a configured issuer; shortly before an issuer's grants lapse,
   `bench-web` signs the viewer in again quietly (`prompt=none`). A `bench web-login` key link opens
@@ -47,12 +56,15 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   most 10 links a minute.
 - New: read access for the web front end in benchd, off by default. It is a new activation switch
   and a `web` block in the remote policy; nothing listens until both are set.
-- State schema 34 (the web session audit, the `attach` session kind, and web watch scopes).
-  Activated hosts must run `bench migrate` as the service account, with the unit stopped, before
-  the first start after upgrading; an activated benchd never migrates and refuses schema 33. The
-  steps, in order, are in `docs/pilot-installation.md` under "From v0.0.9". The same guide gives the
-  downgrade under "Rollback across schema 34": the SQL drops the web session table and the
-  watch-scope column and loses only the web audit rows. Before going back to v0.0.9 remove the web
+- State schemas 34 and 35 (the web session audit, the `attach` session kind, web watch scopes, and
+  the relay connection audit: one row per relay connection, with the relay's name, its key's
+  fingerprint, source, start, end, end reason and channel count; each web session row also records
+  the path that opened it, the socket relay or a named workspace front). Activated hosts must run
+  `bench migrate` as the service account, with the unit stopped, before the first start after
+  upgrading; an activated benchd never migrates and refuses schema 33. The steps, in order, are in
+  `docs/pilot-installation.md` under "From v0.0.9". The same guide gives the downgrade under
+  "Rollback across schemas 35 and 34": the SQL drops the web session opener column and the relay connection table, then the web
+  session table and the watch-scope column, and loses only those audit rows. Before going back to v0.0.9 remove the web
   settings it refuses (also in that guide).
 
 ## v0.0.9 — 2026-12-03

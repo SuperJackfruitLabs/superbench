@@ -1,4 +1,4 @@
-package remoteaccess
+package remotehost
 
 import (
 	"strings"

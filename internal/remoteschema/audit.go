@@ -201,6 +201,7 @@ func FenceSessions(tx *sql.Tx, benchID string, open []int64, at time.Time) error
 // session secret: ID is the session's public identifier.
 type WebSession struct {
 	ID, Principal, Method, Source string
+	Via                           string // "socket" or "relay:<name>"
 	StartedAt, EndedAt            time.Time
 	EndReason                     string
 	BytesOut                      int64
@@ -220,7 +221,7 @@ func InsertWebSession(tx *sql.Tx, s WebSession) error {
 	if s.ID == "" || s.Principal == "" || s.Method != "oidc" && s.Method != "key" || s.EndReason != "" || !s.EndedAt.IsZero() || s.BytesOut < 0 {
 		return errAudit
 	}
-	if _, err := tx.Exec(`INSERT INTO remote_web_sessions(id,principal,method,source,started_at,bytes_out) VALUES (?,?,?,?,?,?)`, s.ID, s.Principal, s.Method, s.Source, stamp(s.StartedAt), s.BytesOut); err != nil {
+	if _, err := tx.Exec(`INSERT INTO remote_web_sessions(id,principal,method,source,started_at,bytes_out,via) VALUES (?,?,?,?,?,?,?)`, s.ID, s.Principal, s.Method, s.Source, stamp(s.StartedAt), s.BytesOut, s.Via); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM remote_web_sessions WHERE rowid IN (SELECT rowid FROM remote_web_sessions WHERE end_reason!='' ORDER BY rowid LIMIT max(0,(SELECT count(*) FROM remote_web_sessions)-?))`, MaxAuditRows)
