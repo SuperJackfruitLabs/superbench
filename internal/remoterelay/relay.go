@@ -110,7 +110,7 @@ func (s *Server) Serve(ctx context.Context, sc *ssh.ServerConn, chans <-chan ssh
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	x := &conn{s: s, sc: sc, relay: relay, ctx: ctx, cancel: cancel}
+	x := &conn{s: s, sc: sc, relay: relay, row: row, ctx: ctx, cancel: cancel}
 	if !s.admit(x) {
 		s.ended(id, endLimit, 0)
 		return

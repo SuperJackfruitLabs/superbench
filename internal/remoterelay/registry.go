@@ -1,12 +1,15 @@
 package remoterelay
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 )
 
 // admit takes a relay slot for x: at most MaxRelayConns host-wide and
@@ -49,6 +52,22 @@ func (s *Server) snapshot() []*conn {
 	return out
 }
 
+// Connections is the relay connections holding a slot, oldest first, as
+// their audit rows would read now: relay, fingerprint, source, start and the
+// channels opened so far. It never returns a key or a connection.
+func (s *Server) Connections() []remoteschema.RelayConn {
+	out := []remoteschema.RelayConn{}
+	for _, x := range s.snapshot() {
+		row := x.row
+		row.Channels = x.channels()
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b remoteschema.RelayConn) int {
+		return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.Relay, b.Relay), cmp.Compare(a.Source, b.Source))
+	})
+	return out
+}
+
 // Len is the number of relay connections holding a slot.
 func (s *Server) Len() int {
 	s.mu.Lock()
@@ -62,7 +81,8 @@ type conn struct {
 	s      *Server
 	sc     *ssh.ServerConn
 	relay  remotepolicy.Relay
-	ctx    context.Context // ends when the connection closes
+	row    remoteschema.RelayConn // the audit row as started
+	ctx    context.Context        // ends when the connection closes
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 

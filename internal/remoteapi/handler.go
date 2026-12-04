@@ -22,6 +22,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteoidc"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
@@ -56,6 +57,9 @@ type Handler struct {
 	// WebSessions, set only while web or web_relay is on, lists the open web
 	// sessions.
 	WebSessions func() []remoteproto.WebSession
+	// RelayConns, set only while web_relay is on, lists the open relay
+	// connections.
+	RelayConns func() []remoteschema.RelayConn
 	// WebLogin, set only while web is on, mints a one-time web sign-in link
 	// for principal carrying grants, the listed key's read grants; nil is web
 	// off for the door's web-login.
@@ -240,6 +244,11 @@ func (h Handler) status(w http.ResponseWriter, r *http.Request, uid uint32, admi
 	}
 	if h.WebSessions != nil {
 		out.WebSessions = h.WebSessions()
+	}
+	if h.RelayConns != nil {
+		for _, c := range h.RelayConns() {
+			out.RelayConnections = append(out.RelayConnections, remoteproto.RelayConnection{Relay: c.Relay, Fingerprint: c.Fingerprint, Source: c.Source, StartedAt: stamp(c.StartedAt), Channels: c.Channels})
+		}
 	}
 	if w := s.Workspace; w != nil {
 		out.Workspace = &remoteproto.WorkspaceLabels{Key: w.Key, BenchID: w.BenchID, Labels: w.Labels, LabelsBy: w.LabelsBy}

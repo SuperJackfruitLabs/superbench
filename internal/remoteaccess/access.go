@@ -75,9 +75,10 @@ type Access struct {
 	// process's life, so a reload keeps the replay set and the fetched keys.
 	verifier *remoteoidc.Verifier
 	jwks     *remoteoidc.Source
-	web      *webapi.Handler // nil unless web or web_relay is on
-	webOn    bool            // web (the socket relay and its sign-in link) is on
-	relayOn  bool            // web_relay with remote_keys: relay keys reach the door's relay path
+	web      *webapi.Handler     // nil unless web or web_relay is on
+	webOn    bool                // web (the socket relay and its sign-in link) is on
+	relayOn  bool                // web_relay with remote_keys: relay keys reach the door's relay path
+	relay    *remoterelay.Server // the relay path, only with relayOn; Serve gives it the state
 
 	mu        sync.Mutex
 	serving   bool
@@ -122,6 +123,9 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	if s.Web || s.WebRelay {
 		a.webOn, a.relayOn = s.Web, s.WebRelay && s.RemoteKeys
 		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
+		if a.relayOn {
+			a.relay = &remoterelay.Server{Handler: a.web} // never a typed nil Handler
+		}
 	}
 	return a, nil
 }
@@ -258,12 +262,9 @@ func (a *Access) Serve(ctx context.Context) error {
 	if a.keys || a.oidc {
 		cfg.Credential = door{state, a}
 	}
-	if a.relayOn {
-		relay := &remoterelay.Server{Policy: state.Policy.Load, Audit: state}
-		if a.web != nil { // never a typed nil Handler
-			relay.Handler = a.web
-		}
-		cfg.Relay = relay
+	if a.relay != nil {
+		a.relay.Policy, a.relay.Audit = state.Policy.Load, state
+		cfg.Relay = a.relay
 	}
 	if public == nil {
 		return remotessh.Serve(ctx, l, cfg)
@@ -395,6 +396,9 @@ func (a *Access) handler() remoteapi.Handler {
 	h.Reload = readPolicy
 	if a.web != nil {
 		h.WebSessions = a.web.Sessions
+	}
+	if a.relay != nil {
+		h.RelayConns = a.relay.Connections
 	}
 	if a.webOn {
 		h.Web, h.WebLogin = true, a.web.WebLogin

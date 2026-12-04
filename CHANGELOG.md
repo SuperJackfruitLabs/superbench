@@ -6,6 +6,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: an operator could not see relays. `bench workspace remote-policy show` (and the
+  `reload` reply) now lists the relay entries under `relays`, by name and fingerprint in file
+  order, never the key; the reload's log line counts them (`N coordinators, N keys, N relays`).
+  `bench workspace remote-status` lists the open relay connections under `relay_connections`
+  (relay, fingerprint, source, `started_at` and channels opened so far) while `web_relay` is on.
 - New: a host can serve a workspace front. The remote policy's `keys` list takes `{"kind": "relay",
   "name", "public_key"}` entries (ed25519 only, no principal or grants, at most 32), an issuer's
   `web_client_ids` list (the host's own page first; the single `web_client_id` still works) lets

@@ -280,10 +280,15 @@ func TestParsePolicyRequestStrict(t *testing.T) {
 
 func TestPolicyWireNames(t *testing.T) {
 	raw, _ := json.Marshal(PolicySummary{Coordinators: []PolicyCoordinator{{Name: "suite", UID: 990, Ceiling: []string{"board=*"}, MaxGrantHours: 24}},
-		Keys: []PolicyKey{{Name: "alice", Principal: "alice", Fingerprint: "SHA256:a", Grants: []PolicyKeyGrant{{GrantID: testGrant, Mode: "read", Scope: "label:board=a"}}}}})
-	want := `{"keys_enabled":false,"watchers_enabled":false,"oidc_enabled":false,"coordinators":[{"name":"suite","uid":990,"ceiling":["board=*"],"max_grant_hours":24}],"keys":[{"name":"alice","principal":"alice","fingerprint":"SHA256:a","grants":[{"grant_id":"` + testGrant + `","mode":"read","scope":"label:board=a"}]}],"issuers":null}`
+		Keys:   []PolicyKey{{Name: "alice", Principal: "alice", Fingerprint: "SHA256:a", Grants: []PolicyKeyGrant{{GrantID: testGrant, Mode: "read", Scope: "label:board=a"}}}},
+		Relays: []PolicyRelay{{Name: "front", Fingerprint: "SHA256:r"}}})
+	want := `{"keys_enabled":false,"watchers_enabled":false,"oidc_enabled":false,"coordinators":[{"name":"suite","uid":990,"ceiling":["board=*"],"max_grant_hours":24}],"keys":[{"name":"alice","principal":"alice","fingerprint":"SHA256:a","grants":[{"grant_id":"` + testGrant + `","mode":"read","scope":"label:board=a"}]}],"relays":[{"name":"front","fingerprint":"SHA256:r"}],"issuers":null}`
 	if string(raw) != want {
 		t.Errorf("policy summary %s", raw)
+	}
+	raw, _ = json.Marshal(RelayConnection{Relay: "front", Fingerprint: "SHA256:r", Source: "192.0.2.7", StartedAt: "2026-12-03T09:00:00Z", Channels: 3})
+	if want = `{"relay":"front","fingerprint":"SHA256:r","source":"192.0.2.7","started_at":"2026-12-03T09:00:00Z","channels":3}`; string(raw) != want {
+		t.Errorf("relay connection %s", raw)
 	}
 	raw, _ = json.Marshal(IssuerSummary{Name: "acme", Issuer: "https://id.example", Audience: "https://h.example", JWKS: "inline (1 keys)", MaxTokenSeconds: 900,
 		Rules: []RuleSummary{{ID: "0123456789abcdef", Match: map[string]string{"sub": "alice"}, Grants: []PolicyRuleGrant{{Mode: "read", Scope: "label:board=a"}}}}, Status: IssuerStatus{Keys: 1}})

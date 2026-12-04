@@ -499,6 +499,30 @@ func TestStatusListsWebSessions(t *testing.T) {
 	}
 }
 
+// While web_relay is on, status lists the open relay connections as the
+// relay path reports them; with none open, or the path off, there is none.
+func TestStatusListsRelayConnections(t *testing.T) {
+	f := newFixture(t)
+	status, body := f.status(t, "")
+	if status != 200 || strings.Contains(string(body), "relay_connections") {
+		t.Fatal("relay off", status, string(body))
+	}
+	var open []remoteschema.RelayConn
+	f.h.RelayConns = func() []remoteschema.RelayConn { return open }
+	if status, body = f.status(t, ""); status != 200 || strings.Contains(string(body), "relay_connections") {
+		t.Fatal("none open", status, string(body))
+	}
+	started := time.Date(2026, 12, 3, 9, 0, 0, 0, time.FixedZone("x", 3600))
+	open = []remoteschema.RelayConn{{Relay: "front", Fingerprint: "SHA256:abc", Source: "192.0.2.7", StartedAt: started, Channels: 3}}
+	status, body = f.status(t, "")
+	result, err := remoteproto.ParseResponse(body, status, "remote_status")
+	var st remoteproto.Status
+	want := remoteproto.RelayConnection{Relay: "front", Fingerprint: "SHA256:abc", Source: "192.0.2.7", StartedAt: "2026-12-03T08:00:00Z", Channels: 3}
+	if err != nil || remoteproto.Decode(result, &st) != nil || len(st.RelayConnections) != 1 || st.RelayConnections[0] != want {
+		t.Fatal(status, string(body), err)
+	}
+}
+
 func TestStatusShowsWorkspaceLabels(t *testing.T) {
 	f := newFixture(t)
 	status, body := f.status(t, "card")
