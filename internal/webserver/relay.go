@@ -20,6 +20,47 @@ var callTimeout = 10 * time.Second
 // relayPaths are the only routes the relay calls.
 var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": true, "/v2/web/config": true}
 
+// Relayer carries the calls to /v2/web/*: Relay to benchd's socket, or in
+// workspace mode the front's host sessions (an observation may be ErrSignInAgain).
+type Relayer interface {
+	Do(ctx context.Context, method, path, session string, body []byte) (status int, reply []byte, err error)
+	SignIn(ctx context.Context, source netip.Addr, session string, body []byte) (status int, reply []byte, err error)
+}
+
+// ErrSignInAgain: a host needs an ID token the front no longer holds. The
+// session stays and its quiet re-sign-in is due at once.
+var ErrSignInAgain = errors.New("web relay: sign in again")
+
+// ErrSomeSignInAgain: some hosts need a fresh ID token while others were
+// read. Their quiet re-sign-in starts only if one can start now; else the
+// others are shown (Benches' reply lists those hosts unreachable).
+var ErrSomeSignInAgain = fmt.Errorf("%w: some hosts", ErrSignInAgain)
+
+// Front is workspace mode's view across hosts (webfront's Sessions): the
+// host names of its config, and the reads that span them. Its errors are
+// ErrSignInAgain or ErrSomeSignInAgain (or the request's end); a host it
+// cannot read is skipped or listed unreachable.
+type Front interface {
+	Relayer
+	// Known reports whether name is one of the workspace's hosts.
+	Known(name string) bool
+	// Find is the first host, in config order, whose inventory for the
+	// session holds key, or "".
+	Find(ctx context.Context, session, key string) (string, error)
+	// Benches is the merged inventory of every host for the session.
+	Benches(ctx context.Context, session string) ([]byte, error)
+}
+
+type hostKey struct{}
+
+// WithHost names the workspace host a relayed call is for; Relay ignores it.
+func WithHost(ctx context.Context, host string) context.Context {
+	return context.WithValue(ctx, hostKey{}, host)
+}
+
+// HostOf is the host WithHost named, or "".
+func HostOf(ctx context.Context) string { h, _ := ctx.Value(hostKey{}).(string); return h }
+
 // Relay calls benchd's /v2/web/* routes over its Unix socket. A request
 // carries only what the relay sets: the session handle, the JSON body and,
 // on sign-in, the viewer's source address. No browser header or cookie is

@@ -2,6 +2,7 @@
 // that bench-web relayed from benchd. Every reply is checked against the
 // observation contract and the request it answers before a page reads it.
 import { parseObservation } from './reader-contract.mjs';
+import { currentHost, hostPrefix } from './route';
 import { session } from './state.svelte';
 
 export class Refused extends Error {
@@ -22,15 +23,17 @@ export type Query = Record<string, string | number | undefined>;
 
 const VERSION = 'superbench.observation.v1';
 
-function url(path: string, query: Query): string {
+// On /h/<host>/... every call is that host's: /api/h/<host>/.... The list and
+// /api/me are the front's own.
+function url(path: string, query: Query, host = path === 'me' ? '' : currentHost()): string {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v !== undefined) q.set(k, String(v));
   const s = q.toString();
-  return `/api/${path}${s ? `?${s}` : ''}`;
+  return `/api${hostPrefix(host)}/${path}${s ? `?${s}` : ''}`;
 }
 
-async function get(path: string, query: Query = {}, page = true): Promise<Response> {
-  const res = await fetch(url(path, query), { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+async function get(path: string, query: Query = {}, page = true, host?: string): Promise<Response> {
+  const res = await fetch(url(path, query, host), { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
   if (res.status === 401) {
     const body = await res.json().catch(() => ({}));
     const to = typeof body.reauth === 'string' && body.reauth.startsWith('/signin') ? body.reauth : '/signin';
@@ -52,8 +55,8 @@ async function get(path: string, query: Query = {}, page = true): Promise<Respon
  * sends besides the bench ID), so the reply is held to it. A 404 is the
  * no-access page, unless `page` is false (host totals: absent for most).
  */
-export async function observe<T>(path: string, request: Record<string, unknown>, query: Query = {}, page = true): Promise<Observed<T>> {
-  const res = await get(path, query, page);
+export async function observe<T>(path: string, request: Record<string, unknown>, query: Query = {}, page = true, host?: string): Promise<Observed<T>> {
+  const res = await get(path, query, page, host);
   if (res.status === 502) throw new Refused('unavailable');
   const text = await res.text();
   let value;
@@ -71,6 +74,39 @@ export async function whoami(): Promise<string> {
   const res = await get('me');
   const body = await res.json().catch(() => ({}));
   return typeof body.principal === 'string' ? body.principal : '';
+}
+
+/** The workspace front's merged list: rows from the hosts that answered, and the hosts that did not. */
+export interface Merged { benches: { host: string; bench: InventoryItem }[]; unreachable: string[]; observed_at?: string }
+
+const isRow = (r: unknown): r is { host: string; bench: InventoryItem } => {
+  const row = r as { host?: unknown; bench?: { key?: unknown } } | null;
+  return !!row && typeof row.host === 'string' && typeof row.bench === 'object' && row.bench !== null && typeof row.bench.key === 'string';
+};
+
+/**
+ * The first read of the bench list. A workspace front answers with its merged
+ * list (not an observation envelope); a standalone front with plan 2's first
+ * inventory page, which comes back as null so the caller reads every page.
+ */
+export async function merged(): Promise<Merged | null> {
+  if (session.standalone) return null;
+  const res = await get('benches');
+  if (res.status === 502) throw new Refused('unavailable');
+  const body = await res.json().catch(() => null);
+  const object = body !== null && typeof body === 'object';
+  // Standalone only when the reply positively is an observation envelope; anything else
+  // off the merged shape (a 500, a proxy's page) is unavailable and leaves the mode alone.
+  if (res.ok && object && 'version' in body) {
+    session.standalone = true;
+    return null;
+  }
+  if (!res.ok || !object || !Array.isArray(body.benches) || !Array.isArray(body.unreachable)) throw new Refused('unavailable');
+  return {
+    benches: body.benches.filter(isRow),
+    unreachable: body.unreachable.filter((x: unknown): x is string => typeof x === 'string'),
+    observed_at: typeof body.observed_at === 'string' ? body.observed_at : undefined,
+  };
 }
 
 /** Every page of the viewer's bench list (at most 20). */

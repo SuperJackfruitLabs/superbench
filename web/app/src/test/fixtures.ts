@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { flushSync, mount, unmount, type Component } from 'svelte';
 import { afterEach, vi } from 'vitest';
+import { session } from '../lib/state.svelte';
 
 export const BENCH = '0123456789abcdef0123456789abcdef';
 export const SNAP = 'a'.repeat(64);
@@ -50,6 +51,7 @@ export function serve(routes: Routes) {
 
 const mounted: Record<string, unknown>[] = [];
 afterEach(() => {
+  Object.assign(session, { hosts: null, picked: '', standalone: false, noTotals: [] });
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   vi.unstubAllGlobals();

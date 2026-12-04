@@ -164,13 +164,15 @@ func TestArchitecture(t *testing.T) {
 				"internal/websession":              {"internal/remotegrant"},                                             // Web sessions and one-time key login codes, in memory.
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
-				"cmd/bench-web":                    {"internal/activation", "internal/webserver"},
+				"cmd/bench-web":                    {"internal/activation", "internal/webfront", "internal/webserver"},
+				"internal/webfront":                {"internal/activation", "internal/webdoor", "internal/webproto", "internal/webserver"}, // A workspace front: config, host sessions, routing.
 				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webui"},
 				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.
 				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.
 				"internal/webui":                   {},                       // The built page app, embedded; no code.
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
+				"internal/webdoor":                 {"internal/webproto"},    // A workspace front's pinned SSH client to the hosts' relay doors; x/crypto/ssh below.
 				"internal/webapi":                  {"internal/bench", "internal/benchstate", "internal/remoteca", "internal/remotegrant", "internal/remotelimit", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotessh", "internal/remotestate", "internal/webproto", "internal/webread", "internal/websession"},
 				"internal/webread":                 {"internal/bench", "internal/benchhistory", "internal/benchstate", "internal/history", "internal/model", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remotessh", "internal/remotestate", "internal/statestore", "internal/webproto"},
 				"internal/remoteapi":               {"internal/bench", "internal/remoteca", "internal/remotegrant", "internal/remoteoidc", "internal/remotepolicy", "internal/remoteproto", "internal/remoteschema", "internal/remotestate"},
@@ -194,8 +196,9 @@ func TestArchitecture(t *testing.T) {
 			if p == "modernc.org/sqlite" && (rel == "internal/statestore" && filepath.Base(path) == "sqlite.go" || rel == "internal/operationreceipts" && filepath.Base(path) == "receipts.go" || rel == "internal/quotaoperationjournal" && filepath.Base(path) == "store.go") {
 				allowed = true
 			}
-			// x/crypto/ssh: the CA, the door and the door's relay path only.
-			if p == "golang.org/x/crypto/ssh" && (rel == "internal/remoteca" || rel == "internal/remotessh" || rel == "internal/remoterelay") {
+			// x/crypto/ssh: the CA, the door, the door's relay path and the
+			// front's client to it only.
+			if p == "golang.org/x/crypto/ssh" && (rel == "internal/remoteca" || rel == "internal/remotessh" || rel == "internal/remoterelay" || rel == "internal/webdoor") {
 				allowed = true
 			}
 			// bench-web's own certificate (TLS-ALPN-01): only internal/webreach.

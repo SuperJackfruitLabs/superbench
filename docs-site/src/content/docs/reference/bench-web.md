@@ -136,3 +136,92 @@ The installer creates no certificates; bring your own. `bench-web` reads both fi
   unit hides the first three and gives `bench-web` its own `/tmp` and `/var/tmp`, so files there
   are never found. A key in a directory only root can enter, such as a certificate tool's private store,
   is copied out with the right owner and mode, not linked.
+
+## Workspace mode
+
+A workspace front serves the benches of several hosts behind one sign-in. It is chosen by the
+presence of `/etc/superbench-web/workspace.json`. Without that file `bench-web` runs as described
+above. With it, `bench-web` does not read the activation file's `web*` keys and never dials
+`benchd`'s socket; it still refuses to run as root or as the `superbench` user.
+
+The file must be a regular file (never a symlink) owned by `root`, group `superbench-web`, mode
+exactly 0640. It is strict JSON: unknown fields, keys not spelled exactly as below (they are all
+lower case), duplicate keys, `null` and trailing data are refused. A config error is printed as `bench-web: workspace config: <reason>` and `bench-web`
+exits 1; nothing is served.
+
+```json
+{
+  "workspace": "acme",
+  "public_url": "https://bench.example.com",
+  "listen": "[::1]:8080",
+  "issuer": {
+    "name": "main",
+    "issuer": "https://id.example.com",
+    "client_id": "bench-web",
+    "authorization_endpoint": "https://id.example.com/authorize",
+    "token_endpoint": "https://id.example.com/token"
+  },
+  "relay_key": "/etc/superbench-web/relay_key",
+  "hosts": [
+    {"name": "alpha", "door": "[fd7a:115c::1]:2222", "host_key": "SHA256:<43 characters>"}
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `workspace` | The workspace's name: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter. It is the name the front's relay key is known by on each host. |
+| `public_url` | The address browsers use, exactly as `web_public_url`: `https://<hostname>` or `https://<hostname>:<port>`, a lower-case DNS name with no path, query or fragment. |
+| `listen` | The `ip:port` the front binds: a loopback address with a nonzero port. It serves plain HTTP behind a tunnel or proxy, and proxy mode is always on. |
+| `issuer` | The one OpenID provider viewers sign in with: `name` (1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter, as on the hosts), `issuer`, `authorization_endpoint` and `token_endpoint` (`https` URLs without credentials or fragment) and `client_id`. |
+| `relay_key` | An absolute path to an unencrypted ed25519 private key, mode exactly 0600 and owned by the user running `bench-web`. The front's keypair for the hosts' relay doors; never logged. |
+| `hosts` | 1 to 64 hosts, each with a unique `name` (1 to 40 characters of `a-z`, `0-9` and `-`), the host's relay `door` (`ip:port`), its pinned `host_key` (`SHA256:` and 43 base64 characters, as `ssh-keygen -lf` prints) and an optional `issuer_name`, the name the host knows the issuer by, with the same rule as `issuer.name` (default `issuer.name`). |
+
+Host keys are pinned: a host presenting any other key is refused before the front sends it a
+request or a token, and the key is never trusted on first use.
+
+On start a workspace front prints `bench-web: workspace <name>: <n> hosts` and
+`bench-web: serving on <listen>`. It binds `listen` only, serves plain HTTP there and always takes
+the viewer's address from the proxy's `X-Forwarded-For`, as in proxy mode above.
+When it stops (`SIGTERM` or `SIGINT`) it ends every viewer's sessions on the hosts, all at once and
+for 3 s at most; a session a host did not end in time ends there on its own when idle.
+
+### Pages across hosts
+
+A viewer signs in once, with the workspace issuer; key links (`bench web-login`) stay per host, so
+a front has no `/key-login` (404) and its sign-in page gives no hint of one. Each host still
+verifies the viewer's ID token and applies its own grants: the front opens the viewer's session on
+a host the first time a page needs that host.
+
+| Path | What it serves |
+| --- | --- |
+| `/` | The bench list of every host, merged. |
+| `/h/<host>/k/<key>/…` | A bench page on that host, with a standalone host's tabs (`/changes`, `/timeline`, `/files/…`, `/logs/…`, `/terminal`). |
+| `/k/<key>/…` | Searches the hosts in config order and redirects (302) to the same page under `/h/<host>/` on the first host where the viewer sees that key. Otherwise it is the no-access page, the same whether no host has the key or none lets the viewer see it. |
+| `/api/benches` | Every host's bench list for the viewer, read in full (at most 20 pages of 100 per host): `{"benches": [{"host": "<host>", "bench": {…}}], "unreachable": ["<host>"], "observed_at": "…"}`. Rows are in config order, then in each host's own order; `bench` is the host's inventory item as it sent it. |
+| `/api/h/<host>/…` | The same reads as a standalone host's `/api/…` (`benches`, `host`, `k/<key>/…`), answered by that host. |
+
+A host name that is not in the config gets the no-access page (or a 404 `not_found` reply under
+`/api/`), and the front opens no connection for it. Host totals (`/api/h/<host>/host`) come from
+each host and appear only to viewers with that host's `host` grant. A bench read without a host,
+such as `/api/k/<key>/now` or `/api/host`, is `not_found`.
+
+The list and `/k/<key>` read every host for the viewer. A viewer's concurrent lists and searches
+share one such read, and the front runs at most 8 at once across all viewers; the others wait their
+turn, so no viewer can fill the hosts' doors for the rest.
+
+### Unreachable hosts
+
+A host whose door cannot be reached, whose key does not match its pin, or that refuses the viewer's
+session or answers off the contract is listed in `unreachable`; the other hosts' benches show as
+usual and nothing else about that host is shown. The list and `/k/<key>` read all hosts at once, so
+however many hosts are unreachable they wait for one timeout (connect 5 s, request 10 s), besides
+any wait for their turn. Sign-in is different: it tries the hosts in config order until one accepts
+the viewer's token, so each unreachable host before that one costs up to one timeout. A host that
+just failed is not dialled again for 5 s, doubling to 60 s while it keeps failing. A host that comes back after the viewer's
+ID token was already sent to it needs a fresh token. When a quiet re-sign-in with the issuer can
+start (at most one every 12 minutes), the next page load does one and the host opens again; until
+then that host is listed in `unreachable`, `/k/<key>` skips it and the other hosts show as usual.
+Only that host's own pages (`/h/<host>/…`) ask the viewer to sign in again, and the list does only
+when no other host could be read. A token handed to a host is never lost to a reload:
+the call that carries it runs to its end even when the browser leaves.

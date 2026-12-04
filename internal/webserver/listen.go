@@ -46,17 +46,34 @@ func listen(s activation.Switches, acmeCache string) (net.Listener, *tls.Config,
 		}
 		cfg = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
 	}
-	// One address, one family: a mapped IPv4 address binds as IPv4.
-	addr := netip.AddrPortFrom(s.WebAddress.Addr().Unmap(), s.WebAddress.Port())
-	network := "tcp4"
-	if addr.Addr().Is6() {
-		network = "tcp6"
-	}
-	ln, err := bind(network, addr.String())
+	ln, err := bindAddr(s.WebAddress)
 	if err != nil {
 		return nil, nil, fmt.Errorf("web_address: %w", err)
 	}
 	return ln, cfg, nil
+}
+
+// bindAddr binds one address, one family: a mapped IPv4 address binds as IPv4.
+func bindAddr(a netip.AddrPort) (net.Listener, error) {
+	addr := netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	network := "tcp4"
+	if addr.Addr().Is6() {
+		network = "tcp6"
+	}
+	return bind(network, addr.String())
+}
+
+// bindLoopback is a workspace front's listener: plain HTTP on loopback
+// only, behind its tunnel or proxy (the workspace config's listen).
+func bindLoopback(a netip.AddrPort) (net.Listener, error) {
+	if !a.IsValid() || !a.Addr().Unmap().IsLoopback() {
+		return nil, errors.New("workspace listen must be a loopback ip:port")
+	}
+	ln, err := bindAddr(a)
+	if err != nil {
+		return nil, fmt.Errorf("workspace listen: %w", err)
+	}
+	return ln, nil
 }
 
 // ServiceUser is benchd's account, which bench-web must never run as.

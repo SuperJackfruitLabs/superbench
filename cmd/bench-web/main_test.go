@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io/fs"
+	"net"
 	"net/netip"
 	"os/user"
 	"strings"
 	"testing"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webfront"
 )
 
 func noService(name string) (*user.User, error) { return nil, user.UnknownUserError(name) }
@@ -58,5 +61,58 @@ func TestStartRefusals(t *testing.T) {
 		if code := run(tc.args, tc.e); code != tc.code || !strings.Contains(stderr.String(), tc.want) {
 			t.Errorf("%s: exit %d, %q; want %d with %q", tc.name, code, stderr.String(), tc.code, tc.want)
 		}
+	}
+}
+
+func TestWorkspaceMode(t *testing.T) {
+	bad := func() (webfront.Config, error) {
+		return webfront.Config{}, errors.New("workspace config: public_url must be https://<hostname>")
+	}
+	var stderr bytes.Buffer
+	// A config error refuses to start with its message, and the activation
+	// file is never read.
+	e := env{uid: 1000, euid: 1000, lookup: noService, workspace: bad, stderr: &stderr,
+		load: func() (activation.Switches, error) {
+			t.Fatal("activation read in workspace mode")
+			return activation.Switches{}, nil
+		}}
+	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "bench-web: workspace config: public_url must be https://<hostname>") {
+		t.Fatalf("bad config: exit %d, %q", code, stderr.String())
+	}
+	// A valid config is served in workspace mode, not standalone: it binds
+	// its loopback listen address (here one already taken, so the start
+	// fails at the bind and the test ends).
+	taken, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	stderr.Reset()
+	e.workspace = func() (webfront.Config, error) {
+		return webfront.Config{Workspace: "acme", PublicURL: "https://bench.example.com", Listen: netip.MustParseAddrPort(taken.Addr().String())}, nil
+	}
+	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "bench-web: workspace listen: ") {
+		t.Fatalf("good config: exit %d, %q", code, stderr.String())
+	}
+	// Workspace mode never binds off loopback.
+	stderr.Reset()
+	e.workspace = func() (webfront.Config, error) {
+		return webfront.Config{Workspace: "acme", Listen: netip.MustParseAddrPort("192.0.2.1:8080")}, nil
+	}
+	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "workspace listen must be a loopback ip:port") {
+		t.Fatalf("off loopback: exit %d, %q", code, stderr.String())
+	}
+	// A missing file is standalone, as today.
+	stderr.Reset()
+	e.workspace = func() (webfront.Config, error) { return webfront.Config{}, fs.ErrNotExist }
+	e.load = loaded(activation.Switches{}, nil)
+	if code := run([]string{"bench-web"}, e); code != 0 || !strings.Contains(stderr.String(), "web is off") {
+		t.Fatalf("missing config: exit %d, %q", code, stderr.String())
+	}
+	// A root or service-user start is still refused in workspace mode.
+	stderr.Reset()
+	e.uid, e.euid = 0, 0
+	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "root") {
+		t.Fatalf("root: exit %d, %q", code, stderr.String())
 	}
 }

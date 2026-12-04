@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"os/user"
@@ -18,11 +19,12 @@ import (
 	"syscall"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webfront"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
 )
 
 func main() {
-	os.Exit(run(os.Args, env{uid: os.Getuid(), euid: os.Geteuid(), lookup: user.Lookup, load: activation.Load, stderr: os.Stderr}))
+	os.Exit(run(os.Args, env{uid: os.Getuid(), euid: os.Geteuid(), lookup: user.Lookup, load: activation.Load, workspace: webfront.Load, stderr: os.Stderr}))
 }
 
 // env is what run reads from the process, replaceable in tests.
@@ -30,6 +32,7 @@ type env struct {
 	uid, euid int
 	lookup    func(string) (*user.User, error)
 	load      func() (activation.Switches, error)
+	workspace func() (webfront.Config, error) // nil or fs.ErrNotExist: standalone
 	stderr    io.Writer
 }
 
@@ -52,6 +55,18 @@ func run(args []string, e env) int {
 		fmt.Fprintln(e.stderr, err)
 		return 1
 	}
+	// A workspace config file selects workspace mode: the activation file's
+	// web keys are not read and the local socket is never dialled.
+	if e.workspace != nil {
+		cfg, err := e.workspace()
+		if err == nil {
+			return serveWorkspace(cfg, e)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintln(e.stderr, "bench-web:", err)
+			return 1
+		}
+	}
 	// Activation comes only from the fixed root-owned file, as for benchd.
 	switches, err := e.load()
 	if err != nil {
@@ -63,6 +78,29 @@ func run(args []string, e env) int {
 		fmt.Fprintln(e.stderr, "bench-web: web is off")
 		return 0
 	}
+	return serve(s, err, e)
+}
+
+// serveWorkspace serves workspace mode: plain HTTP on the config's loopback
+// listen address in proxy mode, every host reached through its door. On
+// stopping it ends the viewers' host sessions, within webfront.EndWithin.
+func serveWorkspace(cfg webfront.Config, e env) int {
+	wc := cfg.Server()
+	s, err := webserver.New(wc)
+	if err == nil {
+		fmt.Fprintf(e.stderr, "bench-web: workspace %s: %d hosts\n", cfg.Workspace, len(cfg.Hosts))
+	}
+	code := serve(s, err, e)
+	if front, ok := wc.Relay.(*webfront.Sessions); ok && err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), webfront.EndWithin)
+		front.EndAll(ctx)
+		cancel()
+	}
+	return code
+}
+
+// serve answers until SIGINT or SIGTERM; err is New's.
+func serve(s *webserver.Server, err error, e env) int {
 	if err != nil {
 		fmt.Fprintln(e.stderr, "bench-web:", err)
 		return 1

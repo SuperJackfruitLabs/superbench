@@ -205,6 +205,16 @@ func (t *signins) put(v viewer, now time.Time) {
 	t.viewers[v.handle] = v
 }
 
+// lapse makes handle's quiet re-sign-in due now.
+func (t *signins) lapse(handle string, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if v, ok := t.viewers[handle]; ok {
+		v.grantsUntil = now
+		t.viewers[handle] = v
+	}
+}
+
 func (t *signins) forget(handle string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -239,6 +249,15 @@ func (t *signins) quiet(handle string, now time.Time, claim bool) (string, bool)
 	return v.issuer, true
 }
 
+// quietFree reports whether a quiet re-sign-in could start for handle now
+// that one is due: none was tried in the last quietEvery.
+func (t *signins) quietFree(handle string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v, ok := t.viewers[handle]
+	return ok && v.method == "oidc" && (v.quietAt.IsZero() || now.Sub(v.quietAt) >= quietEvery)
+}
+
 // handle is the request's __Host-sb_session handle, if it has the handle's shape.
 func handle(r *http.Request) string {
 	c, err := r.Cookie(sessionCookie)
@@ -260,7 +279,7 @@ func setCookie(w http.ResponseWriter, name, value string, maxAge int, same http.
 func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api := strings.HasPrefix(r.URL.Path, "/api/")
-		back := returnFor(r)
+		back := s.returnFor(r)
 		now := s.now()
 		h := handle(r)
 		v, ok := s.signins.get(h, now)
@@ -292,14 +311,19 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request, api bool, back s
 
 var benchKey = regexp.MustCompile(`^/api/k/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/|$)`)
 
+var hostBenchKey = regexp.MustCompile(`^/api/h/([a-z0-9-]{1,40})/k/([A-Za-z0-9][A-Za-z0-9_-]{0,79})(?:/|$)`)
+
 // returnFor is where a sign-in started from r comes back to: the page
 // itself, or for an /api/ call the bench page it serves (else the list).
-func returnFor(r *http.Request) string {
+func (s *Server) returnFor(r *http.Request) string {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		return safeReturn(r.URL.RequestURI())
 	}
 	if m := benchKey.FindStringSubmatch(r.URL.Path); m != nil {
 		return "/k/" + m[1]
+	}
+	if m := hostBenchKey.FindStringSubmatch(r.URL.Path); m != nil && s.front != nil {
+		return "/h/" + m[1] + "/k/" + m[2]
 	}
 	return "/"
 }
