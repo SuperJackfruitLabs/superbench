@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.10 — 2026-12-04
+
 - Docs: "Run a workspace front" walks through setting up a front, adding a host, the order to
   roll it out in and what a front can and cannot do, including that the issuer's ID tokens must
   live no longer than each host's `max_token_seconds`.
@@ -72,10 +74,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   the path that opened it, the socket relay or a named workspace front). Activated hosts must run
   `bench migrate` as the service account, with the unit stopped, before the first start after
   upgrading; an activated benchd never migrates and refuses schema 33. The steps, in order, are in
-  `docs/pilot-installation.md` under "From v0.0.9". The same guide gives the downgrade under
-  "Rollback across schemas 35 and 34": the SQL drops the web session opener column and the relay connection table, then the web
-  session table and the watch-scope column, and loses only those audit rows. Before going back to v0.0.9 remove the web
-  settings it refuses (also in that guide).
+  `docs/pilot-installation.md` under "From v0.0.9": stop the unit, back up the state, install
+  (`install.py --upgrade`), `bench migrate`, start. The same guide gives the downgrade under
+  "Rollback across schemas 35 and 34": the SQL drops the web session opener column and the relay
+  connection table, then the web session table and the watch-scope column, and loses only those
+  audit rows. Before going back to v0.0.9 remove the web settings it refuses (also in that guide).
 
 ## v0.0.9 — 2026-12-03
 
