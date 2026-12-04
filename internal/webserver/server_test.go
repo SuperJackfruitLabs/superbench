@@ -160,6 +160,10 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 		{"GET", "/signin", 503, "no-store"}, // benchd unreachable
 		{"GET", "/key-login", 200, "no-store"},
 		{"GET", "/nowhere", 404, "no-store"},
+		{"GET", "/healthz", 200, "no-store"}, // no session needed, benchd unreachable
+		{"HEAD", "/healthz", 200, "no-store"},
+		{"POST", "/healthz", 405, "no-store"},
+		{"GET", "/healthz/", 404, "no-store"},
 		{"GET", "/assets/index-AbCd12_-.js", 200, immutable},
 		{"HEAD", "/assets/index-AbCd12_-.js", 200, immutable},
 		{"GET", "/assets/missing-AbCd12_-.js", 404, "no-store"},
@@ -179,6 +183,9 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 			t.Errorf("%s: status %d, want %d", what, resp.StatusCode, tc.status)
 		}
 		checkHeaders(t, what, resp.Header, tc.cache)
+		if tc.path == "/healthz" && tc.method == "GET" && (string(body) != "ok\n" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain")) {
+			t.Errorf("%s: %q %q", what, body, resp.Header.Get("Content-Type"))
+		}
 		if tc.status == 200 && tc.method == "GET" && strings.HasPrefix(tc.path, "/assets/") && (string(body) != "console.log(1)" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript")) {
 			t.Errorf("%s: %q %q", what, body, resp.Header.Get("Content-Type"))
 		}

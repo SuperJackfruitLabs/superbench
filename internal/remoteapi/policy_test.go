@@ -115,7 +115,7 @@ func TestPolicyShowListsKeysWithoutKeyLines(t *testing.T) {
 		Keys: []remoteproto.PolicyKey{
 			{Name: "alice", Principal: "alice", Fingerprint: p.Keys[0].Fingerprint, Grants: []remoteproto.PolicyKeyGrant{{GrantID: gs[0].ID, Mode: "read", Scope: "label:board=a"}}},
 			{Name: "bob", Principal: "bob", Fingerprint: p.Keys[1].Fingerprint, Grants: []remoteproto.PolicyKeyGrant{{GrantID: gs[1].ID, Mode: "read", Scope: "label:board=a"}}},
-		}, Issuers: []remoteproto.IssuerSummary{}}
+		}, Relays: []remoteproto.PolicyRelay{}, Issuers: []remoteproto.IssuerSummary{}}
 	got, _ := json.Marshal(s)
 	if w, _ := json.Marshal(want); string(got) != string(w) {
 		t.Fatalf("summary %s\nwant %s", got, w)
@@ -123,8 +123,44 @@ func TestPolicyShowListsKeysWithoutKeyLines(t *testing.T) {
 
 	f.m.Policy.Store(remotepolicy.Policy{})
 	f.h.Keys = false
-	if s := f.summary(t, "policy_show"); s.KeysEnabled || !s.WatchersEnabled || s.Keys == nil || len(s.Keys) != 0 || s.Coordinators == nil {
+	if s := f.summary(t, "policy_show"); s.KeysEnabled || !s.WatchersEnabled || s.Keys == nil || len(s.Keys) != 0 || s.Relays == nil || len(s.Relays) != 0 || s.Coordinators == nil {
 		t.Fatalf("empty policy %+v", s)
+	}
+}
+
+// Relay entries are shown apart from the keys, in file order, by name and
+// fingerprint, never the key; a reload's log line counts them.
+func TestPolicyShowListsRelaysWithoutKeyLines(t *testing.T) {
+	f := newFixture(t)
+	front, back := ed25519Line(t), ed25519Line(t)
+	p, err := remotepolicy.Parse([]byte(`{"version":"superbench.remote-policy.v1","coordinators":[],"keys":[` +
+		`{"kind":"relay","name":"front-2","public_key":"` + front + `"},` +
+		`{"name":"alice","principal":"alice","public_key":"` + ed25519Line(t) + `","grants":[{"mode":"read","scope":"label:board=a"}]},` +
+		`{"kind":"relay","name":"front-1","public_key":"` + back + `"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyed(t, f, remotepolicy.Policy{})
+	f.h.Reload = func() (remotepolicy.Policy, error) { return p, nil }
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, op := range []string{"policy_reload", "policy_show"} {
+		status, body := f.policy(t, operator, op)
+		for _, line := range []string{front, back} {
+			if bytes.Contains(body, []byte(strings.Fields(line)[1])) {
+				t.Fatal(op, "shows a relay key", string(body))
+			}
+		}
+		var s remoteproto.PolicySummary
+		decoded(t, status, body, op, &s)
+		want := []remoteproto.PolicyRelay{{Name: "front-2", Fingerprint: p.Relays[0].Fingerprint}, {Name: "front-1", Fingerprint: p.Relays[1].Fingerprint}}
+		if !slices.Equal(s.Relays, want) || len(s.Keys) != 1 || s.Keys[0].Name != "alice" {
+			t.Fatalf("%s summary %+v", op, s)
+		}
+	}
+	if !strings.HasSuffix(strings.TrimSpace(logged.String()), "remote policy reloaded: 0 coordinators, 1 keys, 2 relays") {
+		t.Fatalf("log %q", logged.String())
 	}
 }
 
@@ -142,7 +178,7 @@ func TestReloadAppliesNewKeys(t *testing.T) {
 	if len(s.Keys) != 1 || s.Keys[0].Name != "bob" || s.Keys[0].Fingerprint != next.Keys[0].Fingerprint {
 		t.Fatalf("reload summary %+v", s)
 	}
-	if lines := strings.Split(strings.TrimSpace(logged.String()), "\n"); len(lines) != 1 || !strings.HasSuffix(lines[0], "remote policy reloaded: 1 coordinators, 1 keys") {
+	if lines := strings.Split(strings.TrimSpace(logged.String()), "\n"); len(lines) != 1 || !strings.HasSuffix(lines[0], "remote policy reloaded: 1 coordinators, 1 keys, 0 relays") {
 		t.Fatalf("log %q", logged.String())
 	}
 	if c, ok := f.m.Lookup(next.Keys[0].Fingerprint); !ok || c != (remotestate.Caller{Key: "bob", Principal: "bob"}) {

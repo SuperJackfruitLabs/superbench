@@ -287,6 +287,30 @@ func TestRelayConnAudited(t *testing.T) {
 	}
 }
 
+// Connections lists an open connection as its audit row reads now, with the
+// channels opened so far and never the key, and drops it once it closed.
+func TestConnectionsListsOpenRelays(t *testing.T) {
+	k := newKey(t)
+	r := newRig(t, k.relay("front"))
+	r.serve(t)
+	if got := r.relay.Connections(); got == nil || len(got) != 0 {
+		t.Fatal("before dialing", got)
+	}
+	c := r.dial(t, k, 1)
+	mustAsk(t, c, "one", "front")
+	mustAsk(t, c, "two", "front")
+	got := r.relay.Connections()
+	if len(got) != 1 || got[0].Relay != "front" || got[0].Fingerprint != k.fp || got[0].Source != "127.0.0.1" || got[0].Channels != 2 || got[0].StartedAt.IsZero() || got[0].EndReason != "" {
+		t.Fatalf("open %+v", got)
+	}
+	_ = c.Close()
+	r.audit.waitRow(t, 1, "closed")
+	r.waitLen(t, 0)
+	if got := r.relay.Connections(); len(got) != 0 {
+		t.Fatal("after close", got)
+	}
+}
+
 // Review Focus 3: a request the framing refuses (undecodable, another path,
 // a method the path does not serve, a bad header value, a header outside the
 // allow-list, a body over webproto.MaxBody) is answered 400 and never reaches

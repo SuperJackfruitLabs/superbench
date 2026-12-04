@@ -396,8 +396,8 @@ bench workspace remote-policy --socket /run/superbench/benchd.sock reload
 
 Both are for an operator on the socket (never a uid the file names as a coordinator) and answer
 `policy_off` only while `remote_watchers`, `remote_keys` and `remote_oidc` are all off. `show` prints the switches, the
-coordinators and each key by name, principal and fingerprint (never the key itself) with its grants
-and their IDs. `reload` re-reads the file under the same checks as at start and, if it is refused,
+coordinators, each key by name, principal and fingerprint (never the key itself) with its grants
+and their IDs, and under `relays` each relay entry by name and fingerprint, in file order. `reload` re-reads the file under the same checks as at start and, if it is refused,
 keeps the policy that is running and says why. Key-list grants are not in `remote-grant list` and
 cannot be removed over the socket: the file owns them.
 
@@ -652,6 +652,7 @@ reach a host through the host's socket: it holds one ed25519 key, the host lists
 **relay**, and the front opens long-lived SSH connections to the host's fleet listener. A relay
 carries web requests only; it is not a person, holds no grant and cannot ask for a certificate.
 It stays off until the host turns on `web_relay` and lists the relay in the remote policy.
+To set one up, see [Run a workspace front](/concepts/workspace-front/).
 
 ### The relay entry
 
@@ -673,7 +674,8 @@ A relay is an entry of the `keys` array with `"kind": "relay"`:
   to 32 characters, unique among relays. The key must be `ssh-ed25519`, and may appear once in the
   whole list, as a relay or as an operator key.
 - At most 32 relays, counted apart from the 128 ordinary keys.
-- Relays are not in the `remote-policy show` readout. Read the file to see them.
+- `remote-policy show` lists them under `relays` (`name` and `fingerprint`, never the key), apart
+  from `keys`; the reload's log line counts them (`N coordinators, N keys, N relays`).
 - A refused file keeps the policy that is running, as for any other entry. A `benchd` that predates
   relays refuses a file holding a relay entry, so upgrade the host before adding one.
 
@@ -751,7 +753,9 @@ fingerprint, the source address, start and end, the channels it opened and the e
 rows are pruned at the same 10,000-row bound as the other audit tables. Each web session row
 (`remote_web_sessions`) records its opener in `via`: `socket` or `relay:<name>`. While `web` or
 `web_relay` is on, `bench workspace remote-status` lists the open web sessions under
-`web_sessions`, each with its `via`; the feature `web` appears only while `web` is on.
+`web_sessions`, each with its `via`; the feature `web` appears only while `web` is on. While
+`web_relay` is on it also lists the open relay connections under `relay_connections`, each with
+`relay`, `fingerprint`, `source`, `started_at` and the `channels` opened so far.
 
 ## Public listener
 

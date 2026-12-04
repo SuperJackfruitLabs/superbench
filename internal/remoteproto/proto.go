@@ -165,6 +165,19 @@ type Status struct {
 	Workspace *WorkspaceLabels `json:"workspace,omitempty"`
 	// WebSessions lists the open web sessions while web or web_relay is on.
 	WebSessions []WebSession `json:"web_sessions,omitempty"`
+	// RelayConnections lists the open relay connections while web_relay is on.
+	RelayConnections []RelayConnection `json:"relay_connections,omitempty"`
+}
+
+// RelayConnection is one open relay connection: the relay's name, its key's
+// fingerprint, the source address, when it started and the channels it has
+// opened so far. Never the key or a channel's content.
+type RelayConnection struct {
+	Relay       string `json:"relay"`
+	Fingerprint string `json:"fingerprint"`
+	Source      string `json:"source"`
+	StartedAt   string `json:"started_at"`
+	Channels    int64  `json:"channels"`
 }
 
 // WebSession is one open web session: who, how they signed in (oidc or key),
@@ -330,6 +343,7 @@ type PolicySummary struct {
 	OIDCEnabled     bool                `json:"oidc_enabled"`
 	Coordinators    []PolicyCoordinator `json:"coordinators"`
 	Keys            []PolicyKey         `json:"keys"`
+	Relays          []PolicyRelay       `json:"relays"`
 	Issuers         []IssuerSummary     `json:"issuers"`
 }
 
@@ -378,6 +392,13 @@ type PolicyKey struct {
 	Principal   string           `json:"principal"`
 	Fingerprint string           `json:"fingerprint"`
 	Grants      []PolicyKeyGrant `json:"grants"`
+}
+
+// PolicyRelay is one relay entry of the key list, in file order: its name and
+// its key's fingerprint, never the key.
+type PolicyRelay struct {
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 type PolicyKeyGrant struct {

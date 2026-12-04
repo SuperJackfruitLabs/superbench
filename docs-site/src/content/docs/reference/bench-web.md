@@ -73,6 +73,12 @@ exits non-zero with the activation message, binding nothing. Each refusal names 
 example `web_public_url must be https://<hostname>`, `web_acme requires web_public_url`,
 `web_acme forbids web_tls_cert and web_tls_key` or `web_acme requires web_address on port 443`.
 
+## Health
+
+`GET /healthz` (or `HEAD`) answers `200` with `ok` while `bench-web` serves, in either mode. It
+needs no session and says nothing about `benchd`, the hosts or the issuer, so a probe in front of the
+listener learns only that the process is up. Any other method is `405`.
+
 ## Reaching it
 
 `bench-web` can be reached three ways. Each has `bench-web` send

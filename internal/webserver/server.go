@@ -109,6 +109,8 @@ func (s *Server) Handler() http.Handler {
 	return secure(strings.HasPrefix(s.origin(), "https://"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
+		case p == "/healthz":
+			healthz(w, r)
 		case strings.HasPrefix(p, "/assets/"):
 			s.asset(w, r)
 		case p == "/signin":
@@ -161,6 +163,15 @@ func (s *Server) Serve(ctx context.Context) error {
 		return served
 	}
 	return err
+}
+
+// healthz is GET /healthz: 200 "ok" while the process serves. It needs no
+// session and says nothing about hosts, benchd or the issuer, so a probe in
+// front of the listener learns only that bench-web is up.
+func healthz(w http.ResponseWriter, r *http.Request) {
+	if allow(w, r, http.MethodGet, http.MethodHead) {
+		plain(w, http.StatusOK, "ok\n")
+	}
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) { plain(w, http.StatusNotFound, "not found\n") }

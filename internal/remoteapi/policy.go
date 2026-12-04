@@ -84,16 +84,17 @@ func (h Handler) policy(w http.ResponseWriter, r *http.Request, uid uint32, admi
 		if h.Reloaded != nil {
 			h.Reloaded(p)
 		}
-		log.Printf("remote policy reloaded: %d coordinators, %d keys", len(p.Coordinators), len(p.Keys))
+		log.Printf("remote policy reloaded: %d coordinators, %d keys, %d relays", len(p.Coordinators), len(p.Keys), len(p.Relays))
 	}
 	reply(w, op, 200, h.summary(p), "", "")
 }
 
 // summary is p as policy_show shows it: keys by fingerprint, each grant with
-// the ID KeyListGrants gives it, which is the ID its certificates name.
+// the ID KeyListGrants gives it, which is the ID its certificates name, and
+// relays by name and fingerprint.
 func (h Handler) summary(p remotepolicy.Policy) remoteproto.PolicySummary {
 	out := remoteproto.PolicySummary{KeysEnabled: h.Keys, WatchersEnabled: h.Watchers, OIDCEnabled: h.OIDCOn,
-		Coordinators: []remoteproto.PolicyCoordinator{}, Keys: []remoteproto.PolicyKey{}, Issuers: h.issuers(p)}
+		Coordinators: []remoteproto.PolicyCoordinator{}, Keys: []remoteproto.PolicyKey{}, Relays: []remoteproto.PolicyRelay{}, Issuers: h.issuers(p)}
 	for _, c := range p.Coordinators {
 		pc := remoteproto.PolicyCoordinator{Name: c.Name, UID: c.UID, Ceiling: []string{}, MaxGrantHours: c.MaxGrantHours}
 		for _, s := range c.Ceiling {
@@ -110,6 +111,9 @@ func (h Handler) summary(p remotepolicy.Policy) remoteproto.PolicySummary {
 			gs = gs[1:]
 		}
 		out.Keys = append(out.Keys, pk)
+	}
+	for _, r := range p.Relays {
+		out.Relays = append(out.Relays, remoteproto.PolicyRelay{Name: r.Name, Fingerprint: r.Fingerprint})
 	}
 	return out
 }
