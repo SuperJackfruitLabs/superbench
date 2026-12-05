@@ -2,6 +2,9 @@
 #
 # Build release archives and SHA256SUMS for the six SuperBench commands:
 # bench, benchd, bench-quota, bench-payload, bench-sftp and bench-web, for Linux amd64.
+# Each archive also carries upgrade.sh (deploy/release/upgrade.sh, the deploy's upgrade
+# step) and deploy/linux/ (the installer it runs and the files it installs), so a host
+# upgrades with the code of the version it installs.
 # arm64 waits until the payload helper builds on arm64, which needs a reviewed Dup2
 # replacement with its privileged fixture.
 #
@@ -83,8 +86,19 @@ for arch in amd64; do
       go build -trimpath -ldflags "-s -w -X $PKG.Version=$VERSION" \
       -o "$stage/$arch/$cmd" "./cmd/$cmd"
   done
-  # shellcheck disable=SC2086  # COMMANDS is a fixed word list
-  archive "$stage/$arch" "superbench_linux_${arch}.tar.gz" $COMMANDS
+  # The upgrade script and the installer, at fixed modes so the archive does not
+  # depend on the checkout's umask. Test files stay out.
+  install -m 755 deploy/release/upgrade.sh "$stage/$arch/upgrade.sh"
+  mkdir -p "$stage/$arch/deploy/linux"
+  installer=""
+  for f in deploy/linux/*; do
+    [ -f "$f" ] || continue
+    case "$f" in *_test.py) continue ;; esac
+    install -m 644 "$f" "$stage/$arch/$f"
+    installer="$installer $f"
+  done
+  # shellcheck disable=SC2086  # COMMANDS and installer are word lists without spaces
+  archive "$stage/$arch" "superbench_linux_${arch}.tar.gz" $COMMANDS upgrade.sh $installer
   mv "$stage/$arch/superbench_linux_${arch}.tar.gz" "$out/"
   echo "ok"
 done

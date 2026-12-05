@@ -16,6 +16,7 @@ unformatted=$(gofmt -l cmd internal)
 if [ -n "$unformatted" ]; then printf 'Run gofmt on:\n%s\n' "$unformatted"; exit 1; fi
 # Zero-warning ratchet: any vet diagnostic fails; there is no grandfathered baseline.
 python3 -m unittest discover -s deploy/linux -p '*_test.py'
+python3 -m unittest discover -s deploy/release -p '*_test.py'
 python3 -m unittest discover -s scripts -p '*_test.py'
 go vet ./...
 go test -race ./...
