@@ -6,6 +6,16 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: an operator could not grant a person read access to the whole host. `bench workspace
+  remote-grant add --scope host` was refused as an invalid request although the host scope exists
+  for operators; it is now accepted from an operator and still refused (`forbidden`) from a
+  coordinator. It covers every bench, including ones created later, and the host's totals.
+- Fixed: a workspace front logged nothing when a host's door failed during sign-in (a relay key
+  the host does not list, a host key that does not match its pin, an unreachable host), so the
+  viewer's "Sign-in is not available right now" had no trace. `bench-web` now logs
+  `bench-web: host <name>: <class>` once each time a host's state changes, as it already did for
+  reads.
+
 ## v0.0.10 — 2026-12-04
 
 - Docs: "Run a workspace front" walks through setting up a front, adding a host, the order to
