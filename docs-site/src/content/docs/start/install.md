@@ -31,13 +31,13 @@ two files:
 
 | File | What it is |
 | --- | --- |
-| `superbench_linux_amd64.tar.gz` | `bench`, `benchd`, `bench-quota` and `bench-payload`, the four commands the managed installer needs. Built with CGO off, so every binary is static, and reproducible from the tag. |
+| `superbench_linux_amd64.tar.gz` | The six commands the managed installer needs (`bench`, `benchd`, `bench-quota`, `bench-payload`, `bench-sftp` and `bench-web`), plus `upgrade.sh` and `deploy/linux/` (the installer and the files it installs). Built with CGO off, so every binary is static, and reproducible from the tag. |
 | `SHA256SUMS` | The archive's SHA-256 digest. |
 
 A build-provenance attestation for the archive is published with the release. The archive is for
 Linux amd64 only: there is no macOS, arm64 or Windows build, and no package for any package
-manager. The installer, `deploy/linux/install.py`, is not in the archive; it comes from the
-source at the tag.
+manager. Releases from v0.0.12 on carry the installer, `deploy/linux/install.py`, in the
+archive; for older releases it comes from the source at the tag.
 
 ## Before you start
 

@@ -1,16 +1,26 @@
-"""upgrade.sh against a fake root, with stub systemctl, bench, curl, sudo, sleep and python3.
+"""upgrade.sh against a fake root, with stub systemctl, bench, curl, sudo, sleep, date and python3.
 
 The stubs log what upgrade.sh asks of the host to one file, in order. Their behaviour is
 set per test through STUB_* variables in the environment upgrade.sh passes on:
   STUB_HEALTH        ok (default); fail-new: /healthz fails while the new benchd is
-                     installed; fail-after-stop: /healthz fails once benchd was stopped.
+                     installed; fail-after-stop: /healthz fails once benchd was stopped;
+                     fail: always. /healthz also fails whenever superbench is not active.
   STUB_HOLDS_BEFORE  JSON list of {"key", "holder"}: the holds benchd lists while the old
   STUB_HOLDS_AFTER   build, or the new build, is installed (default: both []).
+  STUB_INACTIVE      set: superbench starts out stopped.
+  STUB_ACTIVE        fail-new: is-active reports superbench inactive while the new benchd
+                     is installed, though it was started.
+  STUB_STOP          fail-second: the second "systemctl stop superbench" fails.
+  STUB_WEB           active: superbench-web is active.
+  STUB_INSTALL       skip-bench: the installer leaves bench alone; corrupt-backup: it saves
+                     a wrong copy of benchd; sigterm: it sends upgrade.sh SIGTERM.
+  STUB_DATE          the UTC timestamp date prints.
 """
 import hashlib
 import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -23,13 +33,36 @@ BIN = ("bench", "benchd", "bench-web")
 LIBEXEC = ("bench-quota", "bench-payload", "bench-sftp")
 NAMES = BIN + LIBEXEC
 STATE_BYTES = b"pre-upgrade state\n"
+ENV_BYTES = b"BENCHD_MAX_ACTIVE=4\n"
 PY = sys.executable
+DATE = shutil.which("date")
 
 STUBS = {
     "systemctl": f"""#!{PY}
 import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
+root, log_path = os.environ["SB_ROOT"], os.environ["STUB_LOG"]
+args = [a for a in sys.argv[1:] if a != "--quiet"]
+lines = open(log_path).read().splitlines()
+with open(log_path, "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
+state = log_path + ".inactive"
+new = b"0.0.2" in open(root + "/usr/local/bin/benchd", "rb").read()
+if args == ["stop", "superbench"]:
+    if os.environ.get("STUB_STOP") == "fail-second" and lines.count("stop superbench") == 1:
+        sys.exit(1)
+    open(state, "w").close()
+elif args == ["start", "superbench"]:
+    if os.path.exists(state):
+        os.unlink(state)
+elif args == ["is-active", "superbench"]:
+    sys.exit(3 if os.path.exists(state) or os.environ.get("STUB_ACTIVE") == "fail-new" and new else 0)
+elif args == ["is-active", "superbench-web"]:
+    sys.exit(0 if os.environ.get("STUB_WEB") == "active" else 3)
+elif args != ["restart", "superbench-web"]:
+    sys.exit("unexpected systemctl call: " + " ".join(args))
+""",
+    "date": f"""#!/bin/sh
+if [ -n "${{STUB_DATE:-}}" ]; then echo "$STUB_DATE"; else exec {DATE} "$@"; fi
 """,
     "sudo": """#!/bin/sh
 if [ "$1" = -u ]; then shift 2; fi
@@ -63,11 +96,12 @@ else:
 """,
     "curl": f"""#!{PY}
 import os, sys
-root = os.environ["SB_ROOT"]
+root, log_path = os.environ["SB_ROOT"], os.environ["STUB_LOG"]
 mode = os.environ.get("STUB_HEALTH", "ok")
 new = b"0.0.2" in open(root + "/usr/local/bin/benchd", "rb").read()
-stopped = "stop superbench" in open(os.environ["STUB_LOG"]).read().splitlines()
-sys.exit(1 if mode == "fail-new" and new or mode == "fail-after-stop" and stopped else 0)
+stopped = "stop superbench" in open(log_path).read().splitlines()
+down = os.path.exists(log_path + ".inactive")
+sys.exit(1 if down or mode == "fail" or mode == "fail-new" and new or mode == "fail-after-stop" and stopped else 0)
 """,
     # python3: the installer is replaced by a fake that does what install.py --upgrade does
     # to the executables; every other python3 call goes to the real interpreter.
@@ -95,11 +129,22 @@ for name, want in incoming.items():
     if digest(os.path.join(bins, name)) != want:
         sys.exit("incoming executable does not match: " + name)
 os.mkdir(backup, 0o700)
+mode = os.environ.get("STUB_INSTALL", "")
 for name in incoming:
     if incoming[name] != previous[name]:
         shutil.copyfile(target(name), os.path.join(backup, name))
+        if mode == "corrupt-backup" and name == "benchd":
+            open(os.path.join(backup, name), "ab").write(b"corrupt")
+        if mode == "skip-bench" and name == "bench":
+            continue
         shutil.copyfile(os.path.join(bins, name), target(name))
         os.chmod(target(name), 0o755)
+# The real installer writes the web relay uid into the operator's env file.
+with open(os.path.join(root, "etc/superbench/benchd.env"), "ab") as env:
+    env.write(b"BENCHD_WEB_RELAY_UID=990\\n")
+if mode == "sigterm":
+    import signal
+    os.kill(os.getppid(), signal.SIGTERM)
 """,
 }
 
@@ -130,6 +175,8 @@ class Upgrade(unittest.TestCase):
         (self.root / "var/lib/superbench/state/bench.db").write_bytes(STATE_BYTES)
         (self.root / "etc/superbench/activation.json").write_text('{"data_root": "/srv/superbench-data"}\n')
         (self.root / "etc/superbench/remote-policy.json").write_text("{}\n")
+        self.env_file = self.root / "etc/superbench" / "benchd.env"
+        self.env_file.write_bytes(ENV_BYTES)
         self.previous = self.executables()
         self.stubs = top / "stubs"
         for name, text in STUBS.items():
@@ -160,13 +207,26 @@ class Upgrade(unittest.TestCase):
         (self.release / "SHA256SUMS").write_text(digest + "  superbench_linux_amd64.tar.gz\n")
         return archive
 
-    def run_upgrade(self, **stub):
+    def install_release(self):
+        """Put the release's executables in place, as a run that died after the install would."""
+        for name, data in self.incoming.items():
+            self.path(name).write_bytes(data)
+
+    def run_upgrade(self, inactive=False, **stub):
+        if inactive:
+            Path(str(self.log) + ".inactive").touch()
         env = dict(os.environ, SB_ROOT=str(self.root), STUB_LOG=str(self.log),
                    PATH=str(self.stubs) + os.pathsep + os.environ["PATH"], **stub)
         result = subprocess.run(["bash", str(SCRIPT), str(self.release)], env=env,
                                 capture_output=True, text=True, timeout=60)
         self.lines = result.stdout.splitlines()
         return result
+
+    def sets(self):
+        return sorted(p.name for p in (self.root / "var/backups").iterdir() if p.is_dir())
+
+    def logs(self):
+        return sorted((self.root / "var/backups").glob("superbench-deploy-*.log"))
 
     def calls(self):
         return self.log.read_text().splitlines()
@@ -179,6 +239,7 @@ class Upgrade(unittest.TestCase):
     def assert_previous_state(self):
         self.assertEqual(self.executables(), self.previous)
         self.assertEqual((self.root / "var/lib/superbench/state/bench.db").read_bytes(), STATE_BYTES)
+        self.assertEqual(self.env_file.read_bytes(), ENV_BYTES)
 
     def test_upgrade_ok(self):
         self.make_release()
@@ -193,7 +254,8 @@ class Upgrade(unittest.TestCase):
         self.assertIn("migrate --state %s/var/lib/superbench/state --data %s/srv/superbench-data"
                       % (self.root, self.root), self.calls())
         self.assertEqual(self.lines[-1], "upgrade: done 0.0.1 -> 0.0.2")
-        backups = sorted(p.name for p in (self.root / "var/backups").iterdir())
+        self.assertNotIn("restart superbench-web", self.calls())
+        backups = self.sets()
         self.assertEqual(len(backups), 1)
         self.assertEqual((self.root / "var/backups" / backups[0] / "bench.db").read_bytes(), STATE_BYTES)
         ts = backups[0][len("superbench-deploy-"):]
@@ -201,6 +263,8 @@ class Upgrade(unittest.TestCase):
                          '{"data_root": "/srv/superbench-data"}\n')
         self.assertEqual((self.root / f"var/lib/superbench-upgrade/deploy-{ts}/benchd").read_bytes(),
                          self.previous["benchd"])
+        log = self.root / "var/backups" / (backups[0] + ".log")
+        self.assertEqual(log.read_text().splitlines()[-1], "upgrade: done 0.0.1 -> 0.0.2")
 
     def test_sums_listing_other_archives_pass(self):
         """The release's SHA256SUMS also lists the arm64 archive, which is not in <dir>."""
@@ -236,9 +300,103 @@ class Upgrade(unittest.TestCase):
         result = self.run_upgrade()
         self.assert_exit(result, 0)
         self.assertNotIn("stop superbench", self.calls())
-        self.assertEqual(list((self.root / "var/backups").iterdir()), [])
+        self.assertNotIn("start superbench", self.calls())
+        self.assertFalse(any(c.startswith("migrate") for c in self.calls()))
+        self.assertIn("workspace host_status --socket %s/run/superbench/benchd.sock" % self.root, self.calls())
+        self.assertEqual(self.sets(), [], "no backup consumed")
         self.assertFalse((self.root / "var/lib/superbench-upgrade").exists())
         self.assertEqual(self.lines[-1], "upgrade: done 0.0.1 -> 0.0.1")
+
+    def test_same_build_with_benchd_stopped_is_finished(self):
+        """A run that died after the install: the rerun migrates, starts and checks benchd."""
+        self.make_release()
+        self.install_release()
+        result = self.run_upgrade(inactive=True)
+        self.assert_exit(result, 0)
+        steps = [c.split(" --")[0] for c in self.calls()
+                 if c == "start superbench" or c.startswith(("migrate ", "workspace host_status"))]
+        self.assertEqual(steps, ["migrate", "start superbench", "workspace host_status"])
+        self.assertEqual(self.lines[-1], "upgrade: done 0.0.2 -> 0.0.2")
+
+    def test_same_build_unhealthy_exit_3(self):
+        self.make_release()
+        self.install_release()
+        for case, inactive in (("stopped", True), ("running", False)):
+            with self.subTest(case):
+                result = self.run_upgrade(inactive=inactive, STUB_HEALTH="fail")
+                self.assert_exit(result, 3)
+                self.assertEqual(self.lines[-1], "upgrade: ROLLBACK FAILED")
+                self.assertNotIn("stop superbench", self.calls())
+
+    def test_closed_stdout_still_finishes(self):
+        """A dropped ssh channel closes stdout; the upgrade still completes and logs its end."""
+        self.make_release()
+        read, write = os.pipe()
+        os.close(read)
+        env = dict(os.environ, SB_ROOT=str(self.root), STUB_LOG=str(self.log),
+                   PATH=str(self.stubs) + os.pathsep + os.environ["PATH"])
+        try:
+            code = subprocess.run(["bash", str(SCRIPT), str(self.release)], env=env, stdout=write,
+                                  stderr=write, timeout=60).returncode
+        finally:
+            os.close(write)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.executables(), self.incoming)
+        [log] = self.logs()
+        self.assertEqual(log.read_text().splitlines()[-1], "upgrade: done 0.0.1 -> 0.0.2")
+
+    def test_timestamp_collision_refuses_before_stop(self):
+        self.make_release()
+        (self.root / "var/backups/superbench-deploy-20261205T000000Z").mkdir()
+        result = self.run_upgrade(STUB_DATE="20261205T000000Z")
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: backup: FAILED a backup named 20261205T000000Z exists already", self.lines)
+        self.assertNotIn("stop superbench", self.calls())
+        self.assert_previous_state()
+
+    def test_doctor_inactive_rolls_back(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_ACTIVE="fail-new")
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: doctor: FAILED superbench is not active", self.lines)
+        self.assert_previous_state()
+
+    def test_doctor_wrong_version_rolls_back(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_INSTALL="skip-bench")
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: doctor: FAILED bench reports '0.0.1', not 0.0.2", self.lines)
+        self.assert_previous_state()
+
+    def test_stop_fails_in_rollback_exit_3_and_leaves_files(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_HEALTH="fail-new", STUB_STOP="fail-second")
+        self.assert_exit(result, 3)
+        self.assertEqual(self.lines[-1], "upgrade: ROLLBACK FAILED")
+        self.assertEqual(self.executables(), self.incoming)
+        self.assertEqual((self.root / "var/lib/superbench/state/bench.db").read_bytes(), STATE_BYTES + b"migrated\n")
+
+    def test_corrupt_installer_backup_exit_3(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_HEALTH="fail-new", STUB_INSTALL="corrupt-backup")
+        self.assert_exit(result, 3)
+        self.assertIn("upgrade: rollback: the installed executables are not the previous build", self.lines)
+        self.assertEqual(self.lines[-1], "upgrade: ROLLBACK FAILED")
+        self.assertEqual(self.calls()[-1], "stop superbench", "benchd is not started on a mixed build")
+
+    def test_signal_after_stop_rolls_back(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_INSTALL="sigterm")
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: interrupted: FAILED by a signal", self.lines)
+        self.assert_previous_state()
+        self.assertEqual(self.lines[-1], "upgrade: rolled back to 0.0.1")
+
+    def test_web_restarted_when_it_was_active(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_WEB="active")
+        self.assert_exit(result, 0)
+        self.assertEqual(self.calls()[-1], "restart superbench-web")
 
     def test_health_fails_after_migrate_rolls_back(self):
         self.make_release()
@@ -262,6 +420,14 @@ class Upgrade(unittest.TestCase):
         self.assertIn("upgrade: holds: FAILED lost: a=h1", self.lines)
         self.assertEqual(self.lines[-1], "upgrade: rolled back to 0.0.1")
 
+    def test_initialization_hold_that_ended_is_not_lost(self):
+        """benchd's own initialization lease ends by itself; only client holds must survive."""
+        self.make_release()
+        result = self.run_upgrade(STUB_HOLDS_BEFORE='[{"key":"w","holder":"initialization"},{"key":"a","holder":"h1"}]',
+                                  STUB_HOLDS_AFTER='[{"key":"a","holder":"h1"}]')
+        self.assert_exit(result, 0)
+        self.assertEqual(self.executables(), self.incoming)
+
     def test_holds_with_another_holder_rolls_back(self):
         self.make_release()
         result = self.run_upgrade(STUB_HOLDS_BEFORE='[{"key":"a","holder":"h1"}]',
@@ -281,8 +447,19 @@ class Upgrade(unittest.TestCase):
         self.assert_previous_state()
         self.assertFalse(any(c.startswith(("install.py", "migrate")) for c in self.calls()))
         self.assertEqual(self.calls()[-1], "start superbench")
-        self.assertEqual(list((self.root / "var/backups").iterdir()), [], "the partial backup is removed")
+        self.assertEqual(self.sets(), [], "the partial backup is removed")
         self.assertEqual(self.lines[-1], "upgrade: rolled back to 0.0.1")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a mode-000 file")
+    def test_backup_fails_and_restart_unhealthy_exit_3(self):
+        self.make_release()
+        db = self.root / "var/lib/superbench/state/bench.db"
+        db.chmod(0)
+        self.addCleanup(db.chmod, 0o600)
+        result = self.run_upgrade(STUB_HEALTH="fail-after-stop")
+        db.chmod(0o600)
+        self.assert_exit(result, 3)
+        self.assertEqual(self.lines[-1], "upgrade: ROLLBACK FAILED")
 
     def test_rollback_fails_exit_3(self):
         self.make_release()
@@ -304,7 +481,7 @@ class Upgrade(unittest.TestCase):
         result = self.run_upgrade()
         self.assert_exit(result, 0)
         left = sorted(p.name for p in backups.iterdir())
-        sets = [n for n in left if n.startswith("superbench-deploy-2") and not n.endswith(".tar")]
+        sets = [n for n in left if n.startswith("superbench-deploy-2") and not n.endswith((".tar", ".log"))]
         self.assertEqual(len(sets), 5)
         self.assertNotIn(f"superbench-deploy-{old[0]}", left)
         self.assertNotIn(f"superbench-deploy-{old[1]}", left)

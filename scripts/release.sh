@@ -87,11 +87,15 @@ for arch in amd64; do
       -o "$stage/$arch/$cmd" "./cmd/$cmd"
   done
   # The upgrade script and the installer, at fixed modes so the archive does not
-  # depend on the checkout's umask. Test files stay out.
+  # depend on the checkout's umask. Only tracked files go in (any file in a checkout
+  # without git), and test files stay out.
   install -m 755 deploy/release/upgrade.sh "$stage/$arch/upgrade.sh"
   mkdir -p "$stage/$arch/deploy/linux"
+  if ! tracked="$(git ls-files -- deploy/linux 2>/dev/null)" || [ -z "$tracked" ]; then
+    tracked="$(printf '%s\n' deploy/linux/*)"
+  fi
   installer=""
-  for f in deploy/linux/*; do
+  for f in $tracked; do
     [ -f "$f" ] || continue
     case "$f" in *_test.py) continue ;; esac
     install -m 644 "$f" "$stage/$arch/$f"

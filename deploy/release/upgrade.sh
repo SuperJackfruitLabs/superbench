@@ -2,37 +2,56 @@
 #
 # upgrade.sh <dir>: upgrade this bench host to the release in <dir>, or roll back.
 #
-# <dir> holds superbench_linux_amd64.tar.gz and the release's SHA256SUMS. The script runs
-# as root on the bench host, and every deploy (staging and production) goes through it.
-# It ships inside the release archive, next to the six commands and deploy/linux/, so a
-# host runs the upgrade code of the version it installs.
+# <dir> holds superbench_linux_amd64.tar.gz and the release's SHA256SUMS; only the amd64
+# archive's line is checked. The script runs as root on the bench host, and every deploy
+# (staging and production) goes through it. It ships at the top of the release archive,
+# next to the six commands and deploy/linux/, so a host runs the upgrade code of the
+# version it installs.
 #
-# Steps: verify the archive against SHA256SUMS; unpack it; stop here when the installed
-# executables already are this build; record the installed executables' sums and the
-# holds benchd reports; stop benchd; back up the state directory and /etc/superbench;
-# install with the archive's deploy/linux/install.py --upgrade; migrate as superbench;
-# start; wait for /healthz; run the host self-check; check every hold survived.
-# Any failure after the stop puts the previous executables, the pre-upgrade state and
-# /etc/superbench back, starts benchd and waits for it to be healthy.
+# Steps: verify the archive; unpack it; record the installed executables' sums; record
+# whether superbench-web is active and the holds benchd reports (as late as possible, just
+# before the stop); stop benchd; back up the state directory and /etc/superbench; install
+# with the archive's deploy/linux/install.py --upgrade; migrate as superbench; start; wait
+# for /healthz; run the host self-check; check the holds; restart superbench-web if it was
+# active. Any failure after the stop puts the previous executables, the pre-upgrade state
+# and /etc/superbench back, starts benchd and waits for it to be healthy.
+#
+# The same build again: when the installed executables already are this build, nothing
+# is stopped or backed up, but the host must still work. If benchd is not active (a run
+# that died between the stop and the start), it is migrated and started; then /healthz and
+# the self-check must pass. There is no previous build to return to, so a failure here
+# exits 3.
+#
+# Holds: benchd leases have no expiry; a lease ends only when it is released or reclaimed.
+# Every (key, holder) pair benchd lists just before the stop must be listed after the
+# start, with the same holder, or the upgrade rolls back. The one exception is the
+# "initialization" holder: benchd holds that lease itself while it prepares a workspace and
+# ends it on its own, so its disappearing is not a lost hold.
 #
 # Exit status:
-#   0  upgraded, or the host already runs this build;
-#   1  not upgraded: refused before benchd stopped (nothing changed), or rolled back to
-#      the previous build, which is running and healthy;
-#   3  the rollback failed; the host needs a person.
-# Output: one "upgrade: <step>: <detail>" line per step. The last line is
+#   0  upgraded, or the host already runs this build and is healthy;
+#   1  not upgraded: refused before benchd stopped (nothing changed; a host whose benchd
+#      does not answer is refused here), or rolled back to the previous build, which is
+#      running and healthy;
+#   2  usage error: wrong arguments, or not root;
+#   3  the rollback failed, or a rerun of the same build left benchd unhealthy; the host
+#      needs a person. The working files stay in /var/tmp/superbench-upgrade.*.
+# Output: one "upgrade: <step>: <detail>" line per step on stdout, also appended to
+# /var/backups/superbench-deploy-<ts>.log with the output of every command run. A closed
+# stdout (a dropped ssh channel) does not stop the script. The last line is
 # "upgrade: done <old> -> <new>", "upgrade: rolled back to <old>" or "upgrade: ROLLBACK FAILED".
 #
 # Backups: the state directory goes to /var/backups/superbench-deploy-<UTC ts>, each file
 # in /etc/superbench to <file>.pre-deploy-<ts>, and the replaced executables to
-# /var/lib/superbench-upgrade/deploy-<ts>. A successful deploy keeps the newest five sets
-# and deletes older ones by their exact names.
+# /var/lib/superbench-upgrade/deploy-<ts>. After a deploy or a rollback, the newest five
+# sets are kept (and the newest twenty logs); older ones are deleted by their exact names.
 #
 # SB_ROOT (default /) is the root every path above lives under. It exists for the tests,
-# which point it at a temporary directory. systemctl, bench, curl, sudo, sleep and python3
-# are taken from PATH.
+# which point it at a temporary directory. systemctl, bench, curl, sudo, sleep, date and
+# python3 are taken from PATH.
 set -uo pipefail
 umask 022
+trap '' PIPE
 
 if [ $# -ne 1 ] || [ ! -d "$1" ]; then
   echo "usage: upgrade.sh <dir>   (<dir> holds superbench_linux_amd64.tar.gz and SHA256SUMS)" >&2
@@ -55,17 +74,32 @@ readonly SOCK="$R/run/superbench/benchd.sock"
 readonly BACKUPS="$R/var/backups"
 readonly UPGRADES="$R/var/lib/superbench-upgrade"
 readonly KEEP=5
+readonly KEEP_LOGS=20
+readonly HEALTH_SECONDS=30
 
 OLD="unknown"
 NEW="unknown"
-TS=""
 work=""
 STOPPED=0      # benchd was stopped by this run
 SAVED=0        # the state backup is complete
 MIGRATED=0     # bench migrate ran (or was attempted)
+WEB_ACTIVE=0   # superbench-web was active before the stop
 ETC_COPIES=()  # files in /etc/superbench copied to <file>.pre-deploy-<ts>
 
-say() { echo "upgrade: $*"; }
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+LOG="$BACKUPS/superbench-deploy-$TS.log"
+if ! { mkdir -p "$BACKUPS" && : >> "$LOG"; }; then
+  echo "upgrade: log: FAILED cannot write $LOG" >&2
+  echo "upgrade: rolled back to unknown"
+  exit 1
+fi
+# Step lines go to the caller (fd 3) and the log; everything else goes to the log only.
+exec 3>&1 >> "$LOG" 2>&1
+
+say() {
+  printf 'upgrade: %s\n' "$*"
+  printf 'upgrade: %s\n' "$*" >&3 2>/dev/null
+}
 
 target() {
   case "$1" in
@@ -104,25 +138,79 @@ for item in response["result"]["benches"]:
 ' | LC_ALL=C sort
 }
 
-# wait_health: poll benchd's /healthz on its socket for about 30 s.
+# wait_health: poll benchd's /healthz on its socket for HEALTH_SECONDS (at most 60 tries).
 wait_health() {
-  local i
-  for i in $(seq 1 60); do
-    if curl -sf --max-time 2 --unix-socket "$SOCK" http://benchd/healthz >/dev/null 2>&1; then
+  local tries=0 deadline=$((SECONDS + HEALTH_SECONDS))
+  while [ "$tries" -lt 60 ] && [ "$SECONDS" -lt "$deadline" ]; do
+    if curl -sf --max-time 2 --unix-socket "$SOCK" http://benchd/healthz >/dev/null; then
       return 0
     fi
+    tries=$((tries + 1))
     sleep 0.5
   done
   return 1
 }
 
+# doctor: the host self-check. benchd is active, the installed bench is the expected build,
+# and benchd answers its host status.
+doctor() {
+  local running
+  systemctl is-active --quiet superbench || { echo "superbench is not active"; return 1; }
+  running="$(version_of bench)"
+  [ "$running" = "$1" ] || { echo "bench reports '$running', not $1"; return 1; }
+  bench workspace host_status --socket "$SOCK" >&2 || { echo "bench workspace host_status failed"; return 1; }
+}
+
+# names_beyond <regex> <keep>: names in BACKUPS matching regex, oldest first, except the newest <keep>.
+names_beyond() {
+  local f names=()
+  for f in "$BACKUPS"/superbench-deploy-*; do
+    [[ "${f##*/}" =~ $1 ]] && names+=("${f##*/}")
+  done
+  # The names differ only in fixed-width UTC timestamps, so name order is age order.
+  printf '%s\n' "${names[@]+"${names[@]}"}" | sed '/^$/d' | LC_ALL=C sort \
+    | awk -v keep="$2" '{ name[NR] = $0 } END { for (i = 1; i <= NR - keep; i++) print name[i] }'
+}
+
+# prune: keep the newest KEEP backup sets and KEEP_LOGS logs; delete the rest by exact name.
+prune() {
+  local name old f pruned=0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    old="${name#superbench-deploy-}"
+    rm -rf -- "$BACKUPS/superbench-deploy-$old" "$UPGRADES/deploy-$old" "$STATE.failed-deploy-$old"
+    for f in "$ETC"/*.pre-deploy-"$old"; do
+      [ -f "$f" ] && rm -f -- "$f"
+    done
+    pruned=$((pruned + 1))
+  done < <(names_beyond '^superbench-deploy-[0-9]{8}T[0-9]{6}Z$' "$KEEP")
+  while IFS= read -r name; do
+    [ -n "$name" ] && rm -f -- "$BACKUPS/$name"
+  done < <(names_beyond '^superbench-deploy-[0-9]{8}T[0-9]{6}Z\.log$' "$KEEP_LOGS")
+  say "prune: removed $pruned old backup sets, kept $KEEP"
+}
+
+# shellcheck disable=SC2329  # invoked by the EXIT trap
+on_exit() {
+  # After a failure a person must look at, the working files stay for them.
+  [ $? != 3 ] && [ -n "$work" ] && rm -rf -- "$work"
+}
+
+# give_up: the host needs a person.
+give_up() {
+  [ -n "$work" ] && say "kept: working files in $work"
+  say "ROLLBACK FAILED"
+  exit 3
+}
+trap on_exit EXIT
+
 finish_rollback() {
   if [ "$1" = ok ]; then
+    prune
     say "rolled back to $OLD"
     exit 1
   fi
-  say "ROLLBACK FAILED"
-  exit 3
+  give_up
 }
 
 # refuse: a failure before benchd stopped. Nothing on the host changed.
@@ -139,10 +227,10 @@ restart_unchanged() {
   trap '' INT TERM HUP
   say "$1: FAILED $2"
   local f result=ok
-  [ -n "$TS" ] && rm -rf -- "$BACKUPS/superbench-deploy-$TS"
+  rm -rf -- "$BACKUPS/superbench-deploy-$TS"
   for f in "${ETC_COPIES[@]+"${ETC_COPIES[@]}"}"; do rm -f -- "$f.pre-deploy-$TS"; done
-  systemctl start superbench || result=failed
-  if [ "$result" = ok ] && wait_health; then
+  [ -n "${3:-}" ] && rm -f -- "$3"
+  if systemctl start superbench && wait_health; then
     say "restart: benchd healthy on $OLD"
   else
     say "restart: benchd is not healthy"
@@ -172,10 +260,10 @@ rollback() {
     else
       rm -f -- "$f.rollback-$TS"
       say "rollback: could not restore $n from $src"
-      result=failed
     fi
   done
-  if [ "$result" = ok ] && ! installed_sums | cmp -s - "$work/prev.sums"; then
+  # The one verdict on the executables: all six must be the previous build again.
+  if ! installed_sums | cmp -s - "$work/prev.sums"; then
     say "rollback: the installed executables are not the previous build"
     result=failed
   fi
@@ -193,12 +281,16 @@ rollback() {
   if [ "$result" != ok ]; then
     finish_rollback failed
   fi
-  if systemctl start superbench && wait_health; then
-    say "rollback: benchd healthy on $OLD"
-    finish_rollback ok
+  if ! { systemctl start superbench && wait_health; }; then
+    say "rollback: benchd is not healthy"
+    finish_rollback failed
   fi
-  say "rollback: benchd is not healthy"
-  finish_rollback failed
+  say "rollback: benchd healthy on $OLD"
+  if [ "$WEB_ACTIVE" = 1 ] && ! systemctl restart superbench-web; then
+    say "rollback: superbench-web did not restart"
+    finish_rollback failed
+  fi
+  finish_rollback ok
 }
 
 # shellcheck disable=SC2329  # invoked by the trap below
@@ -211,7 +303,6 @@ interrupted() {
   rollback interrupted "by a signal"
 }
 trap interrupted INT TERM HUP
-trap '[ -n "$work" ] && rm -rf -- "$work"' EXIT
 
 # --- before the stop: any failure here changes nothing -------------------------------
 
@@ -242,14 +333,6 @@ NEW="$(version_of "$work/x/bench")"
 (cd "$work/x" && sha256sum $NAMES) > "$work/new.sums" || refuse unpack "cannot hash the archive's executables"
 say "unpack: $NEW"
 
-installed_sums > "$work/prev.sums" || refuse previous "an installed executable is missing; install with deploy/linux/install.py"
-if cmp -s "$work/prev.sums" "$work/new.sums"; then
-  say "same: the installed executables already are $NEW; nothing to do"
-  say "done $OLD -> $NEW"
-  exit 0
-fi
-say "previous: recorded the installed executables' sums"
-
 DATA="$(python3 -c '
 import json, os, sys
 path = sys.argv[1]
@@ -260,16 +343,46 @@ else:
 ' "$ETC/activation.json")" || refuse config "cannot read $ETC/activation.json"
 say "config: data root $DATA"
 
-holds > "$work/holds.before" || refuse holds "benchd did not list its benches"
-say "holds: $(wc -l < "$work/holds.before" | tr -d ' ') held before"
+installed_sums > "$work/prev.sums" || refuse previous "an installed executable is missing; install with deploy/linux/install.py"
+if cmp -s "$work/prev.sums" "$work/new.sums"; then
+  say "same: the installed executables already are $NEW"
+  if ! systemctl is-active --quiet superbench; then
+    # A run that died between the stop and the start: finish it forward.
+    if ! sudo -u superbench bench migrate --state "$STATE" --data "$R$DATA"; then
+      say "same: FAILED bench migrate"
+      give_up
+    fi
+    say "same: migrated"
+    if ! systemctl start superbench; then
+      say "same: FAILED systemctl start superbench"
+      give_up
+    fi
+    say "same: benchd started"
+  fi
+  if ! wait_health; then
+    say "same: FAILED /healthz did not answer within $HEALTH_SECONDS s"
+    give_up
+  fi
+  if ! detail="$(doctor "$NEW")"; then
+    say "same: FAILED doctor: $detail"
+    give_up
+  fi
+  say "same: healthy, nothing to do"
+  say "done $OLD -> $NEW"
+  exit 0
+fi
+say "previous: recorded the installed executables' sums"
 
-TS="$(date -u +%Y%m%dT%H%M%SZ)"
 if [ -e "$BACKUPS/superbench-deploy-$TS" ] || [ -e "$UPGRADES/deploy-$TS" ]; then
   refuse backup "a backup named $TS exists already"
 fi
-if ! { mkdir -p "$BACKUPS" && { [ -d "$UPGRADES" ] || mkdir -m 700 "$UPGRADES"; }; }; then
-  refuse backup "cannot create the backup directories"
+if ! { [ -d "$UPGRADES" ] || mkdir -m 700 "$UPGRADES"; }; then
+  refuse backup "cannot create $UPGRADES"
 fi
+
+systemctl is-active --quiet superbench-web && WEB_ACTIVE=1
+holds > "$work/holds.before" || refuse holds "benchd did not list its benches"
+say "holds: $(wc -l < "$work/holds.before" | tr -d ' ') held before the stop"
 
 # --- the stop: from here a failure rolls back ----------------------------------------
 
@@ -282,8 +395,8 @@ SAVED=1
 for f in "$ETC"/*; do
   [ -f "$f" ] && [ ! -L "$f" ] || continue
   case "$f" in *.pre-deploy-*) continue ;; esac
+  cp -a -- "$f" "$f.pre-deploy-$TS" || { SAVED=0; restart_unchanged backup "copying $f" "$f.pre-deploy-$TS"; }
   ETC_COPIES+=("$f")
-  cp -a -- "$f" "$f.pre-deploy-$TS" || { SAVED=0; restart_unchanged backup "copying $f"; }
 done
 say "backup: state in $BACKUPS/superbench-deploy-$TS, ${#ETC_COPIES[@]} files of $ETC as *.pre-deploy-$TS"
 
@@ -299,38 +412,22 @@ say "migrate: complete"
 systemctl start superbench || rollback start "systemctl start superbench"
 say "start: benchd started"
 
-wait_health || rollback health "/healthz did not answer within 30 s"
+wait_health || rollback health "/healthz did not answer within $HEALTH_SECONDS s"
 say "health: /healthz ok"
 
-# The host self-check: benchd is active, runs the new build and answers its host status.
-systemctl is-active --quiet superbench || rollback doctor "superbench is not active"
-running="$(version_of bench)"
-[ "$running" = "$NEW" ] || rollback doctor "bench reports '$running', not $NEW"
-bench workspace host_status --socket "$SOCK" > "$work/host-status.json" || rollback doctor "bench workspace host_status failed"
+detail="$(doctor "$NEW")" || rollback doctor "$detail"
 say "doctor: active, $NEW, host status ok"
 
 holds > "$work/holds.after" || rollback holds "benchd did not list its benches"
-lost="$(LC_ALL=C comm -23 "$work/holds.before" "$work/holds.after")"
+lost="$(LC_ALL=C comm -23 "$work/holds.before" "$work/holds.after" | awk -F'\t' '$2 != "initialization"')"
 [ -z "$lost" ] || rollback holds "lost: $(printf '%s' "$lost" | tr '\t\n' '= ')"
 say "holds: every hold survived"
 
-# Keep the newest KEEP backup sets; delete older ones by their exact names.
-sets=()
-for f in "$BACKUPS"/superbench-deploy-*; do
-  [[ "${f##*/}" =~ ^superbench-deploy-[0-9]{8}T[0-9]{6}Z$ ]] && [ -d "$f" ] && sets+=("${f##*/}")
-done
-# The names differ only in their fixed-width UTC timestamps, so name order is age order.
-mapfile -t sets < <(printf '%s\n' "${sets[@]+"${sets[@]}"}" | LC_ALL=C sort | sed '/^$/d')
-pruned=0
-for ((i = 0; i + KEEP < ${#sets[@]}; i++)); do
-  old="${sets[$i]#superbench-deploy-}"
-  rm -rf -- "$BACKUPS/superbench-deploy-$old" "$UPGRADES/deploy-$old" "$STATE.failed-deploy-$old"
-  for f in "$ETC"/*.pre-deploy-"$old"; do
-    [ -f "$f" ] && rm -f -- "$f"
-  done
-  pruned=$((pruned + 1))
-done
-say "prune: removed $pruned old backup sets, kept $KEEP"
+if [ "$WEB_ACTIVE" = 1 ]; then
+  systemctl restart superbench-web || rollback web "systemctl restart superbench-web"
+  say "web: superbench-web restarted on $NEW"
+fi
 
+prune
 say "done $OLD -> $NEW"
 exit 0
