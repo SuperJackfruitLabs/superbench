@@ -1,8 +1,10 @@
 # SuperBench web: the page app
 
 The read-only pages `bench-web` serves: the bench list and a bench's Changes,
-Timeline, Files and Logs. Svelte 5 and Vite, drawn with vibekit
-(`@superjackfruitlabs/vibekit-ui`; Console is the default vibe). The built
+Timeline, Files and Logs. Svelte 5 and Vite, composed in vibekit's frame
+(`@superjackfruitlabs/vibekit-ui`: AppShell, AppNav and the page components, as
+SuperPipeline's web app composes them; `src/shell/`). Daylight is the default
+vibe. The built
 files are committed under `internal/webui/dist` and embedded in `bench-web`,
 so `go build ./...` needs no Node. `scripts/check-webui.sh` rebuilds them and
 fails if the committed copy differs.

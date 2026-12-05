@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import App from '../App.svelte';
 import { loadAppearance } from '../lib/appearance';
 import { item, ok, render, serve } from './fixtures';
+import { media } from './setup';
 
 const button = (name: string) =>
   [...document.querySelectorAll('button, [role="menuitem"], [role="menuitemcheckbox"]')].find(
@@ -102,4 +103,21 @@ test('TestSignedOutFrame', async () => {
   expect(page.querySelectorAll('.vk-appnav__item')).toHaveLength(0);
   expect(page.querySelector('h1')?.textContent).toBe('Sign in to SuperBench');
   expect([...page.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/signin?return=%2F')).toBe(true);
+});
+
+// Phone width: the rail becomes vibekit's PhoneHeader and PhoneTabBar (with
+// You, the account menu), and the bench list becomes cards.
+test('TestPhoneWidthUsesThePhoneFrame', async () => {
+  media.phone = true;
+  try {
+    const page = await app();
+    await vi.waitFor(() => expect(page.querySelector('.vk-datatable__cards')).not.toBeNull());
+    expect(page.querySelector('.vk-appshell--phone')).not.toBeNull();
+    expect(page.querySelector('.vk-appnav')).toBeNull();
+    expect(page.querySelector('.vk-phonetabbar')?.textContent).toContain('Benches');
+    expect(page.querySelector('.vk-phonetabbar')?.textContent).toContain('You');
+    expect(page.querySelector('.vk-datatable__table')).toBeNull();
+  } finally {
+    media.phone = false;
+  }
 });
