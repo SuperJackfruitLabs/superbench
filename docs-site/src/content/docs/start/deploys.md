@@ -26,18 +26,25 @@ commit is on main and that main's CI passed for it, builds and attests the archi
    forced call to the bench host. There, `superbench-upgrade v<x.y.z>` downloads the
    tag's archive and `SHA256SUMS`, refuses unless they match, takes `upgrade.sh` out of the
    archive and runs it.
-2. **The smoke check.** The workflow reads the public `/healthz` until it answers.
-3. **The release.** Only then is the release published. If the deploy or the smoke check fails,
-   it goes back to a draft. A failed upgrade has already rolled the host back by itself; when
-   only the smoke check fails, the host stays on the new build, and a person decides.
-4. **The workspace front.** When the `Release` run succeeds, the `front` workflow calls the
+2. **The release.** Only when the upgrade exits `0` is the release published. The upgrade's own
+   checks are the gate: `benchd`'s `/healthz`, the host self-check and the leases. Otherwise the
+   release goes back to a draft. On exit `1` the upgrade has already rolled the host back and it
+   runs the previous build; on `3` the rollback failed and the host needs a person; on `255` ssh
+   could not connect, or the connection dropped, and the host's own log says how the upgrade
+   ended.
+3. **The workspace front.** When the `Release` run succeeds, the `front` workflow calls the
    front host's door with the tag. It moves the front to the release's `bench-web`, checked
    against `SHA256SUMS`, waits for `/healthz` and the sign-in redirect, and puts the previous
-   `bench-web` back if they do not come. The `front` run then fails; the bench host keeps the
-   new release.
+   `bench-web` back if they do not come. The `front` run then fails. By then the release is
+   published and the bench host keeps it; only the front is still on the previous `bench-web`.
 
-A release run started by hand from the Actions tab does not move the front. Re-running a tag's
-failed run does.
+To retry the front, re-run the failed `front` run. A release run started by hand from the
+Actions tab (to finish a draft an earlier run left) does not move the front: run the `front`
+workflow by hand from main with the tag, which must be a published release, not a draft or a
+pre-release.
+
+The `front` job runs in the same GitHub environment as the release's deploy job, which holds the front host's
+address, its key and its pinned host key; the repository variable `FRONT_DEPLOY` turns it on.
 
 ## What the upgrade does
 

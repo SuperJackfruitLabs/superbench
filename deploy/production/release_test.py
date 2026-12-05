@@ -62,6 +62,8 @@ class ReleaseTest(unittest.TestCase):
         return subprocess.run(
             ["bash", str(SCRIPT), *args],
             env=env,
+            # keys/upgrade exists relative to here, so only the absolute-path guard refuses it.
+            cwd=self.tmp,
             stdout=stdout,
             stderr=subprocess.PIPE,
             text=True,
