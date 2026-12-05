@@ -9,7 +9,7 @@
   import { PHASE_WORDS, short, since } from '../lib/format';
   import { benchName, isGenerated, shortId } from '../lib/names';
   import { benchHref, currentHost, type Tab } from '../lib/route';
-  import { session } from '../lib/state.svelte';
+  import { repoKey, session } from '../lib/state.svelte';
   import Changes from './Changes.svelte';
   import Files from './Files.svelte';
   import Logs from './Logs.svelte';
@@ -38,7 +38,8 @@
   );
   const n = $derived(now?.result);
   // A person reads the title: a chosen key, or what a generated key's bench holds (lib/names.ts).
-  const name = $derived(benchName(key, item?.member_names));
+  // Until this page's own read answers, the list's row (if the page was opened from it) names the bench.
+  const name = $derived(benchName(key, item?.member_names ?? session.repos[repoKey(host, key)]));
   $effect(() => {
     session.benchTitle = name.title;
     return () => (session.benchTitle = '');
@@ -66,11 +67,12 @@
 {#snippet byline()}
   {#if n}
     <span class="sb-byline"><StateLabel {state} label={n.availability === 'held' ? 'held' : (PHASE_WORDS[n.phase] ?? n.phase)} />
-      {#if name.subtitle}<CopyId value={key} display={name.subtitle} label="bench key" />{/if}
+      {#if name.subtitle}<span class="sb-fullid"><span class="vk-visually-hidden">Bench key {key}</span><CopyId value={key} display={name.subtitle} label="bench key" /></span>{/if}
       {#if where}<span class="sb-meta">{where}</span>{/if}</span>
   {/if}
 {/snippet}
-{#snippet holderValue()}{#if n?.holder}{@const d = n.holder.display}<span class={isGenerated(d) ? 'sb-mono' : undefined} title={isGenerated(d) ? d : undefined}>{shortId(d)}</span>{/if}{/snippet}
+<!-- A generated holder id gets the key's treatment: shortened, the full id read aloud and copied whole. -->
+{#snippet holderValue()}{#if n?.holder}{@const d = n.holder.display}{#if isGenerated(d)}<span class="sb-fullid"><span class="vk-visually-hidden">Holder {d}</span><CopyId value={d} display={shortId(d)} label="holder id" /></span>{:else}{d}{/if}{/if}{/snippet}
 {#snippet copy()}{#if n}<CopyId value={n.bench_id} display={`${n.bench_id.slice(0, 8)}…`} label="bench id" />{/if}{/snippet}
 
 {#if failed && failed !== 'no_access' && failed !== 'reauth'}

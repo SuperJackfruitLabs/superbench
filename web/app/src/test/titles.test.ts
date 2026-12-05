@@ -8,6 +8,12 @@ import { media } from './setup';
 // Generated ids, as an agent's benches carry them.
 const CP = 'cp_9c6d428f1ededa602dab9ad239a2350724a4671dd189be7600ebffc083875605';
 const HOLDER = 'cp_c130cdc2b423e1562dae8930ec0bcdee33bf4de7272b46af10932e780304d9c2';
+// What the page shows a sighted reader: its text without the visually hidden parts.
+const visible = (el: Element) => {
+  const copy = el.cloneNode(true) as Element;
+  copy.querySelectorAll('.vk-visually-hidden').forEach((h) => h.remove());
+  return copy.textContent ?? '';
+};
 const totals = (label: string) => ok('host', { host: { id: 'local', label }, disk: { used: { status: 'unavailable' }, available: { status: 'unavailable' }, total: { status: 'unavailable' } }, benches: 7, benches_held: 6 });
 
 function generatedBench() {
@@ -31,11 +37,41 @@ test('TestGeneratedKeyIsASubtitle', async () => {
   expect([...page.querySelectorAll('.vk-pagehead__crumbs [aria-current="page"]')].map((c) => c.textContent)).toEqual(['sandbox']);
   const key = [...page.querySelectorAll('.vk-copyid__id')].find((c) => c.getAttribute('title') === CP);
   expect(key?.textContent).toBe('cp_9c6d42…3875605');
-  const holder = page.querySelector(`.sb-now [title="${HOLDER}"]`);
+  // The holder's id gets the key's copy control.
+  const holder = [...page.querySelectorAll('.sb-now .vk-copyid__id')].find((c) => c.getAttribute('title') === HOLDER);
   expect(holder?.textContent).toBe('cp_c130cd…304d9c2');
-  // The full ids are nowhere in the page's words.
-  expect(page.textContent).not.toContain(CP);
-  expect(page.textContent).not.toContain(HOLDER);
+  expect(page.querySelector('.sb-now .vk-copyid button')?.getAttribute('aria-label')).toBe('Copy holder id');
+  // A sighted reader sees no full id; a screen reader is given both in full.
+  expect(visible(page)).not.toContain(CP);
+  expect(visible(page)).not.toContain(HOLDER);
+  const hidden = [...page.querySelectorAll('.sb-fullid > .vk-visually-hidden')].map((h) => h.textContent);
+  expect(hidden).toEqual([`Bench key ${CP}`, `Holder ${HOLDER}`]);
+});
+
+// Opened from the list, a bench page is titled by its repositories from the first paint: the
+// list's rows seed the title before the page's own reads answer.
+test('TestTitleSeededFromTheList', async () => {
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((r) => (answer = r));
+  serve({
+    me: () => [200, { principal: 'ada' }],
+    benches: async () => {
+      if (location.pathname !== '/') await held;
+      return ok('inventory', { items: [item(CP, { member_names: ['sandbox'] })], complete: true });
+    },
+    [`k/${CP}/now`]: async () => (await held, ok('now', now(CP))),
+    [`k/${CP}/changes`]: () => ok('diff', { key: CP, bench_id: BENCH, compare: 'worktree_base', complete: true, files: [] }),
+  });
+  history.replaceState(null, '', '/');
+  const page = render(App, {});
+  await vi.waitFor(() => expect(page.querySelectorAll('tbody tr')).toHaveLength(1));
+  page.querySelector<HTMLAnchorElement>('tbody a')!.click();
+  await vi.waitFor(() => expect(location.pathname).toBe(`/k/${CP}/changes`));
+  // Nothing about this bench has been read on its own page yet.
+  expect(page.querySelector('.sb-now')).toBeNull();
+  expect(page.querySelector('.vk-masthead')?.textContent).toContain('sandbox');
+  expect(page.querySelector('h1')?.textContent).toBe('sandbox');
+  answer();
 });
 
 // A chosen key stays the title.
@@ -82,12 +118,16 @@ test('TestListShortensGeneratedIds', async () => {
   await vi.waitFor(() => expect(page.querySelectorAll('tbody tr')).toHaveLength(2));
   // The list comes in key order: the chosen key first.
   const [second, first] = [...page.querySelectorAll('tbody tr')];
-  expect(first!.querySelector('.sb-benchcell')?.getAttribute('title')).toBe(CP);
   expect(first!.querySelector('.sb-name')?.textContent).toBe('sandbox');
-  expect(first!.querySelector('.sb-benchcell')?.textContent).toContain('cp_9c6d42…3875605');
-  expect(first!.querySelector(`.sb-holder[title="${HOLDER}"]`)?.textContent).toBe('cp_c130cd…304d9c2');
+  const key = first!.querySelector(`.sb-benchcell [title="${CP}"]`)!;
+  expect(visible(key)).toBe('cp_9c6d42…3875605');
+  // The row link's accessible name carries the full key; the holder's cell its full id.
+  expect(first!.querySelector('a')?.textContent).toContain(CP);
+  const holder = first!.querySelector(`.sb-holder[title="${HOLDER}"]`)!;
+  expect(visible(holder)).toBe('cp_c130cd…304d9c2');
+  expect(holder.querySelector('.vk-visually-hidden')?.textContent).toBe(HOLDER);
   expect(second!.querySelector('.sb-key')?.textContent).toBe('claude-sbm2-spike');
-  expect(page.querySelector('tbody')?.textContent).not.toContain(CP);
+  expect(visible(page.querySelector('tbody')!)).not.toContain(CP);
   await vi.waitFor(() => expect(page.querySelector('.sb-tiles')?.textContent).toContain('Benches on this host'));
 });
 
@@ -100,5 +140,7 @@ test('TestLayoutRulesArePinned', () => {
   expect(css).toMatch(/\.sb-holder\.sb-mono \{[^}]*white-space: nowrap/);
   expect(css).toMatch(/\.vk-datatable__card dl \{[^}]*align-items: baseline/);
   expect(css).toMatch(/\.sb-tabs \{[^}]*overflow-x: auto/);
+  // Padding on every side, so the end tabs' focus rings are not cut.
+  expect(css).toMatch(/\.sb-tabs \{[^}]*padding: var\(--vk-space-2\);/);
   expect(css).toMatch(/\.sb-tabs \.vk-tabs \{[^}]*flex-wrap: nowrap/);
 });

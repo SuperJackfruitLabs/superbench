@@ -6,7 +6,7 @@
   import { copyShown, keyHandler } from './lib/keys';
   import { benchHref, navigate, parseRoute, TABS } from './lib/route';
   import { benchName } from './lib/names';
-  import { session } from './lib/state.svelte';
+  import { repoKey, session } from './lib/state.svelte';
   import Bench from './routes/Bench.svelte';
   import Benches from './routes/Benches.svelte';
   import NoAccess from './routes/NoAccess.svelte';
@@ -26,7 +26,7 @@
   const title = $derived(
     session.signIn ? 'Sign in to SuperBench'
       : session.noAccess || route.name === 'missing' ? "You can't see this bench"
-      : route.name === 'bench' ? session.benchTitle || benchName(route.key).title : 'Benches',
+      : route.name === 'bench' ? session.benchTitle || benchName(route.key, session.repos[repoKey(route.host, route.key)]).title : 'Benches',
   );
 
   function moved() {

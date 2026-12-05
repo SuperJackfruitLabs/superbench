@@ -51,7 +51,7 @@ export function serve(routes: Routes) {
 
 const mounted: Record<string, unknown>[] = [];
 afterEach(() => {
-  Object.assign(session, { hosts: null, picked: '', standalone: false, noTotals: [], signIn: '', benchTitle: '' });
+  Object.assign(session, { hosts: null, picked: '', standalone: false, noTotals: [], signIn: '', benchTitle: '', repos: {} });
   while (mounted.length) unmount(mounted.pop()!);
   document.body.innerHTML = '';
   vi.unstubAllGlobals();

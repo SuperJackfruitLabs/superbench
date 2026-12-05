@@ -4,8 +4,12 @@
 // the id is shown shortened in the middle, in full on hover and when copied.
 // Nothing is invented: a bench with no repositories keeps its shortened key.
 
-/** A generated id: an optional short prefix (cp_, ws-) and 16 or more hex digits. */
-const GENERATED = /^([A-Za-z][A-Za-z0-9]{0,15}[_-])?([0-9a-fA-F]{16,})$/;
+/**
+ * A generated id: an optional prefix of one to four letters or digits and _ or - (cp_, ws-), then
+ * 32 or more hex digits, at least one of them a letter. A real generated key carries 64. Not
+ * generated: a word prefix (release-0123456789abcdef), 16 hex digits, or a number (pr-1733400000000000).
+ */
+const GENERATED = /^([A-Za-z][A-Za-z0-9]{0,3}[_-])?((?=[0-9]*[a-fA-F])[0-9a-fA-F]{32,})$/;
 
 export const isGenerated = (id: string) => GENERATED.test(id);
 
@@ -24,9 +28,15 @@ export interface BenchName {
   subtitle: string;
 }
 
+/** At most this many repositories name a bench; the rest are counted (api, docs, web +2). */
+export const TITLE_REPOS = 3;
+
 export function benchName(key: string, repos: readonly string[] = []): BenchName {
   if (!isGenerated(key)) return { title: key, subtitle: '' };
-  if (repos.length) return { title: repos.join(', '), subtitle: shortId(key) };
+  if (repos.length) {
+    const more = repos.length - TITLE_REPOS;
+    return { title: repos.slice(0, TITLE_REPOS).join(', ') + (more > 0 ? ` +${more}` : ''), subtitle: shortId(key) };
+  }
   return { title: shortId(key), subtitle: shortId(key) };
 }
 
