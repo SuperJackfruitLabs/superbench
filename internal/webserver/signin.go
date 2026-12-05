@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"io"
 	"log"
 	"mime"
@@ -20,6 +19,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webui"
 )
 
 const (
@@ -388,7 +388,7 @@ var notes = map[string]string{
 // PKCE verifier sealed in __Host-sb_login, and a redirect to the issuer.
 func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string, quiet bool) {
 	if !s.signins.allowStart(s.sourceOf(r), s.now()) {
-		page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Message: "Too many sign-ins from your address. Try again in a few minutes."})
+		s.page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Message: "Too many sign-ins from your address. Try again in a few minutes."})
 		return
 	}
 	i, err := s.issuer(r.Context(), name)
@@ -607,10 +607,10 @@ func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 		// from a client that does not say, a link someone else minted would
 		// sign the viewer in as them, so the viewer must press the button.
 		if r.Header.Get("Sec-Fetch-Site") == "none" {
-			page(w, http.StatusOK, pageData{Title: "Signing in", Message: "Signing in with your key link…", Script: "/key-login.js"})
+			s.page(w, http.StatusOK, pageData{Title: "Signing in", Message: "Signing in with your key link…", Script: "/key-login.js"})
 			return
 		}
-		page(w, http.StatusOK, pageData{Title: "Sign in", Message: "Sign in only with a link you made with bench web-login.", Script: "/key-login.js", KeyButton: true})
+		s.page(w, http.StatusOK, pageData{Title: "Sign in", Message: "Sign in only with a link you made with bench web-login.", Script: "/key-login.js", KeyButton: true})
 		return
 	}
 	if !allow(w, r, http.MethodPost) {
@@ -685,7 +685,7 @@ func serveKeyLoginScript(w http.ResponseWriter, r *http.Request) {
 // at benchd, clears the cookie and shows the sign-in page.
 func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		page(w, http.StatusOK, pageData{Title: "Sign out", SignOut: true})
+		s.page(w, http.StatusOK, pageData{Title: "Sign out", SignOut: true})
 		return
 	}
 	if !allow(w, r, http.MethodPost) {
@@ -699,7 +699,7 @@ func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
 	if h := handle(r); h != "" {
 		if err := s.end(r.Context(), h); err != nil {
 			log.Printf("bench-web: sign-out: %s", errClass(err))
-			page(w, http.StatusBadGateway, pageData{Title: "Sign out", Message: "This browser is signed out; the session ends on its own after 30 idle minutes."})
+			s.page(w, http.StatusBadGateway, pageData{Title: "Sign out", Message: "This browser is signed out; the session ends on its own after 30 idle minutes."})
 			return
 		}
 	}
@@ -725,37 +725,19 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// link is one sign-in choice on the page.
-type link struct{ Href, Name string }
+// link is one sign-in choice on a page, and pageData one of the server's
+// own pages, drawn in the page app's frame (webui).
+type (
+	link     = webui.Link
+	pageData = webui.Page
+)
 
-// pageData fills the small server pages; the page app replaces them.
-type pageData struct {
-	Title, Message string
-	Links          []link
-	Keys, Choices  bool
-	Script         string
-	SignOut        bool
-	KeyButton      bool
-}
-
-var pages = template.Must(template.New("page").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · SuperBench</title>
-{{if .Script}}<script src="{{.Script}}" defer></script>{{end}}</head>
-<body><main><h1>{{.Title}}</h1>
-{{if .Message}}<p>{{.Message}}</p>{{end}}
-{{range .Links}}<p><a href="{{.Href}}">Sign in with {{.Name}}</a></p>{{end}}
-{{if .Keys}}<p>With a listed key: run <code>bench web-login</code> on your machine and open the link it prints.</p>{{end}}
-{{if and .Choices (not .Links) (not .Keys)}}<p>No way to sign in is set up on this host.</p>{{end}}
-{{if .KeyButton}}<p><button id="key-login" type="button">Sign in with this key link</button></p>{{end}}
-{{if .SignOut}}<form method="post" action="/signout"><button type="submit">Sign out</button></form>{{end}}
-</main></body></html>
-`))
-
-func page(w http.ResponseWriter, status int, d pageData) {
+// page writes one of the server's pages in the frame, with the app's stylesheet.
+func (s *Server) page(w http.ResponseWriter, status int, d pageData) {
+	d.Style, d.Error = s.style, status >= 400
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	pages.Execute(w, d)
+	webui.WritePage(w, d)
 }
 
 // signinPage is the sign-in page: a link per issuer that keeps back, and the
@@ -769,5 +751,5 @@ func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, status int, 
 	for _, i := range list {
 		d.Links = append(d.Links, link{Href: "/signin?" + url.Values{"issuer": {i.Name}, "return": {back}}.Encode(), Name: i.Name})
 	}
-	page(w, status, d)
+	s.page(w, status, d)
 }

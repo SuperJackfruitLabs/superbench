@@ -69,7 +69,7 @@
 
 <VibeRoot vibe={appearance.vibe} {theme} accent={accent(appearance)} product={PRODUCT}>
   <ShellView {section} {title} here={route.name === 'benches' || route.name === 'bench' ? 'benches' : ''} principal={session.principal} {phase}
-    dark={theme === 'dark'} ontoggletheme={toggleTheme} onappearance={() => (picking = true)}>
+    dark={theme === 'dark'} ontoggletheme={toggleTheme} onappearance={() => (picking = true)} signedOut={!!session.signIn}>
     {#if session.signIn}
       <SignIn to={session.signIn} />
     {:else if session.noAccess}

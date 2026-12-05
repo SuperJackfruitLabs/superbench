@@ -34,3 +34,19 @@ test('TestNoAccessOnFirstCall', async () => {
   await vi.waitFor(() => expect(page.querySelector('h1')?.textContent).toBe("You can't see this bench"));
   expect(page.querySelector('[data-command]')?.textContent).toBe(grant);
 });
+
+// A bench that does not exist and one outside the grants are the same page,
+// inside the shell: only the key in it differs.
+test('TestNoAccessIsOnePageInTheShell', async () => {
+  const shown = async (key: string) => {
+    serve({ me: () => [200, { principal: 'ada' }] });
+    history.replaceState(null, '', `/k/${key}/changes`);
+    const page = render(App, {});
+    await vi.waitFor(() => expect(page.querySelector('h1')?.textContent).toBe("You can't see this bench"));
+    expect(page.querySelector('.vk-appshell .vk-appshell__main h1')).not.toBeNull();
+    const main = page.querySelector('.vk-appshell__main')!.innerHTML.replaceAll(key, 'KEY');
+    page.remove();
+    return main;
+  };
+  expect(await shown('gone')).toBe(await shown('b1'));
+});

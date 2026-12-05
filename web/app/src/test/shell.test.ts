@@ -90,3 +90,16 @@ test('TestDefaultAppearanceIsDaylight', () => {
   expect(loadAppearance().theme).toBe('dark');
   localStorage.removeItem('superbench.appearance');
 });
+
+// Signed out (a 401 on a read): the signed-out frame, with no destinations
+// and the account "not signed in", pointing at bench-web's sign-in page.
+test('TestSignedOutFrame', async () => {
+  serve({ me: () => [401, { reauth: '/signin?return=%2F' }], benches: () => [401, { reauth: '/signin?return=%2F' }] });
+  history.replaceState(null, '', '/');
+  const page = render(App, {});
+  await vi.waitFor(() => expect(page.querySelector('.vk-appnav__account')?.getAttribute('aria-label')).toBe('Account: not signed in'));
+  expect(page.querySelector('.vk-appnav__account')?.getAttribute('href')).toBe('/signin');
+  expect(page.querySelectorAll('.vk-appnav__item')).toHaveLength(0);
+  expect(page.querySelector('h1')?.textContent).toBe('Sign in to SuperBench');
+  expect([...page.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/signin?return=%2F')).toBe(true);
+});
