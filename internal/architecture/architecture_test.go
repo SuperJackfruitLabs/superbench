@@ -169,7 +169,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webui"},
 				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.
 				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.
-				"internal/webui":                   {},                       // The built page app, embedded; no code.
+				"internal/webui":                   {},                       // The built page app, embedded, and the frame of bench-web's own pages.
 				"internal/remoteproto":             {"internal/benchlabels"}, // Wire types for /v2/remote/*; no authority.
 				"internal/webproto":                {"internal/benchlabels"}, // Wire types for /v2/web/*; no authority.
 				"internal/webdoor":                 {"internal/webproto"},    // A workspace front's pinned SSH client to the hosts' relay doors; x/crypto/ssh below.

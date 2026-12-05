@@ -6,6 +6,18 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Changed: SuperBench web now wears the suite's frame, like the other Super Jackfruit Labs apps: a
+  rail with the SuperBench mark, the account menu (Dark theme, Appearance…, Sign out), a masthead
+  and the keys in a status line, with the phone's header and tab bar below 900 px. The bench list,
+  a bench's head and the no-access page use the suite's page parts; the host filter and the host
+  column appear on a workspace front with more than one host. The sign-in, sign-out and key link
+  pages show the same frame, signed out. The bench page no longer shows a "Take over" button.
+- Changed: the default appearance is Daylight, as in the other apps. A choice already made in the
+  browser, Console included, is kept.
+- Fixed: the Appearance dialog rendered distorted, its vibe cards and accent grid crushed into a
+  narrow dialog. It now uses the wide, sectioned dialog the other apps use. The cause was the
+  dialog's width, not the Content-Security-Policy, which is unchanged.
+
 ## v0.0.11 — 2026-12-05
 
 - Fixed: an operator could not grant a person read access to the whole host. `bench workspace

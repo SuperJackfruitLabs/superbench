@@ -9,7 +9,9 @@ const S2 = 'c'.repeat(64);
 // Polling joins the newest page to the Earlier pages without repeating a
 // row, and Earlier sends each cursor with the snapshot it came with.
 test('TestTimelinePollingKeepsTheSeam', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  // The rows are told apart by their "x h ago": the clock is pinned to the fixtures' day, or after it every row reads "2 d ago".
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  vi.setSystemTime(new Date('2026-12-03T10:00:00Z'));
   let polls = 0;
   const calls = serve({
     'k/b1/timeline': (q) => {

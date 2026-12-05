@@ -129,6 +129,24 @@ private route to the host. Turning `web_acme` on accepts Let's Encrypt's subscri
 The session cookie is `Secure`, so Safari keeps no session over plain `http://` on a loopback
 address: for local use, use https or another browser.
 
+## The pages' look
+
+The pages wear the suite's frame, as every Super Jackfruit Labs web app does: a rail with the
+SuperBench mark, Benches and the account menu (your name, Dark theme, Appearance… and Sign out),
+a masthead and a status line with the keys. Below 900 px the rail becomes a header and a tab bar,
+and the bench list becomes cards. On a workspace front with more than one host, the list has a
+host filter and a host column.
+
+Appearance (in the account menu and at the foot of the rail) picks the vibe, light or dark, time
+of day and the accent. The choice is kept in this browser's local storage (`superbench.appearance`),
+never in a cookie. Without one the pages start in Daylight; a choice already made, Console
+included, is kept. The accent is SuperBench's cyan unless you pick another.
+
+The sign-in, sign-out and key link pages are `bench-web`'s own and run no script but the key
+link's. They draw the same frame, signed out, with the page app's stylesheet from `/assets/`.
+The Content-Security-Policy is unchanged (`style-src 'self'`): the pages set their few inline
+styles through the browser's style API, which the policy allows.
+
 ## The TLS files
 
 The installer creates no certificates; bring your own. `bench-web` reads both files at start as

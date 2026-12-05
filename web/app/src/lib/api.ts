@@ -136,7 +136,7 @@ export interface InventoryItem {
   storage: { used: Bytes; quota: Bytes; allocated: Bytes }; holder?: Holder; held_since?: Known; needs_person?: Need[];
 }
 export interface Now {
-  key: string; phase: string; availability: string; holder?: Holder; held_since: Known; last_write: Known;
+  key: string; bench_id: string; phase: string; availability: string; holder?: Holder; held_since: Known; last_write: Known;
   checkpoint?: Checkpoint; checkpoint_confirmed_at?: Known; pending_checkpoint: boolean; terminal_live: boolean; needs_person: Need[];
 }
 export interface HostTotals { host: { label: string }; disk: { used: Bytes; available: Bytes; total: Bytes }; benches: number; benches_held: number }

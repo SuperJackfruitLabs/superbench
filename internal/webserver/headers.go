@@ -9,6 +9,10 @@ import (
 )
 
 // The headers every response carries (spec section 3, plan Global Constraints).
+// style-src stays 'self': the page's components set their few inline styles
+// through the CSSOM (element.style), which the policy does not block, and a
+// browser check of the Appearance dialog under this exact header logged no
+// violation.
 const (
 	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	noStore               = "no-store"

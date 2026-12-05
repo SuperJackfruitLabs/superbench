@@ -1,10 +1,11 @@
 <script lang="ts">
   // The sign-in pages are bench-web's own; this only points there.
+  import { Button } from '@superjackfruitlabs/vibekit-ui';
+  import PageHeading from '../shell/PageHeading.svelte';
   let { to = '/signin' }: { to?: string } = $props();
 </script>
 
-<section class="sb-noaccess">
-  <h1>Sign in to SuperBench</h1>
-  <p>Your session has ended or has not started.</p>
-  <p><a class="vk-link" href={to}>Sign in</a></p>
-</section>
+<div class="sb-narrow">
+  <PageHeading eyebrow="SuperBench" title="Sign in to SuperBench" lede="Your session has ended or has not started." />
+  <div class="sb-actions"><Button href={to}>Sign in</Button></div>
+</div>

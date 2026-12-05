@@ -48,7 +48,8 @@ type Server struct {
 	relay  Relayer
 	front  Front // workspace mode; nil standalone
 	now    func() time.Time
-	static fs.FS // the page app: index.html and hashed assets; nil serves none
+	static fs.FS  // the page app: index.html and hashed assets; nil serves none
+	style  string // the page app's stylesheet, which the server's own pages link
 
 	address netip.AddrPort // web_address as configured, for redirect_uri
 	public  string         // web_public_url: the origin when set
@@ -95,7 +96,7 @@ func New(c Config) (*Server, error) {
 	if relay == nil {
 		relay = NewRelay(c.Socket)
 	}
-	return &Server{ln: ln, tls: cfg, relay: relay, front: front, now: now, static: webui.Dist(), address: sw.WebAddress,
+	return &Server{ln: ln, tls: cfg, relay: relay, front: front, now: now, static: webui.Dist(), style: webui.Stylesheet(webui.Dist()), address: sw.WebAddress,
 		public: sw.WebPublicURL, proxy: front != nil || sw.WebPublicURL != "" && sw.WebAddress.Addr().Unmap().IsLoopback(),
 		keys: sw.RemoteKeys, seal: seal, tokens: newTokenClient(), signins: newSignins()}, nil
 }
