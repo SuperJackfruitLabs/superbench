@@ -60,6 +60,7 @@ test('TestPhoneBenchTitleAndTabs', async () => {
     const page = generatedBench();
     await vi.waitFor(() => expect(page.querySelector('.vk-factlist')).not.toBeNull());
     expect([...document.querySelectorAll('h1')].map((h) => h.textContent?.trim())).toEqual(['sandbox']);
+    expect(page.querySelector('.sb-tabs > .vk-tabs')).not.toBeNull();
   } finally {
     media.phone = false;
   }
@@ -96,4 +97,7 @@ test('TestLayoutRulesArePinned', () => {
   expect(css).toMatch(/\.vk-datatable__table \.sb-key \{[^}]*white-space: nowrap/);
   expect(css).toMatch(/\.sb-holder \{[^}]*max-width:/);
   expect(css).toMatch(/\.sb-holder\.sb-mono \{[^}]*white-space: nowrap/);
+  expect(css).toMatch(/\.vk-datatable__card dl \{[^}]*align-items: baseline/);
+  expect(css).toMatch(/\.sb-tabs \{[^}]*overflow-x: auto/);
+  expect(css).toMatch(/\.sb-tabs \.vk-tabs \{[^}]*flex-wrap: nowrap/);
 });

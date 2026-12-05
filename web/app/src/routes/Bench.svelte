@@ -93,7 +93,8 @@
   {/if}
 </section>
 
-<Tabs label="Bench" items={tabs} value={tab} />
+<!-- One row of tabs at every width: on a phone the row scrolls sideways, the page does not. -->
+<div class="sb-tabs"><Tabs label="Bench" items={tabs} value={tab} /></div>
 
 {#if n && now}
   {#if tab === 'changes'}

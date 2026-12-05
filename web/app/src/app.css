@@ -38,6 +38,9 @@
 .vk-datatable__table .vk-datatable__open { overflow-wrap: normal; }
 .sb-holder { display: block; min-width: 12ch; max-width: 24ch; overflow-wrap: anywhere; }
 .sb-holder.sb-mono { font: var(--vk-type-meta); font-family: var(--vk-font-mono); white-space: nowrap; }
+/* On a phone each row is a card of label and value pairs: each label sits on its value's first
+   line, with room between pairs so a two-line value never crowds the next label. */
+.vk-datatable__card dl { align-items: baseline; row-gap: var(--vk-space-3); }
 .sb-needlist { margin: 0; padding-left: var(--vk-space-4); }
 .sb-quiet { margin: 0; color: var(--vk-color-muted); font: var(--vk-type-meta); }
 
@@ -51,6 +54,11 @@
   border-radius: var(--vk-radius-md); background: var(--vk-color-surface); box-shadow: 0 0 0 1px var(--vk-color-line);
 }
 .sb-now__title { margin: 0; font: var(--vk-type-eyebrow); color: var(--vk-color-muted); text-transform: uppercase; letter-spacing: .06em; }
+
+/* A bench's tabs stay one row: on a narrow screen the row scrolls sideways inside its box, the page
+   does not. The padding keeps each tab's 44px target and focus ring inside the box. */
+.sb-tabs { min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: var(--vk-space-2) 0; margin: calc(-1 * var(--vk-space-2)) 0; }
+.sb-tabs .vk-tabs { flex-wrap: nowrap; }
 
 /* Changes, files and logs: a list beside a code pane. */
 .sb-split {
