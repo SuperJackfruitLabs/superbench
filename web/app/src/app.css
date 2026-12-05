@@ -118,3 +118,12 @@ span.sb-item:hover { background: none; }
 /* A page's head on a phone, under the phone header that carries its title (shell/PageHeading.svelte). */
 .sb-phonehead { display: flex; flex-direction: column; gap: var(--vk-space-2); }
 .sb-phonehead__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--vk-space-2); }
+
+/* bench-web's own pages (sh-root--server) run no script, so vibekit's phone frame, switched on in
+   script, never starts there. Below the shell's phone width they drop the rail and keep the
+   masthead as their header, as the app's phone frame does. */
+@media (max-width: 899.98px) {
+  .sh-root--server .vk-appshell { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "main" "status"; column-gap: 0; padding: var(--vk-space-2); }
+  .sh-root--server .vk-appshell__nav { display: none; }
+  .sh-root--server .page { padding: var(--vk-space-4) var(--vk-space-4) var(--vk-space-6); gap: var(--vk-space-4); }
+}

@@ -1,6 +1,9 @@
 package webui
 
 import (
+	"io/fs"
+	"regexp"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -27,5 +30,23 @@ func TestStylesheetIsTheBuiltOne(t *testing.T) {
 	}
 	if got := Stylesheet(Dist()); got == "" {
 		t.Error("the committed build links no stylesheet")
+	}
+}
+
+// TestServerFrameHasAPhoneLayout: bench-web's own pages run no script, so
+// vibekit's phone frame (switched on in script) never starts there; the
+// built stylesheet drops their rail below the shell's phone width instead.
+func TestServerFrameHasAPhoneLayout(t *testing.T) {
+	var page strings.Builder
+	if err := WritePage(&page, Page{Title: "Sign in"}); err != nil || !strings.Contains(page.String(), `class="sh-root sh-root--server"`) {
+		t.Fatalf("frame root: %v %s", err, page.String())
+	}
+	css, err := fs.ReadFile(Dist(), strings.TrimPrefix(Stylesheet(Dist()), "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := regexp.MustCompile(`@media[^{]*899\.98px[^{]*\{[^@]*\.sh-root--server \.vk-appshell__nav\{display:none\}`)
+	if !rule.Match(css) {
+		t.Fatal("the built stylesheet has no phone rule for the server frame")
 	}
 }

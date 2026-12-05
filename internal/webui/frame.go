@@ -33,7 +33,7 @@ var frame = template.Must(template.New("page").Parse(`<!doctype html>
 <title>{{.Title}} · SuperBench</title>
 {{if .Style}}<link rel="stylesheet" href="{{.Style}}">{{end}}
 {{if .Script}}<script src="{{.Script}}" defer></script>{{end}}</head>
-<body><div class="sh-root"><div class="vk-appshell vk-appshell--daylight" data-product="superbench"><a class="vk-appshell__skip vk-visually-hidden-focusable" href="#main">Skip to content</a>
+<body><div class="sh-root sh-root--server"><div class="vk-appshell vk-appshell--daylight" data-product="superbench"><a class="vk-appshell__skip vk-visually-hidden-focusable" href="#main">Skip to content</a>
 <div class="vk-appshell__nav"><nav class="vk-appnav vk-appnav--daylight" aria-label="SuperBench"><a class="vk-appnav__mark" href="/" aria-label="SuperBench home">` + markSVG + `</a><ul class="vk-appnav__list"></ul><div class="vk-appnav__foot"><a class="vk-appnav__account" href="/signin" aria-label="Account: not signed in"><span class="vk-appnav__who">?</span></a></div></nav></div>
 <div class="vk-appshell__top"><div class="sh-top"><div class="vk-masthead vk-masthead--daylight"><header class="vk-masthead__bar"><div class="vk-masthead__head"><p class="vk-masthead__eyebrow vk-visually-hidden">SuperBench · {{.Title}}</p><p class="vk-masthead__h1 vk-masthead__h1--sm"><span class="vk-masthead__title">{{.Title}}</span></p></div></header></div><div class="sh-signature" data-signature><div class="sig-sky" aria-hidden="true"><div class="vk-sky" data-phase="noon"><span class="vk-sky__sun" aria-hidden="true"></span></div></div></div></div></div>
 <main id="main" class="vk-appshell__main" tabindex="-1"><div class="page sb-page sb-narrow sb-signin">
