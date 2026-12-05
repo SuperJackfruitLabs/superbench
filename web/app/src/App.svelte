@@ -72,12 +72,6 @@
     dark={theme === 'dark'} ontoggletheme={toggleTheme} onappearance={() => (picking = true)}>
     {#if route.name === 'bench'}
       <nav class="sb-crumbs" aria-label="Breadcrumb"><a href="/">Benches</a><span aria-hidden="true">/</span>{#if route.host}<span>{route.host}</span><span aria-hidden="true">/</span>{/if}<span>{route.key}</span></nav>
-    {:else if session.hosts && route.name === 'benches'}
-      <label class="sb-hostpick"><span class="vk-visually-hidden">Host</span>
-        <select class="sb-search" bind:value={session.picked}>
-          <option value="">All hosts</option>
-          {#each session.hosts as h (h)}<option value={h}>{h}</option>{/each}
-        </select></label>
     {/if}
     {#if session.signIn}
       <SignIn to={session.signIn} />
