@@ -84,13 +84,16 @@
 - Create: `docs/` operations page on how SuperBench deploys (merge → staging, tag → production, what the upgrade does, rollback, the exit codes, manual fallback `install.py --upgrade`). Put it in the docs-site nav beside the existing upgrade docs, and add a CHANGELOG entry.
 
 **Interfaces:**
-- Consumes: `upgrade.sh` inside the release tarball (Task 1). Estate's `/etc/superbench-deploy/targets.env` on the VM host (Task 4) supplies `BENCH_SSH` (the ssh destination of the bench VM's upgrade key) and `FRONT_SSH` (the ssh destination of the front host's front door), with the key paths.
-- Produces: `release.sh v<x.y.z>`.
-  1. It runs `ssh $BENCH_SSH v<x.y.z>`. That key on the bench VM is forced to `superbench-upgrade` (estate Task 4). The forced command downloads the tag's `superbench_linux_amd64.tar.gz` and `SHA256SUMS` from the GitHub release and runs `upgrade.sh` from that tarball.
-  2. If the bench upgrade succeeds, it runs `ssh $FRONT_SSH v<x.y.z>`.
-  3. It exits with the first failure's code.
+- Consumes: `upgrade.sh` inside the release tarball (Task 1). Estate's targets file on the VM host (Task 4) supplies `BENCH_SSH` (the ssh destination of the bench VM's upgrade key) and `BENCH_KEY` (that key's path).
+- Produces: `release.sh v<x.y.z>`. It runs `ssh -i "$BENCH_KEY" $BENCH_SSH v<x.y.z>` and passes the exit code through. That key is forced on the bench VM to `superbench-upgrade` (estate Task 4), which downloads the tag's `superbench_linux_amd64.tar.gz` and `SHA256SUMS` and runs `upgrade.sh` from that tarball.
+- Produces: `.github/workflows/front.yml`.
+  - It runs after the `release` workflow completes successfully for a `v*` tag, on github.com only, and only when `vars.FRONT_DEPLOY == 'on'`.
+  - It runs `ssh -i … root@$FRONT_HOST superbench-front <tag>`, with secrets `FRONT_SSH_KEY` and `FRONT_KNOWN_HOSTS` and variable `FRONT_HOST`.
+  - That key is the front host's existing release key, forced to its `prod-deploy` door; Task 4 adds a `superbench-front` case there.
+  - It fails when the door fails.
+- Ruling: the front step runs from GitHub, not from the VM host. Estate's rule is that the VM host holds no key to other hosts, so no host holds a key to another.
 
-- [ ] **Step 1:** Write `release.sh`. Validate the tag with `^v[0-9]+\.[0-9]+\.[0-9]+$` and name no host.
+- [ ] **Step 1:** Write `release.sh` and `front.yml`. Validate the tag with `^v[0-9]+\.[0-9]+\.[0-9]+$` and name no host.
 - [ ] **Step 2:** Write the docs page and the config change. Docs build must pass.
 - [ ] **Step 3:** Run the full CI through the runner (`check-ci.py`, `check-webui.sh`, docs build). Expected: PASS.
 - [ ] **Step 4: Commit** `release: a tag deploys the bench host and the workspace front`.
