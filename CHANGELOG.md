@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.11 — 2026-12-05
+
 - Fixed: an operator could not grant a person read access to the whole host. `bench workspace
   remote-grant add --scope host` was refused as an invalid request although the host scope exists
   for operators; it is now accepted from an operator and still refused (`forbidden`) from a
@@ -15,6 +17,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   viewer's "Sign-in is not available right now" had no trace. `bench-web` now logs
   `bench-web: host <name>: <class>` once each time a host's state changes, as it already did for
   reads.
+- Upgrading from v0.0.10: the state schema stays 35 and no setting, activation switch or
+  installed file other than the executables changes, so there is no `bench migrate`. Replace the
+  executables as `docs/pilot-installation.md` describes under "Upgrade the executables"
+  (`install.py --upgrade`). The host grant needs the new `bench` and `benchd`; the sign-in log
+  needs the new `bench-web` on the front.
 
 ## v0.0.10 — 2026-12-04
 
