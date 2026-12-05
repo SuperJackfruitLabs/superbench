@@ -545,6 +545,10 @@ func TestSignInRefusals(t *testing.T) {
 	if f.door.requests("POST", "/v2/web/sessions")[1].host != "b" {
 		t.Fatal("b was not opened after a failed")
 	}
+	// The door's failure is logged, by host and class only.
+	if n := strings.Count(f.logs.String(), "bench-web: host a: unreachable"); n != 1 {
+		t.Fatalf("sign-in door failure logged %d times: %q", n, f.logs.String())
+	}
 	f.door.setDown("a", nil)
 	// Another person's token on this browser: b refuses the renewal.
 	other := randomText(32)

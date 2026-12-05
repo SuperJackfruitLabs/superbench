@@ -519,8 +519,10 @@ func (s *Sessions) present(ctx context.Context, host Host, handle, source string
 	}
 	r, err := s.door.Do(ctx, host.Name, webproto.RelayRequest{Method: http.MethodPost, Path: pathSessions, Session: handle, Source: source, Body: body})
 	if err != nil {
+		s.note(host.Name, unreachable(err))
 		return webproto.Session{}, "", err
 	}
+	s.note(host.Name, "")
 	got, err := webproto.ParseSessionReply(r.Body)
 	var refusal *webproto.APIError
 	switch {

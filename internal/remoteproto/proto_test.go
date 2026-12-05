@@ -155,6 +155,7 @@ func TestParseGrantRequestStrict(t *testing.T) {
 	}{
 		"add-scope":   {head("grant_add", "principal", "alice@example.com", "scope", "label:board=a"), GrantRequest{Version: Version, Operation: "grant_add", Principal: "alice@example.com", Scope: "label:board=a"}},
 		"add-key":     {head("grant_add", "principal", "agentpod:usr_1", "key", "card", "expires_at", "2026-11-29T20:00:00Z"), GrantRequest{Version: Version, Operation: "grant_add", Principal: "agentpod:usr_1", Key: "card", ExpiresAt: "2026-11-29T20:00:00Z"}},
+		"add-host":    {head("grant_add", "principal", "accounts:prn_1", "scope", "host"), GrantRequest{Version: Version, Operation: "grant_add", Principal: "accounts:prn_1", Scope: "host"}},
 		"remove":      {head("grant_remove", "grant_id", testGrant), GrantRequest{Version: Version, Operation: "grant_remove", GrantID: testGrant}},
 		"list":        {head("grant_list"), GrantRequest{Version: Version, Operation: "grant_list"}},
 		"list-filter": {head("grant_list", "principal", "alice@example.com", "key", "card"), GrantRequest{Version: Version, Operation: "grant_list", Principal: "alice@example.com", Key: "card"}},
@@ -185,6 +186,9 @@ func TestParseGrantRequestStrict(t *testing.T) {
 		"unknown-field":      head("grant_add", "principal", "a", "key", "card", "holder", "x"),
 		"bad-key":            head("grant_add", "principal", "a", "key", "-card"),
 		"bad-scope":          head("grant_add", "principal", "a", "scope", "card"),
+		"host-suffix":        head("grant_add", "principal", "a", "scope", "host:x"),
+		"host-upper":         head("grant_add", "principal", "a", "scope", "HOST"),
+		"host-space":         head("grant_add", "principal", "a", "scope", "host "),
 		"not-utc":            head("grant_add", "principal", "a", "key", "card", "expires_at", "2026-11-29T20:00:00+01:00"),
 		"fraction":           head("grant_add", "principal", "a", "key", "card", "expires_at", "2026-11-29T20:00:00.5Z"),
 		"not-rfc3339":        head("grant_add", "principal", "a", "key", "card", "expires_at", "2026-11-29 20:00:00"),
