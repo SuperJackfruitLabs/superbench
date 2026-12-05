@@ -164,7 +164,7 @@ func grantRequest(verb string, args []string, stderr io.Writer) (remoteproto.Gra
 	switch verb {
 	case "add":
 		principal := f.String("principal", "", "who may watch (required)")
-		scope := f.String("scope", "", "bench:<id> or label:<k>=<v>, instead of a key")
+		scope := f.String("scope", "", "bench:<id>, label:<k>=<v> or host (every bench, operator only), instead of a key")
 		expires := f.Duration("expires", 0, "grant lifetime, such as 8h; default never")
 		if err := f.Parse(args); err != nil {
 			return r, err

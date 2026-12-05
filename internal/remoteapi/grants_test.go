@@ -198,6 +198,23 @@ func TestOperatorGrantAddListRemove(t *testing.T) {
 	refusal(t, body, "grant_add", "invalid_request")
 }
 
+// TestHostGrantOperatorOnly: the socket carries the host scope; an operator
+// adds it (read, every bench) and a coordinator is refused even inside a
+// ceiling of every board.
+func TestHostGrantOperatorOnly(t *testing.T) {
+	f := newFixture(t)
+	watching(t, f, "board=*")
+	g := f.added(t, operator, "principal", "accounts:prn_1", "scope", "host")
+	if g.Scope != "host" || g.Mode != "read" || g.CreatedBy != "operator:1000" {
+		t.Fatalf("host grant %+v", g)
+	}
+	status, body := f.grants(t, suiteUID, "grant_add", "principal", "alice", "scope", "host", "expires_at", f.now.Add(time.Hour).Format(time.RFC3339))
+	if status != 403 {
+		t.Fatal("coordinator host grant", status, string(body))
+	}
+	refusal(t, body, "grant_add", "forbidden")
+}
+
 func TestGrantListCapped(t *testing.T) {
 	f := newFixture(t)
 	watching(t, f)

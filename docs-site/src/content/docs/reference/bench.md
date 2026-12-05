@@ -208,8 +208,11 @@ session row names its `access`, `grant_id` and `principal`. While `web` or `web_
 lists the open web sessions (`web_sessions`): `principal`, `method`, `source`, `via` (`socket` or
 `relay:<name>`) and `started_at`, never a handle.
 
-`remote-grant add` takes a principal and either `--scope` (`bench:ID` or `label:KEY=VALUE`) or a
-workspace key, never both. `--expires` is a duration, so `8h` expires eight hours from now; without it
+`remote-grant add` takes a principal and either `--scope` (`bench:ID`, `label:KEY=VALUE` or `host`)
+or a workspace key, never both. `host` is read access to every bench on the host, now and later, plus
+the host's totals; only an operator may add it, and a coordinator asking for it is refused
+`forbidden`. For example, to let a person who signs in through an issuer named `accounts` see the
+whole host: `remote-grant add --principal accounts:SUB --scope host`. `--expires` is a duration, so `8h` expires eight hours from now; without it
 the grant never expires, which only an operator may ask for. `remove` takes the grant ID. While
 `remote_watchers` is off, all three `remote-grant` verbs and `remote-watch` answer `watchers_off`. `remote-watch`
 asks for a 15-minute read-only certificate for one principal on one workspace under a grant that

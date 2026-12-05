@@ -491,9 +491,10 @@ func WholeSecond(s string) bool {
 	return err == nil && s != "" && Stamp(t) == s
 }
 
-// scoped bounds a grant scope: "bench:" or "label:" and printable text.
+// scoped bounds a grant scope: "host", or "bench:" or "label:" and printable
+// text. Who may add a host grant (an operator alone) is remotestate's to say.
 func scoped(s string) bool {
-	return (strings.HasPrefix(s, "bench:") || strings.HasPrefix(s, "label:")) && len(s) <= maxScope && printable(s) && !strings.Contains(s, " ")
+	return s == "host" || (strings.HasPrefix(s, "bench:") || strings.HasPrefix(s, "label:")) && len(s) <= maxScope && printable(s) && !strings.Contains(s, " ")
 }
 
 // ParseGrantRequest accepts exactly the fields of one grant operation. A
