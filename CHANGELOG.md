@@ -6,6 +6,19 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Added: SuperBench's own hosts deploy from CI. A merge to main upgrades the staging host; a
+  `v*` tag can upgrade the bench host from the release's archive, publish the release once the
+  upgrade succeeds, and then move the workspace front to the release's `bench-web` (which can
+  also be run by hand for a published release). Tag deploys are switched on separately, after
+  staging has run; until then a tag only publishes the release. Every deploy runs the archive's
+  `upgrade.sh`, which checks the archive, refuses a downgrade or a release that changes a packaged
+  file other than the executables, backs up the state, installs, migrates, checks the host and
+  that every lease is still held by its holder, and otherwise rolls back to the previous
+  executables and state. "How SuperBench deploys" in the docs covers the steps, the exit codes,
+  the logs, turning deploys on and the manual fallback, `install.py --upgrade`.
+- Changed: the release archive also carries `upgrade.sh` and `deploy/linux/` (the installer and
+  the files it installs) next to the six commands, so a host upgrades with the installer of the
+  version it installs.
 - Fixed: SuperBench web showed generated ids as titles. A bench whose key is generated (such as
   `cp_` and 64 hex digits) is now named by its repositories in the masthead, the page heading,
   the crumbs and the bench list, with the key shortened in the middle under the name (full on
@@ -26,14 +39,6 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 - Fixed: the Appearance dialog rendered distorted, its vibe cards and accent grid crushed into a
   narrow dialog. It now uses the wide, sectioned dialog the other apps use. The cause was the
   dialog's width, not the Content-Security-Policy, which is unchanged.
-- Added: SuperBench's own hosts deploy from CI. A merge to main upgrades the staging host; a
-  `v*` tag upgrades the bench host from the release's archive, publishes the release once the
-  upgrade succeeds, and then moves the workspace front to the release's `bench-web` (which can
-  also be run by hand for a published release). Every deploy runs the
-  archive's `upgrade.sh`, which checks the archive, backs up the state, installs, migrates, checks
-  the host and that every lease is still held by its holder, and otherwise rolls back to the
-  previous executables and state. "How SuperBench deploys" in the docs covers the steps, the exit
-  codes, the logs and the manual fallback, `install.py --upgrade`.
 
 ## v0.0.11 — 2026-12-05
 

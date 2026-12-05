@@ -8,7 +8,8 @@
 # next to the six commands and deploy/linux/, so a host runs the upgrade code of the
 # version it installs.
 #
-# Steps: verify the archive; unpack it; record the installed executables' sums; record
+# Steps: verify the archive; unpack it; refuse a downgrade; record the installed
+# executables' sums; refuse when a packaged file other than the executables differs; record
 # whether superbench-web is active and the holds benchd reports (as late as possible, just
 # before the stop); stop benchd; back up the state directory and /etc/superbench; install
 # with the archive's deploy/linux/install.py --upgrade; migrate as superbench; start; wait
@@ -22,6 +23,14 @@
 # the self-check must pass, and superbench-web is started again if it is enabled. There
 # is no previous build to return to: a failure (or a signal) here exits 1 only when benchd
 # is still active and healthy, and 3 otherwise.
+#
+# Refusals before the stop (exit 1, nothing changed):
+# - A downgrade: when both the installed and the new version are plain X.Y.Z and the new
+#   one sorts lower. Other versions (staging's <tag>-main.<sha>) are not ordered.
+# - A packaged file that differs: install.py --upgrade replaces only the executables, so a
+#   release that changes a unit, the start wrapper, the sudo rule, sysusers or tmpfiles is
+#   upgraded by hand (the archive's installer with --upgrade, after reviewing the changed
+#   files). deploy/linux/upgrade_check.py names each file, from install.py's own list.
 #
 # Holds: benchd leases have no expiry; a lease ends only when it is released or reclaimed.
 # Every (key, holder) pair benchd lists just before the stop must be listed after the
@@ -140,6 +149,21 @@ installed_sums() {
     [ -f "$f" ] || { echo "missing $f" >&2; return 1; }
     printf '%s  %s\n' "$(digest "$f")" "$n"
   done
+}
+
+# plain_version: X.Y.Z, nothing more.
+plain_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
+# older <a> <b>: true when plain version a sorts below plain version b.
+older() {
+  local a b i
+  IFS=. read -r -a a <<< "$1"
+  IFS=. read -r -a b <<< "$2"
+  for i in 0 1 2; do
+    [ "$((10#${a[$i]}))" -lt "$((10#${b[$i]}))" ] && return 0
+    [ "$((10#${a[$i]}))" -gt "$((10#${b[$i]}))" ] && return 1
+  done
+  return 1
 }
 
 version_of() { "$@" version 2>/dev/null | sed -n 's/^bench //p'; }
@@ -370,6 +394,9 @@ NEW="$(version_of "$work/x/bench")"
 # shellcheck disable=SC2086  # NAMES is a fixed word list
 (cd "$work/x" && sha256sum $NAMES) > "$work/new.sums" || refuse unpack "cannot hash the archive's executables"
 say "unpack: $NEW"
+if plain_version "$OLD" && plain_version "$NEW" && older "$NEW" "$OLD"; then
+  refuse downgrade "$NEW is older than the installed $OLD"
+fi
 
 DATA="$(python3 -c '
 import json, os, sys
@@ -418,6 +445,14 @@ if cmp -s "$work/prev.sums" "$work/new.sums"; then
   exit 0
 fi
 say "previous: recorded the installed executables' sums"
+
+if ! differs="$(python3 "$work/x/deploy/linux/upgrade_check.py" --root "${R:-/}")"; then
+  while IFS= read -r line; do
+    [ -n "$line" ] && say "refused: $line; upgrade by hand"
+  done <<< "$differs"
+  refuse packaged "this release changes a packaged file; see deploys.md"
+fi
+say "packaged: the installed files match this release's"
 
 if [ -e "$BACKUPS/superbench-deploy-$TS" ] || [ -e "$UPGRADES/deploy-$TS" ]; then
   refuse backup "a backup named $TS exists already"

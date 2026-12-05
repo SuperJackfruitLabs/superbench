@@ -155,3 +155,32 @@ hand steps. The deploy itself must be tested continuously, not trusted on first 
 - **Call — rollback drill:** no hidden failure switch in shipped scripts. The drill deploys a
   commit from a throwaway branch whose doctor check fails on purpose. The staging door accepts
   any fetched commit.
+
+## As built
+
+Where the shipped code differs from the design above:
+
+- **The front step runs from GitHub.** A `front` workflow, started by a successful `Release` run
+  (or by hand with a published tag), calls the front host's own door. The release hook does not
+  call two doors, and the VM host holds no key to the front host. The `FRONT_DEPLOY` repository
+  variable turns it on.
+- **No `smoke`.** `upgrade.sh`'s own checks are the release's gate: `/healthz`, the host
+  self-check and the holds.
+- **Production deploy is off in this change.** `.github/release-config.json` has no `deploy` or
+  `deploy_from_release` yet. A one-line follow-up turns tag deploys on, after the hosts' doors are
+  provisioned, the production settings are set and the staging rollback drill has passed. Until
+  then a tag only publishes the release.
+- **The doctor is a three-part host self-check.** There is no host-local `bench doctor`. The
+  check is: `superbench` is active, the installed `bench` reports the new build, and
+  `bench workspace host_status` answers over benchd's socket.
+- **The holds rule.** Leases have no expiry. Every (key, holder) pair `bench workspace status`
+  lists just before the stop must be listed after the start, with the same holder, or the upgrade
+  rolls back. benchd's own `initialization` lease is exempt, because it ends by itself. No
+  renewal check is made: there is no non-destructive way to renew.
+- **Preflight refusals before the stop** (exit 1, nothing changed):
+  - **A downgrade.** Both versions are plain `X.Y.Z` and the new one sorts lower.
+  - **A changed packaged file.** A packaged file other than the six executables differs from the
+    archive's, judged by `deploy/linux/upgrade_check.py` with `install.py`'s own list. Such a
+    release is upgraded by hand, as the deploys page describes.
+- **The release archive carries `deploy/linux/`** (the installer and its files) beside `upgrade.sh`,
+  because `install.py` reads its sibling files and the production bench host fetches nothing else.

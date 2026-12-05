@@ -1,6 +1,6 @@
 ---
 title: How SuperBench deploys
-description: A merge to main deploys the staging host; a release tag deploys the bench host and then the workspace front. What the upgrade script does, which leases must survive it, how it rolls back, its exit codes, where its logs are and the manual fallback.
+description: A merge to main deploys the staging host; a release tag deploys the bench host and then the workspace front. What the upgrade script does, which leases must survive it, how it rolls back, its exit codes, where its logs are, how to turn deploys on and the manual fallback.
 status: wet paint
 ---
 
@@ -18,9 +18,10 @@ commit, runs the `upgrade.sh` from that archive on it, and then moves the stagin
 to the new `bench-web`. If the front does not come back healthy, the previous `bench-web` goes
 back and the deploy fails.
 
-**A `v<x.y.z>` tag on main deploys the release.** The `Release` workflow checks that the tag's
-commit is on main and that main's CI passed for it, builds and attests the archive and its
-`SHA256SUMS`, and serves them as a pre-release. Then:
+**A `v<x.y.z>` tag on main deploys the release**, once tag deploys are switched on (see
+[Turning deploys on](#turning-deploys-on); until then a tag only publishes the release, as before).
+The `Release` workflow checks that the tag's commit is on main and that main's CI passed for it,
+builds and attests the archive and its `SHA256SUMS`, and serves them as a pre-release. Then:
 
 1. **The bench host.** The release door runs the tag's own release script, which makes one
    forced call to the bench host. There, `superbench-upgrade v<x.y.z>` downloads the
@@ -52,7 +53,9 @@ address, its key and its pinned host key; the repository variable `FRONT_DEPLOY`
 `superbench_linux_amd64.tar.gz` and `SHA256SUMS`. In order:
 
 1. Checks the archive against its line in `SHA256SUMS` and unpacks it. Nothing on the host has
-   changed yet; a mismatch, or a `benchd` that does not answer, refuses here.
+   changed yet; a mismatch, or a `benchd` that does not answer, refuses here. So do a downgrade
+   (a plain `x.y.z` build older than the installed one; staging's `<tag>-main.<commit>` builds
+   are not ordered) and a release that changes a packaged file (below).
 2. Records the sums of the installed executables, whether `superbench-web` is active, and the
    leases `benchd` lists, as late as possible.
 3. Stops `benchd`, backs up the state directory and every file in `/etc/superbench`.
@@ -66,6 +69,30 @@ address, its key and its pinned host key; the repository variable `FRONT_DEPLOY`
 The same build again does nothing harmful: when the installed executables already are this build,
 nothing is stopped or backed up. The host must still be healthy, and a stopped `benchd` (left by a
 run that died halfway) is migrated and started first.
+
+## A release that changes a packaged file
+
+The installer's `--upgrade` mode replaces only the six executables. A release that also changes
+another file the installer places (the `superbench` or `superbench-web` unit, the
+`superbench-start` wrapper, the sudo rule, or the sysusers or tmpfiles entries) is not deployed by
+CI. Before it stops `benchd`, the upgrade compares those files with the archive's, using the
+installer's own list, and refuses (exit `1`, nothing changed) with one line per file:
+
+```
+upgrade: refused: /etc/systemd/system/superbench.service differs; upgrade by hand
+```
+
+Staging then refuses every merge, and a tag goes back to a draft, until the host is upgraded by
+hand. As root on the host:
+
+1. Unpack the release archive into a new directory and review the changed files in its
+   `deploy/linux/` against the installed ones (`diff -u`).
+2. Follow the pilot guide's
+   [Upgrade the executables](https://github.com/SuperJackfruitLabs/superbench/blob/main/docs/pilot-installation.md#upgrade-the-executables)
+   with that archive's installer and `--upgrade`, after copying each reviewed file from the
+   archive's `deploy/linux/` over its installed path (same mode), and run what a changed file needs: `systemd-sysusers` for sysusers, `systemd-tmpfiles --create`
+   for tmpfiles, `systemctl daemon-reload` for a unit.
+3. Rerun the deploy. The upgrade now finds the same build, checks the host and succeeds.
 
 ## Leases survive the upgrade
 
@@ -129,3 +156,51 @@ does the same by hand: stop the service, then run the installer from the archive
 `deploy/linux/` with `--upgrade`, `--previous`, `--sums` and `--backup`, migrate, and start it
 again. It neither checks the leases nor rolls back by itself. As root on the bench host, the same
 script CI uses also runs by hand: `superbench-upgrade v<x.y.z>`.
+
+## Turning deploys on
+
+Each path is off until its settings are in place, and tag deploys stay off until a separate
+one-line change. Host names, keys and pinned host keys live only in the repository's settings,
+never in the repository.
+
+**Staging**, at repository level:
+
+| Name | Kind | What |
+| --- | --- | --- |
+| `STAGING_HOST` | variable | The staging host's address. |
+| `STAGING_SSH_KEY` | secret | The private key its door accepts. |
+| `STAGING_KNOWN_HOSTS` | secret | Its pinned host key. |
+| `STAGING_DEPLOY` | variable | `on` turns the `staging` workflow on. |
+
+**Tag deploys**, in the GitHub environment that the release's deploy job and the `front` job run
+in (`.github/workflows/front.yml` names it):
+
+| Name | Kind | What |
+| --- | --- | --- |
+| `PROD_HOST` | variable | The host whose release door reaches the bench host. |
+| `PROD_SSH_KEY`, `PROD_KNOWN_HOSTS` | secrets | Its door's key and pinned host key. |
+| `FRONT_HOST` | variable | The workspace front's host. |
+| `FRONT_SSH_KEY`, `FRONT_KNOWN_HOSTS` | secrets | Its door's key and pinned host key. |
+
+The environment's deployment branch policy must allow both the `v*` tags (the release's deploy
+job runs on the tag) and `main` (the `front` workflow runs there).
+
+**In order:**
+
+1. Set up the doors on the hosts, then the staging settings, and turn staging on.
+2. Watch a few merges deploy, then run the rollback drill: deploy a throwaway commit whose
+   upgrade fails on purpose, and check that staging ends on the previous build, healthy, with its
+   leases held.
+3. Check the bench host by hand: the six executables are installed where the installer puts
+   them, `python3` and `sudo` are present, and `bench workspace status --socket
+   /run/superbench/benchd.sock` answers as root.
+4. Set the tag-deploy settings, then make the one change that turns tag deploys on, in
+   `.github/release-config.json`:
+
+   ```json
+   "deploy_from_release": true,
+   "deploy": { "ssh_command": "superbench" }
+   ```
+
+   and set the repository variable `FRONT_DEPLOY` to `on` at the same time, so the front follows
+   the bench host. Until then a tag publishes the release and moves no host.

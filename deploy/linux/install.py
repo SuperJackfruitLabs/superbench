@@ -362,7 +362,6 @@ def preflight_identity(root, prepare, lookup=account_ids):
 
 
 def payload(bin_dir, managed):
-    here = Path(__file__).resolve().parent
     result = {}
     architecture = None
     executables = [
@@ -388,6 +387,18 @@ def payload(bin_dir, managed):
         if name in ("bench-payload", "bench-sftp"):
             static_helper(data, name)
         result[target] = (data, 0o755)
+    result.update(packaged(managed))
+    return result
+
+
+def packaged(managed):
+    """Every file the installer places other than the executables: {target: (bytes, mode)}.
+
+    deploy/release/upgrade.sh compares these with the installed ones before an upgrade,
+    through upgrade_check.py, so the two lists cannot drift.
+    """
+    here = Path(__file__).resolve().parent
+    result = {}
     for source, target, mode in [
         ("superbench.service", "etc/systemd/system/superbench.service", 0o644),
         ("superbench-start", "usr/local/libexec/superbench-start", 0o755),

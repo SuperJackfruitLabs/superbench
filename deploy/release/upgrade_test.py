@@ -31,6 +31,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "upgrade.sh"
+LINUX = HERE.parent / "linux"
+sys.path.insert(0, str(LINUX))
+import install  # noqa: E402  (the packaged file list the host and the archive share)
 BIN = ("bench", "benchd", "bench-web")
 LIBEXEC = ("bench-quota", "bench-payload", "bench-sftp")
 NAMES = BIN + LIBEXEC
@@ -174,7 +177,7 @@ class Upgrade(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="sb-deploy-")
         self.addCleanup(self.tmp.cleanup)
-        top = Path(self.tmp.name)
+        top = Path(self.tmp.name).resolve()  # install.checked_path refuses symlinked parents
         self.root = top / "root"
         for d in ("usr/local/bin", "usr/local/libexec", "var/lib/superbench/state", "etc/superbench",
                   "var/backups", "var/tmp", "run/superbench"):
@@ -184,8 +187,15 @@ class Upgrade(unittest.TestCase):
         (self.root / "var/lib/superbench/state/bench.db").write_bytes(STATE_BYTES)
         (self.root / "etc/superbench/activation.json").write_text('{"data_root": "/srv/superbench-data"}\n')
         (self.root / "etc/superbench/remote-policy.json").write_text("{}\n")
-        self.env_file = self.root / "etc/superbench" / "benchd.env"
+        self.env_file = self.root / install.ENV_FILE
         self.env_file.write_bytes(ENV_BYTES)
+        # The packaged files this repository's installer places, as an installed host has them.
+        for relative, (data, mode) in install.packaged(True).items():
+            if relative != install.ENV_FILE:
+                path = self.root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                path.chmod(mode)
         self.previous = self.executables()
         self.stubs = top / "stubs"
         for name, text in STUBS.items():
@@ -207,7 +217,11 @@ class Upgrade(unittest.TestCase):
         archive = self.release / "superbench_linux_amd64.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
             files = dict(self.incoming)
-            files["deploy/linux/install.py"] = b"# the stub python3 stands in for the installer\n"
+            # deploy/linux/ as release.sh ships it. The stub python3 stands in for install.py's
+            # run; upgrade_check.py runs for real and imports it.
+            for path in sorted(LINUX.iterdir()):
+                if path.is_file() and not path.name.endswith("_test.py"):
+                    files["deploy/linux/" + path.name] = path.read_bytes()
             for name, data in files.items():
                 info = tarfile.TarInfo(name)
                 info.size, info.mode = len(data), 0o755
@@ -457,6 +471,43 @@ class Upgrade(unittest.TestCase):
         self.assertIn("upgrade: interrupted: FAILED by a signal", self.lines)
         self.assertNotIn("upgrade: refused: nothing changed", self.lines)
         self.assertEqual(self.lines[-1], "upgrade: ROLLBACK FAILED")
+
+    def test_changed_packaged_file_refuses_before_stop(self):
+        self.make_release()
+        unit = self.root / "etc/systemd/system/superbench.service"
+        unit.write_bytes(unit.read_bytes() + b"# an older unit\n")
+        result = self.run_upgrade()
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: refused: /etc/systemd/system/superbench.service differs; upgrade by hand",
+                      self.lines)
+        self.assertNotIn("stop superbench", self.calls())
+        self.assertEqual(self.sets(), [])
+        self.assert_previous_state()
+        self.assertEqual(self.lines[-1], "upgrade: rolled back to 0.0.1")
+
+    def test_packaged_file_mode_refuses_before_stop(self):
+        self.make_release()
+        (self.root / "usr/local/libexec/superbench-start").chmod(0o700)
+        result = self.run_upgrade()
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: refused: /usr/local/libexec/superbench-start has mode 700, not 755; "
+                      "upgrade by hand", self.lines)
+        self.assertNotIn("stop superbench", self.calls())
+
+    def test_downgrade_refuses_before_stop(self):
+        self.make_release(version="0.0.0")
+        result = self.run_upgrade()
+        self.assert_exit(result, 1)
+        self.assertIn("upgrade: downgrade: FAILED 0.0.0 is older than the installed 0.0.1", self.lines)
+        self.assertNotIn("stop superbench", self.calls())
+        self.assert_previous_state()
+
+    def test_staging_versions_are_not_ordered(self):
+        """A main build is labelled <tag>-main.<sha>; it cannot be ordered, so it is never a downgrade."""
+        self.make_release(version="0.0.0-main.abc1234")
+        result = self.run_upgrade()
+        self.assert_exit(result, 0)
+        self.assertEqual(self.lines[-1], "upgrade: done 0.0.1 -> 0.0.0-main.abc1234")
 
     def test_web_restarted_when_it_was_active(self):
         self.make_release()
