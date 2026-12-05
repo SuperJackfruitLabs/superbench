@@ -2,7 +2,8 @@
   // A bench page (artboards 2–5): the page head, the Now panel and the tabs.
   // Last write stays unknown and the terminal is not live until the live
   // terminal ships. Watching is read-only: nothing here takes or writes.
-  import { CopyId, FactList, Notice, PageHead, StateLabel, Tabs, type State } from '@superjackfruitlabs/vibekit-ui';
+  import { CopyId, FactList, Notice, StateLabel, Tabs, type State } from '@superjackfruitlabs/vibekit-ui';
+  import PageHeading from '../shell/PageHeading.svelte';
   import { onMount } from 'svelte';
   import { inventory, observe, Refused, type InventoryItem, type Now, type Observed } from '../lib/api';
   import { PHASE_WORDS, short, since } from '../lib/format';
@@ -65,7 +66,7 @@
 
 <section class="sb-benchhead">
   <div class="sb-benchhead__main">
-    <PageHead {crumbs} eyebrow="Bench" title={key} {byline} actions={copy} />
+    <PageHeading {crumbs} eyebrow="Bench" title={key} {byline} actions={copy} />
     {#if n && (n.phase === 'archived' || n.phase === 'reaped' || n.phase === 'reclaimed')}
       <p class="sb-meta">No live bench for this key: this is the newest archived one.</p>
     {/if}

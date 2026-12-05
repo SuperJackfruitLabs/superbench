@@ -114,3 +114,7 @@ span.sb-item:hover { background: none; }
 .sb-signin button:disabled { opacity: .6; cursor: default; }
 .sb-signin form, .sb-signin p { margin: 0; }
 .sb-inline { padding: 1px 6px; border-radius: var(--vk-radius-sm); background: var(--vk-color-surface); box-shadow: inset 0 0 0 1px var(--vk-color-line); font: 500 0.875em/1.4 var(--vk-font-mono); }
+
+/* A page's head on a phone, under the phone header that carries its title (shell/PageHeading.svelte). */
+.sb-phonehead { display: flex; flex-direction: column; gap: var(--vk-space-2); }
+.sb-phonehead__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--vk-space-2); }

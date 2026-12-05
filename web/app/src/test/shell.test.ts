@@ -3,7 +3,7 @@ import { DEFAULT_APPEARANCE, serializeAppearance } from '@superjackfruitlabs/vib
 import { expect, test, vi } from 'vitest';
 import App from '../App.svelte';
 import { loadAppearance } from '../lib/appearance';
-import { item, ok, render, serve } from './fixtures';
+import { BENCH, item, now, ok, render, serve } from './fixtures';
 import { media } from './setup';
 
 const button = (name: string) =>
@@ -117,6 +117,32 @@ test('TestPhoneWidthUsesThePhoneFrame', async () => {
     expect(page.querySelector('.vk-phonetabbar')?.textContent).toContain('Benches');
     expect(page.querySelector('.vk-phonetabbar')?.textContent).toContain('You');
     expect(page.querySelector('.vk-datatable__table')).toBeNull();
+    // One h1: the phone header's, naming the page.
+    expect([...document.querySelectorAll('h1')].map((h) => h.textContent?.trim())).toEqual(['Benches']);
+  } finally {
+    media.phone = false;
+  }
+});
+
+// Every page has one h1 at phone width: a bench (its key) and the no-access page.
+test('TestPhoneWidthHasOneHeading', async () => {
+  media.phone = true;
+  try {
+    serve({
+      me: () => [200, { principal: 'ada' }],
+      benches: () => ok('inventory', { items: [item('b1')], complete: true }),
+      'k/b1/now': () => ok('now', now('b1')),
+      'k/b1/changes': () => ok('diff', { key: 'b1', bench_id: BENCH, compare: 'worktree_base', complete: true, files: [] }),
+    });
+    history.replaceState(null, '', '/k/b1/changes');
+    const page = render(App, {});
+    await vi.waitFor(() => expect(page.querySelector('.vk-factlist')).not.toBeNull());
+    expect([...document.querySelectorAll('h1')].map((h) => h.textContent?.trim())).toEqual(['b1']);
+
+    history.replaceState(null, '', '/k/gone/changes');
+    dispatchEvent(new PopStateEvent('popstate'));
+    await vi.waitFor(() => expect(page.querySelector('[data-command]')).not.toBeNull());
+    expect([...document.querySelectorAll('h1')].map((h) => h.textContent?.trim())).toEqual(["You can't see this bench"]);
   } finally {
     media.phone = false;
   }

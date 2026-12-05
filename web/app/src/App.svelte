@@ -21,7 +21,12 @@
   const theme = $derived(attributes(appearance, phase)['data-theme']);
 
   const section = $derived(session.signIn ? 'Sign in' : route.name === 'benches' ? 'Benches' : 'Bench');
-  const title = $derived(session.signIn ? 'Sign in' : route.name === 'bench' ? route.key : route.name === 'benches' ? 'Benches' : 'Bench');
+  // The page's title: the masthead's line on a desktop, the phone header's h1 on a phone.
+  const title = $derived(
+    session.signIn ? 'Sign in to SuperBench'
+      : session.noAccess || route.name === 'missing' ? "You can't see this bench"
+      : route.name === 'bench' ? route.key : 'Benches',
+  );
 
   function moved() {
     path = location.pathname;

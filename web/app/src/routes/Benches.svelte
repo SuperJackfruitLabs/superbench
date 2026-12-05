@@ -3,8 +3,9 @@
   // only for a viewer whose grants include the host, then every bench the
   // viewer's grants cover. Polled every 10 s while the tab is visible.
   import {
-    DataTable, EmptyState, FigureRow, Notice, PageHead, SectionHeader, Segmented, StateLabel, type Column, type State,
+    DataTable, EmptyState, FigureRow, Notice, SectionHeader, Segmented, StateLabel, type Column, type State,
   } from '@superjackfruitlabs/vibekit-ui';
+  import PageHeading from '../shell/PageHeading.svelte';
   import { onMount } from 'svelte';
   import { inventory, merged, observe, Refused, type HostTotals, type InventoryItem } from '../lib/api';
   import { ago, bytes, NEED_WORDS, PHASE_WORDS, short, since } from '../lib/format';
@@ -108,7 +109,7 @@
 {#snippet sizeCell(r: Row)}<span class="sb-nowrap">{bytes(r.item.storage.used)}</span>{#if r.item.storage.quota.status === 'available'}<span class="sb-meta sb-block sb-nowrap">of {bytes(r.item.storage.quota)}</span>{/if}{/snippet}
 {#snippet checkpointCell(r: Row)}{r.item.checkpoint ? short(r.item.checkpoint.id) : 'none yet'}{#if r.item.pending_checkpoint}<span class="sb-meta sb-block">one pending</span>{/if}{/snippet}
 
-<PageHead eyebrow="SuperBench" title="Benches" lede="Every bench your watch grants cover. Read-only: looking is free, writing takes the lease." />
+<PageHeading eyebrow="SuperBench" title="Benches" lede="Every bench your watch grants cover. Read-only: looking is free, writing takes the lease." />
 
 {#if failed && failed !== 'no_access' && failed !== 'reauth'}
   <Notice tone="error" title="Benches are not available right now">benchd did not answer ({failed}). This page tries again every 10 seconds.</Notice>

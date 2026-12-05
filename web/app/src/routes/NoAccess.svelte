@@ -2,14 +2,15 @@
   // Spec section 7: the same page for a bench that does not exist and one
   // outside the grants. It names the viewer and the operator's command, and
   // never says whether the bench exists.
-  import { Button, PageHead } from '@superjackfruitlabs/vibekit-ui';
+  import { Button } from '@superjackfruitlabs/vibekit-ui';
+  import PageHeading from '../shell/PageHeading.svelte';
 
   let { principal, key }: { principal: string; key: string } = $props();
   const you = $derived(principal || '<you>');
 </script>
 
 <div class="sb-narrow sb-noaccess">
-  <PageHead eyebrow={key || 'Bench'} title="You can't see this bench"
+  <PageHeading eyebrow={key || 'Bench'} title="You can't see this bench"
     lede={`You're signed in${principal ? ` as ${principal}` : ''}, but no watch grant on this host covers this bench, its card or its board. Grants are per bench, per card or per board, and the host's operator gives them.`} />
   {#if key}
     <div class="sb-hint">

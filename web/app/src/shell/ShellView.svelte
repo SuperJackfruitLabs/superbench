@@ -11,11 +11,10 @@
     type MenuItem, type NavItem, type Phase, type PhoneTabItem,
   } from '@superjackfruitlabs/vibekit-ui';
   import type { Snippet } from 'svelte';
+  import { PHONE_QUERY } from '../lib/phone';
   import BrandMark from './BrandMark.svelte';
   import './shell.css';
 
-  /** Below this width the shell is the phone's (SuperPipeline's shell width). */
-  const PHONE_QUERY = '(max-width: 899.98px)';
 
   let {
     section, title, here = 'benches', principal, phase, dark, ontoggletheme, onappearance, signedOut = false, children,
