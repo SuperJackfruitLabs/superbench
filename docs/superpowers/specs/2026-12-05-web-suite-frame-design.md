@@ -1,7 +1,7 @@
 # SuperBench web in the suite frame: design
 
 Approved 2026-12-05 by the operator ("Looks much better. Start implementing.") from the mockups on
-the SuperBench Web canvas, page "v2 · Suite frame" (https://claude.ai/artifact/FgdB4VPCbJ5aWDYJ2faYMb#page-v2).
+the SuperBench Web canvas, page "v2 · Suite frame".
 
 ## Intent
 
