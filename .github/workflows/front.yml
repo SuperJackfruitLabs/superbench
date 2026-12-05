@@ -1,0 +1,52 @@
+name: front
+
+# After a v* tag's release succeeds (the release, its deploy to the bench host and the smoke
+# check), the workspace front moves to that release's bench-web. The front host's release door
+# (`superbench-front v<x.y.z>` on its forced-command key) downloads the release's archive, checks
+# it against SHA256SUMS, swaps bench-web, and puts the previous one back when /healthz or the
+# sign-in redirect do not come; this job fails when the door does. The bench host keeps the new
+# release either way. GitHub runs deploys; on forge this workflow does nothing.
+#
+# A workflow_run of a tag push reports the tag as head_branch, with event `push`. A release run
+# started by hand (workflow_dispatch) reports the branch it was dispatched from instead, so it does
+# not move the front; re-running a tag's failed release run does.
+#
+# Off until the host side exists: the job runs only when the repository variable FRONT_DEPLOY is
+# `on`, beside FRONT_HOST and the FRONT_SSH_KEY and FRONT_KNOWN_HOSTS secrets.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: production-front
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.server_url == 'https://github.com' && vars.FRONT_DEPLOY == 'on' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Move the workspace front to the release
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          KEY: ${{ secrets.FRONT_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.FRONT_KNOWN_HOSTS }}
+          HOST: ${{ vars.FRONT_HOST }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
+          [ -n "$HOST" ] && [ -n "$KEY" ] && [ -n "$KNOWN_HOSTS" ] ||
+            { echo "::error::the front deploy needs the FRONT_HOST variable and the FRONT_SSH_KEY and FRONT_KNOWN_HOSTS secrets"; exit 1; }
+          umask 077
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/front && chmod 600 ~/.ssh/front
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/front -o BatchMode=yes -o StrictHostKeyChecking=yes "root@$HOST" superbench-front "$TAG"

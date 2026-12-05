@@ -7,5 +7,14 @@
   },
   "assets": [
     "dist/superbench_*.tar.gz"
-  ]
+  ],
+  "deploy_from_release": true,
+  "deploy": {
+    "ssh_command": "superbench"
+  },
+  "smoke": {
+    "url": "https://bench.superbench.dev/healthz",
+    "retries": 20,
+    "delay_s": 3
+  }
 }

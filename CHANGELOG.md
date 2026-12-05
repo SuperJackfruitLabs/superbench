@@ -26,6 +26,13 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 - Fixed: the Appearance dialog rendered distorted, its vibe cards and accent grid crushed into a
   narrow dialog. It now uses the wide, sectioned dialog the other apps use. The cause was the
   dialog's width, not the Content-Security-Policy, which is unchanged.
+- Added: SuperBench's own hosts deploy from CI. A merge to main upgrades the staging host; a
+  `v*` tag upgrades the bench host from the release's archive, checks `/healthz`, publishes the
+  release, and then moves the workspace front to the release's `bench-web`. Every deploy runs the
+  archive's `upgrade.sh`, which checks the archive, backs up the state, installs, migrates, checks
+  the host and that every lease is still held by its holder, and otherwise rolls back to the
+  previous executables and state. "How SuperBench deploys" in the docs covers the steps, the exit
+  codes, the logs and the manual fallback, `install.py --upgrade`.
 
 ## v0.0.11 — 2026-12-05
 

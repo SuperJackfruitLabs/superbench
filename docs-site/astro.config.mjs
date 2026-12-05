@@ -58,6 +58,7 @@ export default defineConfig({
             { label: 'What SuperBench is', slug: 'start/what-it-is' },
             { label: 'Status', slug: 'start/status' },
             { label: 'Install v0.0.2', slug: 'start/install' },
+            { label: 'How SuperBench deploys', slug: 'start/deploys' },
             { label: 'Security model', slug: 'start/security-model' },
             { label: 'Limits', slug: 'start/limits' },
           ],
