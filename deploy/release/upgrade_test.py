@@ -11,9 +11,11 @@ set per test through STUB_* variables in the environment upgrade.sh passes on:
   STUB_ACTIVE        fail-new: is-active reports superbench inactive while the new benchd
                      is installed, though it was started.
   STUB_STOP          fail-second: the second "systemctl stop superbench" fails.
-  STUB_WEB           active: superbench-web is active.
+  STUB_WEB           active: superbench-web is active (and enabled); enabled: enabled only.
+  STUB_MIGRATE       sigterm: bench migrate sends upgrade.sh SIGTERM.
   STUB_INSTALL       skip-bench: the installer leaves bench alone; corrupt-backup: it saves
-                     a wrong copy of benchd; sigterm: it sends upgrade.sh SIGTERM.
+                     a wrong copy of benchd; sigterm: it sends upgrade.sh SIGTERM;
+                     refuse: it refuses with a reason on stderr.
   STUB_DATE          the UTC timestamp date prints.
 """
 import hashlib
@@ -58,6 +60,8 @@ elif args == ["is-active", "superbench"]:
     sys.exit(3 if os.path.exists(state) or os.environ.get("STUB_ACTIVE") == "fail-new" and new else 0)
 elif args == ["is-active", "superbench-web"]:
     sys.exit(0 if os.environ.get("STUB_WEB") == "active" else 3)
+elif args == ["is-enabled", "superbench-web"]:
+    sys.exit(0 if os.environ.get("STUB_WEB") in ("active", "enabled") else 1)
 elif args != ["restart", "superbench-web"]:
     sys.exit("unexpected systemctl call: " + " ".join(args))
 """,
@@ -82,6 +86,9 @@ if args[0] == "migrate":
     state = args[args.index("--state") + 1]
     with open(state + "/bench.db", "ab") as db:
         db.write(b"migrated\\n")
+    if os.environ.get("STUB_MIGRATE") == "sigterm":
+        import signal
+        os.kill(os.getppid(), signal.SIGTERM)
 elif args[:2] == ["workspace", "status"]:
     holds = json.loads(os.environ.get("STUB_HOLDS_AFTER" if new else "STUB_HOLDS_BEFORE", "[]"))
     benches = [{{"kind": "workspace", "key": h["key"], "lease": {{"holder": h["holder"], "mode": "cooperative",
@@ -128,8 +135,10 @@ for name, want in previous.items():
 for name, want in incoming.items():
     if digest(os.path.join(bins, name)) != want:
         sys.exit("incoming executable does not match: " + name)
-os.mkdir(backup, 0o700)
 mode = os.environ.get("STUB_INSTALL", "")
+if mode == "refuse":
+    sys.exit("existing file differs; refusing replacement: /etc/systemd/system/superbench.service")
+os.mkdir(backup, 0o700)
 for name in incoming:
     if incoming[name] != previous[name]:
         shutil.copyfile(target(name), os.path.join(backup, name))
@@ -264,6 +273,8 @@ class Upgrade(unittest.TestCase):
         self.assertEqual((self.root / f"var/lib/superbench-upgrade/deploy-{ts}/benchd").read_bytes(),
                          self.previous["benchd"])
         log = self.root / "var/backups" / (backups[0] + ".log")
+        self.assertEqual(self.lines[0], "upgrade: log: %s" % log)
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
         self.assertEqual(log.read_text().splitlines()[-1], "upgrade: done 0.0.1 -> 0.0.2")
 
     def test_sums_listing_other_archives_pass(self):
@@ -313,6 +324,7 @@ class Upgrade(unittest.TestCase):
         self.install_release()
         result = self.run_upgrade(inactive=True)
         self.assert_exit(result, 0)
+        self.assertNotIn("restart superbench-web", self.calls())
         steps = [c.split(" --")[0] for c in self.calls()
                  if c == "start superbench" or c.startswith(("migrate ", "workspace host_status"))]
         self.assertEqual(steps, ["migrate", "start superbench", "workspace host_status"])
@@ -391,6 +403,60 @@ class Upgrade(unittest.TestCase):
         self.assertIn("upgrade: interrupted: FAILED by a signal", self.lines)
         self.assert_previous_state()
         self.assertEqual(self.lines[-1], "upgrade: rolled back to 0.0.1")
+
+    def test_failed_step_shows_its_output(self):
+        self.make_release()
+        result = self.run_upgrade(STUB_INSTALL="refuse")
+        self.assert_exit(result, 1)
+        reason = ("upgrade: | existing file differs; refusing replacement: "
+                  "/etc/systemd/system/superbench.service")
+        self.assertIn(reason, self.lines)
+        self.assertLess(self.lines.index(reason), self.lines.index("upgrade: install: FAILED install.py --upgrade"))
+        self.assertTrue(self.lines[0].startswith("upgrade: log: %s/var/backups/superbench-deploy-" % self.root))
+        self.assert_previous_state()
+
+    def test_log_is_a_new_private_file(self):
+        """A symlink at the log's name is never followed; the log is root-only."""
+        self.make_release()
+        victim = self.root / "victim"
+        victim.write_bytes(b"keep\n")
+        planted = self.root / "var/backups/superbench-deploy-20261205T000000Z.log"
+        planted.symlink_to(victim)
+        result = self.run_upgrade(STUB_DATE="20261205T000000Z")
+        self.assert_exit(result, 0)
+        self.assertEqual(victim.read_bytes(), b"keep\n")
+        [log] = [p for p in self.logs() if not p.is_symlink()]
+        self.assertRegex(log.name, r"^superbench-deploy-20261205T000000Z\.[0-9]+\.log$")
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.lines[0], "upgrade: log: %s" % log)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a mode-000 file")
+    def test_backup_fails_restarts_web(self):
+        self.make_release()
+        db = self.root / "var/lib/superbench/state/bench.db"
+        db.chmod(0)
+        self.addCleanup(db.chmod, 0o600)
+        result = self.run_upgrade(STUB_WEB="active")
+        db.chmod(0o600)
+        self.assert_exit(result, 1)
+        self.assertEqual(self.calls()[-2:], ["start superbench", "restart superbench-web"])
+
+    def test_same_build_finish_restarts_enabled_web(self):
+        self.make_release()
+        self.install_release()
+        result = self.run_upgrade(inactive=True, STUB_WEB="enabled")
+        self.assert_exit(result, 0)
+        calls = self.calls()
+        self.assertLess(calls.index("start superbench"), calls.index("restart superbench-web"))
+
+    def test_signal_during_same_build_finish_is_not_a_refusal(self):
+        self.make_release()
+        self.install_release()
+        result = self.run_upgrade(inactive=True, STUB_MIGRATE="sigterm")
+        self.assert_exit(result, 3)
+        self.assertIn("upgrade: interrupted: FAILED by a signal", self.lines)
+        self.assertNotIn("upgrade: refused: nothing changed", self.lines)
+        self.assertEqual(self.lines[-1], "upgrade: ROLLBACK FAILED")
 
     def test_web_restarted_when_it_was_active(self):
         self.make_release()

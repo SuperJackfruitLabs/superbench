@@ -19,8 +19,9 @@
 # The same build again: when the installed executables already are this build, nothing
 # is stopped or backed up, but the host must still work. If benchd is not active (a run
 # that died between the stop and the start), it is migrated and started; then /healthz and
-# the self-check must pass. There is no previous build to return to, so a failure here
-# exits 3.
+# the self-check must pass, and superbench-web is started again if it is enabled. There
+# is no previous build to return to: a failure (or a signal) here exits 1 only when benchd
+# is still active and healthy, and 3 otherwise.
 #
 # Holds: benchd leases have no expiry; a lease ends only when it is released or reclaimed.
 # Every (key, holder) pair benchd lists just before the stop must be listed after the
@@ -36,9 +37,11 @@
 #   2  usage error: wrong arguments, or not root;
 #   3  the rollback failed, or a rerun of the same build left benchd unhealthy; the host
 #      needs a person. The working files stay in /var/tmp/superbench-upgrade.*.
-# Output: one "upgrade: <step>: <detail>" line per step on stdout, also appended to
-# /var/backups/superbench-deploy-<ts>.log with the output of every command run. A closed
-# stdout (a dropped ssh channel) does not stop the script. The last line is
+# Output: one "upgrade: <step>: <detail>" line per step on stdout; the first names the log,
+# /var/backups/superbench-deploy-<ts>.log (mode 0600, always a new file), which also holds
+# the output of every command run. After a failed step the last lines of that output follow
+# on stdout as "upgrade: | <line>". A closed stdout (a dropped ssh channel) does not stop
+# the script. The last line is
 # "upgrade: done <old> -> <new>", "upgrade: rolled back to <old>" or "upgrade: ROLLBACK FAILED".
 #
 # Backups: the state directory goes to /var/backups/superbench-deploy-<UTC ts>, each file
@@ -84,22 +87,41 @@ STOPPED=0      # benchd was stopped by this run
 SAVED=0        # the state backup is complete
 MIGRATED=0     # bench migrate ran (or was attempted)
 WEB_ACTIVE=0   # superbench-web was active before the stop
+FORWARD=0      # finishing a dead run of the same build forward (migrate, start)
 ETC_COPIES=()  # files in /etc/superbench copied to <file>.pre-deploy-<ts>
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
+# The log holds every command's output: create it new (noclobber: never an existing file
+# or a symlink), readable by root only. A second run in the same second gets its pid.
+new_log() { (umask 077 && set -o noclobber && : > "$1") 2>/dev/null; }
 LOG="$BACKUPS/superbench-deploy-$TS.log"
-if ! { mkdir -p "$BACKUPS" && : >> "$LOG"; }; then
-  echo "upgrade: log: FAILED cannot write $LOG" >&2
-  echo "upgrade: rolled back to unknown"
-  exit 1
+mkdir -p "$BACKUPS" 2>/dev/null
+if ! new_log "$LOG"; then
+  LOG="$BACKUPS/superbench-deploy-$TS.$$.log"
+  if ! new_log "$LOG"; then
+    echo "upgrade: log: FAILED cannot create a new log in $BACKUPS"
+    echo "upgrade: refused: nothing changed"
+    echo "upgrade: rolled back to unknown"
+    exit 1
+  fi
 fi
 # Step lines go to the caller (fd 3) and the log; everything else goes to the log only.
 exec 3>&1 >> "$LOG" 2>&1
 
+# to_caller: copy stdin to the caller. An external cat does the writing, so a closed
+# caller (a dropped ssh channel) never leaves a half-written buffer in this shell.
+to_caller() { cat >&3 2>/dev/null; }
+
 say() {
   printf 'upgrade: %s\n' "$*"
-  printf 'upgrade: %s\n' "$*" >&3 2>/dev/null
+  printf 'upgrade: %s\n' "$*" | to_caller
 }
+
+# show_output: after a failed step, the last lines commands wrote to the log.
+show_output() {
+  grep -v '^upgrade: ' "$LOG" | tail -n 20 | sed 's/^/upgrade: | /' | to_caller
+}
+say "log: $LOG"
 
 target() {
   case "$1" in
@@ -151,6 +173,18 @@ wait_health() {
   return 1
 }
 
+# restart_web: superbench-web needs benchd (Requires=), so stopping benchd stopped it.
+# Start it again when it was active before; fails only when that restart fails.
+restart_web() {
+  [ "$WEB_ACTIVE" = 1 ] || return 0
+  if systemctl restart superbench-web; then
+    say "web: superbench-web restarted"
+    return 0
+  fi
+  say "web: superbench-web did not restart"
+  return 1
+}
+
 # doctor: the host self-check. benchd is active, the installed bench is the expected build,
 # and benchd answers its host status.
 doctor() {
@@ -186,7 +220,7 @@ prune() {
   done < <(names_beyond '^superbench-deploy-[0-9]{8}T[0-9]{6}Z$' "$KEEP")
   while IFS= read -r name; do
     [ -n "$name" ] && rm -f -- "$BACKUPS/$name"
-  done < <(names_beyond '^superbench-deploy-[0-9]{8}T[0-9]{6}Z\.log$' "$KEEP_LOGS")
+  done < <(names_beyond '^superbench-deploy-[0-9]{8}T[0-9]{6}Z(\.[0-9]+)?\.log$' "$KEEP_LOGS")
   say "prune: removed $pruned old backup sets, kept $KEEP"
 }
 
@@ -215,6 +249,7 @@ finish_rollback() {
 
 # refuse: a failure before benchd stopped. Nothing on the host changed.
 refuse() {
+  show_output
   say "$1: FAILED $2"
   say "refused: nothing changed"
   say "rolled back to $OLD"
@@ -225,6 +260,7 @@ refuse() {
 # drop the partial backups and start the old build again.
 restart_unchanged() {
   trap '' INT TERM HUP
+  show_output
   say "$1: FAILED $2"
   local f result=ok
   rm -rf -- "$BACKUPS/superbench-deploy-$TS"
@@ -232,6 +268,7 @@ restart_unchanged() {
   [ -n "${3:-}" ] && rm -f -- "$3"
   if systemctl start superbench && wait_health; then
     say "restart: benchd healthy on $OLD"
+    restart_web || result=failed
   else
     say "restart: benchd is not healthy"
     result=failed
@@ -243,6 +280,7 @@ restart_unchanged() {
 # pre-upgrade state (if the migration may have touched it) and /etc/superbench, then start.
 rollback() {
   trap '' INT TERM HUP
+  show_output
   say "$1: FAILED $2"
   local n f want src result=ok
   if ! systemctl stop superbench; then
@@ -286,15 +324,15 @@ rollback() {
     finish_rollback failed
   fi
   say "rollback: benchd healthy on $OLD"
-  if [ "$WEB_ACTIVE" = 1 ] && ! systemctl restart superbench-web; then
-    say "rollback: superbench-web did not restart"
-    finish_rollback failed
-  fi
+  restart_web || finish_rollback failed
   finish_rollback ok
 }
 
 # shellcheck disable=SC2329  # invoked by the trap below
 interrupted() {
+  if [ "$FORWARD" = 1 ]; then
+    forward_failed interrupted "by a signal"
+  fi
   if [ "$STOPPED" = 0 ]; then
     refuse interrupted "by a signal"
   elif [ "$SAVED" = 0 ] && [ "$MIGRATED" = 0 ]; then
@@ -344,29 +382,37 @@ else:
 say "config: data root $DATA"
 
 installed_sums > "$work/prev.sums" || refuse previous "an installed executable is missing; install with deploy/linux/install.py"
+# forward_failed: the same-build path failed. There is no previous build to return to;
+# report whether benchd is up, and exit 1 only when it is active and healthy.
+forward_failed() {
+  trap '' INT TERM HUP
+  show_output
+  say "$1: FAILED $2"
+  if [ "$FORWARD" = 1 ] && systemctl is-active --quiet superbench && wait_health; then
+    say "same: benchd healthy on $OLD; rerun to finish"
+    say "rolled back to $OLD"
+    exit 1
+  fi
+  say "same: benchd is not running healthy"
+  give_up
+}
+
 if cmp -s "$work/prev.sums" "$work/new.sums"; then
   say "same: the installed executables already are $NEW"
   if ! systemctl is-active --quiet superbench; then
-    # A run that died between the stop and the start: finish it forward.
-    if ! sudo -u superbench bench migrate --state "$STATE" --data "$R$DATA"; then
-      say "same: FAILED bench migrate"
-      give_up
-    fi
+    # A run that died between the stop and the start: finish it forward. Stopping benchd
+    # stopped superbench-web too; start it again if it is enabled.
+    FORWARD=1
+    systemctl is-enabled --quiet superbench-web && WEB_ACTIVE=1
+    sudo -u superbench bench migrate --state "$STATE" --data "$R$DATA" || forward_failed same "bench migrate"
     say "same: migrated"
-    if ! systemctl start superbench; then
-      say "same: FAILED systemctl start superbench"
-      give_up
-    fi
+    systemctl start superbench || forward_failed same "systemctl start superbench"
     say "same: benchd started"
   fi
-  if ! wait_health; then
-    say "same: FAILED /healthz did not answer within $HEALTH_SECONDS s"
-    give_up
-  fi
-  if ! detail="$(doctor "$NEW")"; then
-    say "same: FAILED doctor: $detail"
-    give_up
-  fi
+  wait_health || forward_failed same "/healthz did not answer within $HEALTH_SECONDS s"
+  detail="$(doctor "$NEW")" || forward_failed same "doctor: $detail"
+  restart_web || forward_failed same "systemctl restart superbench-web"
+  FORWARD=0
   say "same: healthy, nothing to do"
   say "done $OLD -> $NEW"
   exit 0
@@ -423,10 +469,7 @@ lost="$(LC_ALL=C comm -23 "$work/holds.before" "$work/holds.after" | awk -F'\t' 
 [ -z "$lost" ] || rollback holds "lost: $(printf '%s' "$lost" | tr '\t\n' '= ')"
 say "holds: every hold survived"
 
-if [ "$WEB_ACTIVE" = 1 ]; then
-  systemctl restart superbench-web || rollback web "systemctl restart superbench-web"
-  say "web: superbench-web restarted on $NEW"
-fi
+restart_web || rollback web "systemctl restart superbench-web"
 
 prune
 say "done $OLD -> $NEW"
