@@ -86,7 +86,7 @@ test('TestHostQualifiedBenchPageReadsThatHost', async () => {
   const page = render(App, {});
   await vi.waitFor(() => expect(calls).toContain('h/east/k/b1/now'));
   expect(calls.every((c) => c === 'me' || c.startsWith('h/east/'))).toBe(true);
-  expect(page.querySelector('.sb-crumbs')!.textContent).toContain('east');
+  expect(page.querySelector('.vk-pagehead__crumbs')!.textContent).toContain('east');
   expect(hostFilter(page)).toBeNull();
 });
 

@@ -70,9 +70,6 @@
 <VibeRoot vibe={appearance.vibe} {theme} accent={accent(appearance)} product={PRODUCT}>
   <ShellView {section} {title} here={route.name === 'benches' || route.name === 'bench' ? 'benches' : ''} principal={session.principal} {phase}
     dark={theme === 'dark'} ontoggletheme={toggleTheme} onappearance={() => (picking = true)}>
-    {#if route.name === 'bench'}
-      <nav class="sb-crumbs" aria-label="Breadcrumb"><a href="/">Benches</a><span aria-hidden="true">/</span>{#if route.host}<span>{route.host}</span><span aria-hidden="true">/</span>{/if}<span>{route.key}</span></nav>
-    {/if}
     {#if session.signIn}
       <SignIn to={session.signIn} />
     {:else if session.noAccess}
