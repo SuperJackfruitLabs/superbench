@@ -7,7 +7,9 @@
   import { onMount } from 'svelte';
   import { inventory, observe, Refused, type InventoryItem, type Now, type Observed } from '../lib/api';
   import { PHASE_WORDS, short, since } from '../lib/format';
+  import { benchName, isGenerated, shortId } from '../lib/names';
   import { benchHref, currentHost, type Tab } from '../lib/route';
+  import { session } from '../lib/state.svelte';
   import Changes from './Changes.svelte';
   import Files from './Files.svelte';
   import Logs from './Logs.svelte';
@@ -35,14 +37,22 @@
     })),
   );
   const n = $derived(now?.result);
+  // A person reads the title: a chosen key, or what a generated key's bench holds (lib/names.ts).
+  const name = $derived(benchName(key, item?.member_names));
+  $effect(() => {
+    session.benchTitle = name.title;
+    return () => (session.benchTitle = '');
+  });
+  // Where the bench is, and its repositories unless they are already the title.
+  const where = $derived(item ? [item.host.label, ...(name.title === item.member_names.join(', ') ? [] : [item.member_names.join(', ')])].filter(Boolean).join(' · ') : '');
   // Only the last crumb is the current page: the host's is the list filtered to that host.
-  const crumbs = $derived([{ label: 'Benches', href: '/' }, ...(host ? [{ label: host, href: `/?host=${encodeURIComponent(host)}` }] : []), { label: key }]);
+  const crumbs = $derived([{ label: 'Benches', href: '/' }, ...(host ? [{ label: host, href: `/?host=${encodeURIComponent(host)}` }] : []), { label: name.title }]);
   const state = $derived<State>(
     !n ? 'resting' : n.needs_person?.length ? 'needs' : n.availability === 'held' ? 'working'
       : PHASE_WORDS[n.phase] === 'ready' ? 'resting' : PHASE_WORDS[n.phase] === 'archived' ? 'off' : 'queued',
   );
   const facts = $derived(n ? [
-    { term: 'Holder', value: n.holder ? n.holder.display : 'nobody', note: n.holder?.source },
+    { term: 'Holder', value: n.holder ? holderValue : 'nobody', note: n.holder?.source },
     { term: 'Held for', value: n.holder ? since(n.held_since) : '—' },
     { term: 'Last write', value: since(n.last_write) === 'unknown' ? 'unknown' : `${since(n.last_write)} ago` },
     {
@@ -56,9 +66,11 @@
 {#snippet byline()}
   {#if n}
     <span class="sb-byline"><StateLabel {state} label={n.availability === 'held' ? 'held' : (PHASE_WORDS[n.phase] ?? n.phase)} />
-      {#if item}<span class="sb-meta">{item.host.label} · {item.member_names.join(', ')}</span>{/if}</span>
+      {#if name.subtitle}<CopyId value={key} display={name.subtitle} label="bench key" />{/if}
+      {#if where}<span class="sb-meta">{where}</span>{/if}</span>
   {/if}
 {/snippet}
+{#snippet holderValue()}{#if n?.holder}{@const d = n.holder.display}<span class={isGenerated(d) ? 'sb-mono' : undefined} title={isGenerated(d) ? d : undefined}>{shortId(d)}</span>{/if}{/snippet}
 {#snippet copy()}{#if n}<CopyId value={n.bench_id} display={`${n.bench_id.slice(0, 8)}…`} label="bench id" />{/if}{/snippet}
 
 {#if failed && failed !== 'no_access' && failed !== 'reauth'}
@@ -67,7 +79,7 @@
 
 <section class="sb-benchhead">
   <div class="sb-benchhead__main">
-    <PageHeading {crumbs} eyebrow="Bench" title={key} {byline} actions={copy} />
+    <PageHeading {crumbs} eyebrow="Bench" title={name.title} {byline} actions={copy} />
     {#if n && (n.phase === 'archived' || n.phase === 'reaped' || n.phase === 'reclaimed')}
       <p class="sb-meta">No live bench for this key: this is the newest archived one.</p>
     {/if}

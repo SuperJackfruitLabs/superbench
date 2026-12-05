@@ -32,6 +32,12 @@
 .sb-filter { margin-left: auto; }
 .sb-tablebox { overflow-x: auto; }
 .sb-benchcell { display: flex; flex-direction: column; gap: 2px; }
+/* In the table a bench's name never breaks mid-word: generated keys are shortened instead
+   (lib/names.ts), so the Bench column is as wide as its names and Holder cannot crowd it. */
+.vk-datatable__table .sb-key { white-space: nowrap; overflow-wrap: normal; font-size: 0.875em; }
+.vk-datatable__table .vk-datatable__open { overflow-wrap: normal; }
+.sb-holder { display: block; min-width: 12ch; max-width: 24ch; overflow-wrap: anywhere; }
+.sb-holder.sb-mono { font: var(--vk-type-meta); font-family: var(--vk-font-mono); white-space: nowrap; }
 .sb-needlist { margin: 0; padding-left: var(--vk-space-4); }
 .sb-quiet { margin: 0; color: var(--vk-color-muted); font: var(--vk-type-meta); }
 

@@ -10,4 +10,6 @@ export const session = $state({
   standalone: false,
   /** Hosts that answered the totals call with no access: not asked again this session. */
   noTotals: [] as string[],
+  /** The open bench page's title once its inventory row is read (lib/names.ts); '' until then. */
+  benchTitle: '',
 });
