@@ -185,3 +185,30 @@ test('TestNoBenchesIsAnEmptyState', async () => {
   expect(page.textContent).toContain("Your grants on this host cover no bench yet. The host's operator gives grants.");
   expect(page.querySelector('.vk-emptystate, [class*="vk-empty"]')).not.toBeNull();
 });
+
+// A bench page's crumbs: only the key is the current page; the host's crumb
+// opens the list filtered to that host.
+test('TestHostCrumbOpensTheFilteredList', async () => {
+  serve({
+    me: () => [200, { principal: 'ada' }],
+    benches: () => merged([['east', item('e1')], ['west', item('w1')]]),
+    'h/west/benches': () => ok('inventory', { items: [item('w1')], complete: true }),
+    'h/west/k/w1/now': () => ok('now', now('w1')),
+    'h/west/k/w1/changes': () => ok('diff', { key: 'w1', bench_id: item('w1').bench_id, compare: 'worktree_base', complete: true, files: [] }),
+  });
+  history.replaceState(null, '', '/h/west/k/w1/changes');
+  const page = render(App, {});
+  const crumbs = await vi.waitFor(() => {
+    const c = page.querySelector('.vk-pagehead__crumbs');
+    if (!c) throw new Error('no crumbs yet');
+    return c;
+  });
+  expect([...crumbs.querySelectorAll('[aria-current="page"]')].map((c) => c.textContent)).toEqual(['w1']);
+  const west = [...crumbs.querySelectorAll('a')].find((a) => a.textContent === 'west')!;
+  expect(west.getAttribute('href')).toBe('/?host=west');
+  west.click();
+  flushSync();
+  await vi.waitFor(() => expect(rows(page)).toHaveLength(1));
+  expect(rows(page).join()).toContain('w1');
+  expect(hostChoices(page).find((r) => r.getAttribute('aria-checked') === 'true')?.textContent?.trim()).toBe('west');
+});

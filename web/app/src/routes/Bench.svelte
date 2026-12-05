@@ -35,7 +35,8 @@
     })),
   );
   const n = $derived(now?.result);
-  const crumbs = $derived([{ label: 'Benches', href: '/' }, ...(host ? [{ label: host }] : []), { label: key }]);
+  // Only the last crumb is the current page: the host's is the list filtered to that host.
+  const crumbs = $derived([{ label: 'Benches', href: '/' }, ...(host ? [{ label: host, href: `/?host=${encodeURIComponent(host)}` }] : []), { label: key }]);
   const state = $derived<State>(
     !n ? 'resting' : n.needs_person?.length ? 'needs' : n.availability === 'held' ? 'working'
       : PHASE_WORDS[n.phase] === 'ready' ? 'resting' : PHASE_WORDS[n.phase] === 'archived' ? 'off' : 'queued',

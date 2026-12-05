@@ -388,7 +388,7 @@ var notes = map[string]string{
 // PKCE verifier sealed in __Host-sb_login, and a redirect to the issuer.
 func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string, quiet bool) {
 	if !s.signins.allowStart(s.sourceOf(r), s.now()) {
-		s.page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Message: "Too many sign-ins from your address. Try again in a few minutes."})
+		s.page(w, http.StatusTooManyRequests, pageData{Title: "Sign in", Heading: webui.SignInHeading, Message: "Too many sign-ins from your address. Try again in a few minutes."})
 		return
 	}
 	i, err := s.issuer(r.Context(), name)
@@ -610,7 +610,7 @@ func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 			s.page(w, http.StatusOK, pageData{Title: "Signing in", Message: "Signing in with your key link…", Script: "/key-login.js"})
 			return
 		}
-		s.page(w, http.StatusOK, pageData{Title: "Sign in", Message: "Sign in only with a link you made with bench web-login.", Script: "/key-login.js", KeyButton: true})
+		s.page(w, http.StatusOK, pageData{Title: "Sign in", Heading: webui.SignInHeading, Message: "Sign in only with a link you made with bench web-login.", Script: "/key-login.js", KeyButton: true})
 		return
 	}
 	if !allow(w, r, http.MethodPost) {
@@ -743,7 +743,7 @@ func (s *Server) page(w http.ResponseWriter, status int, d pageData) {
 // signinPage is the sign-in page: a link per issuer that keeps back, and the
 // key-login hint when listed keys are on and the viewer may use a key link.
 func (s *Server) signinPage(w http.ResponseWriter, r *http.Request, status int, back, message string) {
-	d := pageData{Title: "Sign in", Message: message, Keys: s.keys && s.keyReach(r), Choices: true}
+	d := pageData{Title: "Sign in", Heading: webui.SignInHeading, Message: message, Keys: s.keys && s.keyReach(r), Choices: true}
 	list, err := s.issuers(r.Context())
 	if err != nil && message == "" {
 		status, d.Message = http.StatusServiceUnavailable, "Sign-in is not available right now."

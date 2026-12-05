@@ -81,7 +81,12 @@
     totals = [...totals.filter((t) => !reading.includes(t.host)), ...got.filter((t) => t !== null)];
   }
 
-  onMount(() => poll(load));
+  onMount(() => {
+    // /?host=<name> (a bench page's host crumb) opens the list filtered to that host; the first read clears an unknown one.
+    const host = new URLSearchParams(location.search).get('host');
+    if (host) session.picked = host;
+    return poll(load);
+  });
 
   // A row's state in the suite's words: needs a person, held (working), ready (resting), setting up (queued), archived (off).
   const stateOf = (i: InventoryItem): State =>
@@ -127,7 +132,7 @@
 {/if}
 
 {#if shownTotals.length}
-  <section class="sb-section" aria-labelledby="hosts-h">
+  <section class="sb-section" aria-label="Hosts">
     <SectionHeader n={1} title="Hosts" count={shownTotals.length} level={2} meta="totals from each host you have a grant on" />
     <div class="sb-hosts">
       {#each shownTotals as { host: name, totals: host } (name)}

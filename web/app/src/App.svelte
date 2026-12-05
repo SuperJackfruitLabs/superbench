@@ -38,7 +38,7 @@
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const a = (e.target as Element | null)?.closest?.('a');
     const href = a?.getAttribute('href');
-    if (!a || !href || a.target || !(href === '/' || href.startsWith('/k/') || href.startsWith('/h/'))) return;
+    if (!a || !href || a.target || !(href === '/' || href.startsWith('/?') || href.startsWith('/k/') || href.startsWith('/h/'))) return;
     e.preventDefault();
     navigate(href);
   }
