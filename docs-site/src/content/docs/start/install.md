@@ -36,7 +36,7 @@ two files:
 
 A build-provenance attestation for the archive is published with the release. The archive is for
 Linux amd64 only: there is no macOS, arm64 or Windows build, and no package for any package
-manager. Releases from v0.0.12 on carry the installer, `deploy/linux/install.py`, in the
+manager. Releases after v0.0.11 carry the installer, `deploy/linux/install.py`, in the
 archive; for older releases it comes from the source at the tag.
 
 ## Before you start

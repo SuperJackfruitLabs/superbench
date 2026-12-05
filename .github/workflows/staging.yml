@@ -31,7 +31,8 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
           HOST: ${{ vars.STAGING_HOST }}
         run: |
+          umask 077
           install -d -m 700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/staging && chmod 600 ~/.ssh/staging
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -o ServerAliveInterval=30 -i ~/.ssh/staging "root@$HOST" superbench "$GITHUB_SHA"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -i ~/.ssh/staging "root@$HOST" superbench "$GITHUB_SHA"
