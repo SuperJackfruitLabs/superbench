@@ -10,4 +10,11 @@ export const session = $state({
   standalone: false,
   /** Hosts that answered the totals call with no access: not asked again this session. */
   noTotals: [] as string[],
+  /** The open bench page's title once its inventory row is read (lib/names.ts); '' until then. */
+  benchTitle: '',
+  /** Each listed bench's repositories, by host and key (repoKey), so a bench page opened from the
+   * list is titled from its first paint. */
+  repos: {} as Record<string, string[]>,
 });
+
+export const repoKey = (host: string, key: string) => `${host}\u0000${key}`;

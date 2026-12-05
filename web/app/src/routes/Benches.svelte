@@ -10,8 +10,10 @@
   import { inventory, merged, observe, Refused, type HostTotals, type InventoryItem } from '../lib/api';
   import { ago, bytes, NEED_WORDS, PHASE_WORDS, short, since } from '../lib/format';
   import { poll } from '../lib/poll';
+  import { benchName, hostInSentence, isGenerated } from '../lib/names';
   import { benchHrefOn } from '../lib/route';
-  import { session } from '../lib/state.svelte';
+  import { repoKey, session } from '../lib/state.svelte';
+  import IdText from '../shell/IdText.svelte';
 
   type Filter = 'all' | 'held' | 'ready' | 'setup' | 'archived';
   // A row is a bench and the workspace host it is on ('' on a standalone front).
@@ -43,6 +45,11 @@
   const hostValue = (h: string) => `h:${h}`;
   const picked = $derived(session.picked ? hostValue(session.picked) : ALL);
   const pick = (v: string) => (session.picked = v === ALL ? '' : v.slice(2));
+
+  // A bench page opened from the list is titled from these until its own read answers.
+  $effect(() => {
+    for (const r of rows ?? []) session.repos[repoKey(r.host, r.item.key)] = r.item.member_names;
+  });
 
   async function load() {
     let names: string[] = [];
@@ -106,13 +113,15 @@
   const rowHref = (r: Row) => benchHrefOn(r.host, r.item.key, 'changes');
 </script>
 
-{#snippet benchCell(r: Row)}<span class="sb-benchcell"><span class="sb-key">{r.item.key}</span><span class="sb-meta">{r.item.member_names.join(', ')}</span></span>{/snippet}
+<!-- A chosen key is the row's name, its repositories under it; a generated key's bench is named by its
+     repositories, the key shortened under them (lib/names.ts). Names never break mid-word. -->
+{#snippet benchCell(r: Row)}{@const name = benchName(r.item.key, r.item.member_names)}<span class="sb-benchcell">{#if name.subtitle}<span class="sb-name">{name.title}</span><IdText id={r.item.key} class="sb-meta sb-nowrap" />{:else}<span class="sb-key">{name.title}</span><span class="sb-meta">{r.item.member_names.join(', ')}</span>{/if}</span>{/snippet}
 {#snippet hostCell(r: Row)}<span class="sb-nowrap">{r.host}</span>{/snippet}
 {#snippet phaseCell(r: Row)}<StateLabel state={stateOf(r.item)} label={phaseWord(r.item)} />{/snippet}
-{#snippet holderCell(r: Row)}{#if r.item.holder}{r.item.holder.display}<span class="sb-meta sb-block">{r.item.holder.source}</span>{:else}<span class="sb-meta">—</span>{/if}{/snippet}
-{#snippet heldCell(r: Row)}{r.item.holder ? since(r.item.held_since) : '—'}{/snippet}
+{#snippet holderCell(r: Row)}{#if r.item.holder}<IdText id={r.item.holder.display} class="sb-holder" /><span class="sb-meta sb-block">{r.item.holder.source}</span>{:else}<span class="sb-meta">—</span>{/if}{/snippet}
+{#snippet heldCell(r: Row)}<span class="sb-nowrap">{r.item.holder ? since(r.item.held_since) : '—'}</span>{/snippet}
 {#snippet sizeCell(r: Row)}<span class="sb-nowrap">{bytes(r.item.storage.used)}</span>{#if r.item.storage.quota.status === 'available'}<span class="sb-meta sb-block sb-nowrap">of {bytes(r.item.storage.quota)}</span>{/if}{/snippet}
-{#snippet checkpointCell(r: Row)}{r.item.checkpoint ? short(r.item.checkpoint.id) : 'none yet'}{#if r.item.pending_checkpoint}<span class="sb-meta sb-block">one pending</span>{/if}{/snippet}
+{#snippet checkpointCell(r: Row)}<span class="sb-nowrap">{r.item.checkpoint ? short(r.item.checkpoint.id) : 'none yet'}</span>{#if r.item.pending_checkpoint}<span class="sb-meta sb-block sb-nowrap">one pending</span>{/if}{/snippet}
 
 <PageHeading eyebrow="SuperBench" title="Benches" lede="Every bench your watch grants cover. Read-only: looking is free, writing takes the lease." />
 
@@ -124,7 +133,7 @@
   <Notice tone="needs" title={needing.length === 1 ? '1 bench needs a person' : `${needing.length} benches need a person`}>
     <ul class="sb-needlist">
       {#each needing as { host: h, item: i } (`${h}\u0000${i.key}`)}
-        <li><a class="vk-link" href={benchHrefOn(h, i.key, 'changes')}>{i.key}</a>{#if several}{' '}<span class="sb-meta">on {h}</span>{/if}:
+        <li><a class="vk-link" href={benchHrefOn(h, i.key, 'changes')} title={isGenerated(i.key) ? i.key : undefined}>{benchName(i.key, i.member_names).title}</a>{#if several}{' '}<span class="sb-meta">on {h}</span>{/if}:
           {(i.needs_person ?? []).map((n) => NEED_WORDS[n.reason] ?? n.reason).join(' · ')}</li>
       {/each}
     </ul>
@@ -139,7 +148,7 @@
         <section class="sb-tiles" aria-label={`Host ${host.host.label}`}>
           <FigureRow label={host.host.label} size="sm" items={[
             { value: bytes(host.disk.used), label: `Disk used, of ${bytes(host.disk.total)}` },
-            { value: host.benches, label: `Benches on ${host.host.label}` },
+            { value: host.benches, label: `Benches on ${hostInSentence(host.host.label)}` },
             { value: host.benches_held, label: 'Held now' },
           ]} />
         </section>

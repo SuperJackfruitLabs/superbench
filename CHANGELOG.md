@@ -6,6 +6,15 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: SuperBench web showed generated ids as titles. A bench whose key is generated (such as
+  `cp_` and 64 hex digits) is now named by its repositories in the masthead, the page heading,
+  the crumbs and the bench list, with the key shortened in the middle under the name (full on
+  hover and when copied). A key someone chose is still the title. Generated holder ids are
+  shortened the same way, with a copy button, and the full ids are read out by screen readers.
+  More than three repositories are named by the first three and a count ("api, cli, docs +2").
+- Fixed: the bench list broke keys mid-word and cut off its last column on a desktop, and its
+  phone cards crowded each label against the line above. A bench's tabs no longer wrap onto a
+  second line on a phone: the row scrolls sideways. The host tile reads "Benches on this host".
 - Changed: SuperBench web now wears the suite's frame, like the other Super Jackfruit Labs apps: a
   rail with the SuperBench mark, the account menu (Dark theme, Appearance…, Sign out), a masthead
   and the keys in a status line, with the phone's header and tab bar below 900 px. The bench list,
