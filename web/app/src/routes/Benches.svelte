@@ -10,7 +10,7 @@
   import { inventory, merged, observe, Refused, type HostTotals, type InventoryItem } from '../lib/api';
   import { ago, bytes, NEED_WORDS, PHASE_WORDS, short, since } from '../lib/format';
   import { poll } from '../lib/poll';
-  import { benchName, isGenerated, shortId } from '../lib/names';
+  import { benchName, hostInSentence, isGenerated, shortId } from '../lib/names';
   import { benchHrefOn } from '../lib/route';
   import { session } from '../lib/state.svelte';
 
@@ -142,7 +142,7 @@
         <section class="sb-tiles" aria-label={`Host ${host.host.label}`}>
           <FigureRow label={host.host.label} size="sm" items={[
             { value: bytes(host.disk.used), label: `Disk used, of ${bytes(host.disk.total)}` },
-            { value: host.benches, label: `Benches on ${host.host.label}` },
+            { value: host.benches, label: `Benches on ${hostInSentence(host.host.label)}` },
             { value: host.benches_held, label: 'Held now' },
           ]} />
         </section>

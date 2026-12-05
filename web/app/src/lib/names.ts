@@ -29,3 +29,6 @@ export function benchName(key: string, repos: readonly string[] = []): BenchName
   if (repos.length) return { title: repos.join(', '), subtitle: shortId(key) };
   return { title: shortId(key), subtitle: shortId(key) };
 }
+
+/** A host's label inside a sentence: the local host's "This host" reads "this host" there. */
+export const hostInSentence = (label: string) => (label === 'This host' ? 'this host' : label);

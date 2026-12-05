@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { benchName, isGenerated, shortId } from '../lib/names';
+import { benchName, hostInSentence, isGenerated, shortId } from '../lib/names';
 
 const CP = 'cp_9c6d428f1ededa602dab9ad239a2350724a4671dd189be7600ebffc083875605';
 
@@ -26,4 +26,9 @@ test('TestBenchNameRule', () => {
   expect(benchName(CP, ['api', 'web'])).toEqual({ title: 'api, web', subtitle: 'cp_9c6d42…3875605' });
   expect(benchName(CP, [])).toEqual({ title: 'cp_9c6d42…3875605', subtitle: 'cp_9c6d42…3875605' });
   expect(benchName(CP)).toEqual({ title: 'cp_9c6d42…3875605', subtitle: 'cp_9c6d42…3875605' });
+});
+
+test('TestHostInSentence', () => {
+  expect(`Benches on ${hostInSentence('This host')}`).toBe('Benches on this host');
+  expect(`Benches on ${hostInSentence('east-box')}`).toBe('Benches on east-box');
 });

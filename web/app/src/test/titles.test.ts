@@ -88,6 +88,7 @@ test('TestListShortensGeneratedIds', async () => {
   expect(first!.querySelector(`.sb-holder[title="${HOLDER}"]`)?.textContent).toBe('cp_c130cd…304d9c2');
   expect(second!.querySelector('.sb-key')?.textContent).toBe('claude-sbm2-spike');
   expect(page.querySelector('tbody')?.textContent).not.toContain(CP);
+  await vi.waitFor(() => expect(page.querySelector('.sb-tiles')?.textContent).toContain('Benches on this host'));
 });
 
 // The rules that keep names whole and the tabs in one row; jsdom draws no layout, so the
