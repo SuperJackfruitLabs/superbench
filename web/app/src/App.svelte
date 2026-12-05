@@ -104,7 +104,8 @@
     </div>
   </div>
 
-  <Dialog bind:open={picking} title="Appearance">
+  <!-- The picker needs the wide sectioned frame: in vibekit's default 560px dialog its cards are crushed. -->
+  <Dialog bind:open={picking} title="Appearance" width="1000px" frame="sectioned" close="Close appearance">
     <AppearancePicker product={PRODUCT} value={appearance} onchange={choose} />
   </Dialog>
 </VibeRoot>
