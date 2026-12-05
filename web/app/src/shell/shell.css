@@ -1,0 +1,43 @@
+/* The shell's own few rules, from SuperPipeline's shell (shell.css, screen.css, the Daylight
+   signature and app.css's .brandmark), so SuperBench composes the frame the same way. Tokens only,
+   except the brand mark's colours. */
+.sh-root { min-height: 100svh; }
+.sh-mark { width: calc(var(--vk-space-5) + var(--vk-space-1)); height: calc(var(--vk-space-5) + var(--vk-space-1)); }
+.vk-appnav--studio .sh-mark { width: var(--vk-space-5); height: var(--vk-space-5); }
+/* Studio in dark: the ink rail and tab bar keep their inverted look (SuperPipeline's pending vibekit fix). */
+[data-theme='dark'] :is(.vk-appnav--studio, .vk-phonetabbar--studio) { --vk-color-text: var(--vk-color-ground); --vk-color-bg: var(--vk-color-primary); }
+[data-theme='dark'] .vk-appnav--studio { border-right: 1px solid var(--vk-color-line); }
+[data-theme='dark'] .vk-phonetabbar--studio { border-top: 1px solid var(--vk-color-line); }
+[data-theme='dark'] .vk-appnav--studio .vk-appnav__tip { --vk-color-bg: var(--vk-color-surface); --vk-color-text: var(--vk-color-primary); }
+.ph-you { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--vk-color-raised); font: 700 11px/1 var(--vk-font-body); }
+
+/* The brand mark: brand colours, not UI tokens (translucent-v2). */
+.brandmark { flex: 0 0 auto; color: #038068; }
+[data-theme='dark'] .brandmark { color: #fff; }
+[data-theme='dark'] .vk-appnav--studio .vk-appnav__mark .brandmark { color: #038068; }
+/* In the accent preview the mark is drawn on the accent tile, in its ink. */
+.brandmark.ap-mark { width: 18px; height: 18px; color: currentColor; }
+
+/* Daylight's signature: the sky of the hour behind the masthead. */
+.sh-top { position: relative; isolation: isolate; }
+.sig-sky { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: var(--vk-radius-lg); }
+.sig-sky .vk-sky { height: 100%; }
+[data-theme='dark'] .sig-sky .vk-sky { --vk-sky-top: var(--vk-sky-night-top); --vk-sky-bottom: var(--vk-sky-night-bottom); --vk-sky-text: var(--vk-sky-night-text); --vk-sky-sun: var(--vk-sky-night-sun); }
+.sh-top:has(.sig-sky .vk-sky[data-phase='dawn']) { --vk-sky-text: var(--vk-sky-dawn-text); }
+.sh-top:has(.sig-sky .vk-sky[data-phase='morning']) { --vk-sky-text: var(--vk-sky-morning-text); }
+.sh-top:has(.sig-sky .vk-sky[data-phase='noon']) { --vk-sky-text: var(--vk-sky-noon-text); }
+.sh-top:has(.sig-sky .vk-sky[data-phase='golden']) { --vk-sky-text: var(--vk-sky-golden-text); }
+.sh-top:has(.sig-sky .vk-sky[data-phase='dusk']) { --vk-sky-text: var(--vk-sky-dusk-text); }
+.sh-top:has(.sig-sky .vk-sky[data-phase='night']), [data-theme='dark'] .sh-top:has(.sig-sky) { --vk-sky-text: var(--vk-sky-night-text); }
+:is([data-time='off'], [data-time='subtle']) .sh-top:has(.sig-sky) { --vk-sky-text: var(--vk-color-text); }
+
+/* The page (SuperPipeline screen.css). */
+.page { width: 100%; max-width: 1280px; margin: 0 auto; padding: var(--vk-space-6) var(--vk-space-6) var(--vk-space-7); display: flex; flex-direction: column; gap: var(--vk-space-5); box-sizing: border-box; min-width: 0; }
+[data-vibe='console'] .page { gap: var(--vk-space-4); padding: var(--vk-space-4) var(--vk-space-5) var(--vk-space-5); }
+.vk-appshell--phone .page { padding: var(--vk-space-4) var(--vk-space-4) var(--vk-space-6); gap: var(--vk-space-4); }
+
+/* Appearance dialog (SuperPipeline's AppearanceDialog). */
+.vk-dialog.ap { --vk-dialog-x: 30px; --vk-dialog-close-x: 22px; }
+.vk-dialog.ap .vk-appearancepicker__row { margin-top: 2px; }
+.vk-dialog.ap .ap-content { margin: 6px 0 4px; font-size: var(--vk-text-md); line-height: 1.45; }
+.vk-dialog.ap .ap-saved { font-size: 14px; color: var(--vk-color-muted); }

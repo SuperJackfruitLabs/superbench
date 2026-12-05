@@ -1,0 +1,92 @@
+import { flushSync } from 'svelte';
+import { DEFAULT_APPEARANCE, serializeAppearance } from '@superjackfruitlabs/vibekit-ui/appearance';
+import { expect, test, vi } from 'vitest';
+import App from '../App.svelte';
+import { loadAppearance } from '../lib/appearance';
+import { item, ok, render, serve } from './fixtures';
+
+const button = (name: string) =>
+  [...document.querySelectorAll('button, [role="menuitem"], [role="menuitemcheckbox"]')].find(
+    (b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name,
+  ) as HTMLElement | undefined;
+
+async function app() {
+  serve({ me: () => [200, { principal: 'ada' }], benches: () => ok('inventory', { items: [item('b1')], complete: true }) });
+  history.replaceState(null, '', '/');
+  const page = render(App, {});
+  await vi.waitFor(() => expect(page.querySelector('.vk-appshell')).not.toBeNull());
+  return page;
+}
+
+test('TestShellRailHasBenchesOnly', async () => {
+  const page = await app();
+  const nav = page.querySelector('.vk-appshell__nav')!;
+  const links = [...nav.querySelectorAll('a')].map((a) => a.textContent?.trim() ?? '');
+  expect(links.some((t) => t.includes('Benches'))).toBe(true);
+  expect(nav.textContent).not.toContain('Hosts');
+  expect(nav.querySelector('.brandmark')).not.toBeNull();
+  // The keys sit in the shell's status line.
+  expect(page.querySelector('.vk-appshell__status')?.textContent).toContain('g b benches');
+});
+
+test('TestAccountMenu', async () => {
+  await app();
+  await vi.waitFor(() => expect(document.querySelector('.vk-appnav')?.textContent).toContain('AD'));
+  const trigger = [...document.querySelectorAll('.vk-appshell__nav button')].find((b) => b.getAttribute('aria-haspopup') === 'menu') as HTMLElement;
+  expect(trigger).toBeTruthy();
+  // bits-ui opens a menu on pointerdown (a mouse) or Enter.
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
+  flushSync();
+  if (!document.querySelector('[role="menu"]')) {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    flushSync();
+  }
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  const menu = document.querySelector('[role="menu"]')!;
+  expect(menu.textContent).toContain('ada');
+  expect(menu.textContent).toContain('Dark theme');
+  expect(menu.textContent).toContain('Appearance…');
+  expect(menu.textContent).toContain('Sign out');
+  // Sign out is bench-web's POST form; the menu submits it.
+  const form = document.querySelector<HTMLFormElement>('form[action="/signout"]')!;
+  expect(form.getAttribute('method')).toBe('post');
+  const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined);
+  button('Sign out')!.click();
+  flushSync();
+  expect(submit).toHaveBeenCalledTimes(1);
+  submit.mockRestore();
+});
+
+test('TestAppearanceOpensThePicker', async () => {
+  await app();
+  const open = await vi.waitFor(() => {
+    const b = button('Appearance');
+    if (!b) throw new Error('no Appearance button yet');
+    return b;
+  });
+  open.click();
+  flushSync();
+  const dialog = await vi.waitFor(() => {
+    const d = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!d) throw new Error('no dialog yet');
+    return d;
+  });
+  expect(dialog.querySelector('.vk-appearancepicker')).not.toBeNull();
+  expect(dialog.classList.contains('vk-dialog--sectioned')).toBe(true);
+  expect(dialog.textContent).toContain('saved in this browser');
+  const done = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Done')!;
+  expect(done).toBeTruthy();
+  done.click();
+  flushSync();
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+test('TestDefaultAppearanceIsDaylight', () => {
+  localStorage.removeItem('superbench.appearance');
+  expect(loadAppearance()).toEqual(DEFAULT_APPEARANCE);
+  // A viewer who chose Console keeps Console.
+  localStorage.setItem('superbench.appearance', serializeAppearance({ vibe: 'console', theme: 'dark', timeStrength: 'off', useLocation: false, accents: {} }));
+  expect(loadAppearance().vibe).toBe('console');
+  expect(loadAppearance().theme).toBe('dark');
+  localStorage.removeItem('superbench.appearance');
+});
