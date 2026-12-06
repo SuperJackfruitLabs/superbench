@@ -6,6 +6,9 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Changed: tag deploys are on. A `v*` tag now upgrades the bench host from the release's archive,
+  publishes the release once the upgrade succeeds, and then moves the workspace front to the
+  release's `bench-web`.
 - Added: SuperBench's own hosts deploy from CI. A merge to main upgrades the staging host; a
   `v*` tag can upgrade the bench host from the release's archive, publish the release once the
   upgrade succeeds, and then move the workspace front to the release's `bench-web` (which can

@@ -18,8 +18,8 @@ commit, runs the `upgrade.sh` from that archive on it, and then moves the stagin
 to the new `bench-web`. If the front does not come back healthy, the previous `bench-web` goes
 back and the deploy fails.
 
-**A `v<x.y.z>` tag on main deploys the release**, once tag deploys are switched on (see
-[Turning deploys on](#turning-deploys-on); until then a tag only publishes the release, as before).
+**A `v<x.y.z>` tag on main deploys the release** (tag deploys are on; how they were switched on
+is under [Turning deploys on](#turning-deploys-on)).
 The `Release` workflow checks that the tag's commit is on main and that main's CI passed for it,
 builds and attests the archive and its `SHA256SUMS`, and serves them as a pre-release. Then:
 
