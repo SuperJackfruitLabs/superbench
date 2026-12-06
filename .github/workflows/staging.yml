@@ -1,0 +1,38 @@
+name: staging
+
+# A push to main deploys SuperBench to the staging plane: the staging host runs that commit's
+# deploy/staging/deploy.sh through its forced-command key, which accepts only commits on main.
+# The script builds the commit's release archive, upgrades the host with the archive's upgrade.sh
+# and refreshes the workspace front. GitHub runs deploys; on forge this workflow does nothing.
+#
+# Off until the host side exists: the job runs only when the repository variable STAGING_DEPLOY
+# is `on`, beside STAGING_HOST and the STAGING_SSH_KEY and STAGING_KNOWN_HOSTS secrets.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.server_url == 'https://github.com' && vars.STAGING_DEPLOY == 'on' && vars.STAGING_HOST != ''
+    runs-on: ubuntu-latest
+    # Two release builds (release.sh checks its own reproducibility) and the upgrade.
+    timeout-minutes: 30
+    steps:
+      - name: Deploy this commit to staging
+        env:
+          KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          HOST: ${{ vars.STAGING_HOST }}
+        run: |
+          umask 077
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/staging && chmod 600 ~/.ssh/staging
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -i ~/.ssh/staging "root@$HOST" superbench "$GITHUB_SHA"
