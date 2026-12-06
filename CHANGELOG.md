@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.12 — 2026-12-06
+
 - Changed: tag deploys are on. A `v*` tag now upgrades the bench host from the release's archive,
   publishes the release once the upgrade succeeds, and then moves the workspace front to the
   release's `bench-web`.
