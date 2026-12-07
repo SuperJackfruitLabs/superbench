@@ -12,11 +12,14 @@ import (
 const Marker = "\n[SuperBench: log output Truncated at configured limit]\n"
 
 // Tap, when set, mirrors a capture's output: each Open asks it once with the
-// log's path, and a nil reply means no mirror. The pump writes each chunk it
-// reads to the log first and then to the mirror, whose errors it ignores, so
-// the log is the same with or without one. A mirror that is an io.Closer is
-// closed when the capture's output ends. benchd sets it once before serving;
-// it is nil elsewhere.
+// log's path, and a nil reply means no mirror. Resolution is asynchronous: it
+// runs beside the pump, which logs every chunk at once and never waits for
+// it; chunks read before it answers are kept (at most PendingBytes, oldest
+// dropped) and reach the mirror first, in order. Each chunk goes to the log
+// first and then to the mirror, whose errors are ignored, so the log is the
+// same with or without one. A mirror that is an io.Closer is closed once,
+// after the capture's output ends and it has answered, by whichever of the
+// two finishes last. benchd sets Tap once before serving; it is nil elsewhere.
 var Tap func(logPath string) io.Writer
 
 type Capture struct {
@@ -59,19 +62,16 @@ func Open(path string, limit uint64) (*Capture, error) {
 		return nil, e
 	}
 	c := &Capture{File: f, reader: r, Writer: w, done: make(chan struct{})}
-	tap := Tap
+	var mirror *tapState
+	if tap := Tap; tap != nil {
+		// Beside the pump, never in its way: a caller may open the capture
+		// inside a state transaction whose lock the resolver reads under.
+		mirror = &tapState{}
+		go mirror.resolve(tap, path)
+	}
 	go func() {
 		defer close(c.done)
-		var mirror io.Writer
-		if tap != nil {
-			// Asked here, not before Open returns: a caller may open the capture
-			// inside a state transaction whose lock the resolver reads under.
-			if mirror = tap(path); mirror != nil {
-				if closer, ok := mirror.(io.Closer); ok {
-					defer closer.Close()
-				}
-			}
-		}
+		defer mirror.end()
 		buf := make([]byte, 32<<10)
 		remaining := limit - uint64(len(Marker))
 		for {
@@ -93,9 +93,7 @@ func Open(path string, limit uint64) (*Capture, error) {
 						_, c.err = f.WriteString(Marker)
 					}
 				}
-				if mirror != nil {
-					_, _ = mirror.Write(buf[:n])
-				}
+				mirror.write(buf[:n])
 			}
 			if e != nil {
 				if e != io.EOF && c.err == nil {

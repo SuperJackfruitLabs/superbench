@@ -74,6 +74,13 @@ func TestRunMarksLive(t *testing.T) {
 	}
 }
 
+// What a run prints before its tap resolves is kept up to one ring's worth.
+func TestPendingMatchesTheRing(t *testing.T) {
+	if output.PendingBytes != termmirror.RingBytes {
+		t.Fatal(output.PendingBytes, termmirror.RingBytes)
+	}
+}
+
 func TestTapRunsSetsOutputTap(t *testing.T) {
 	t.Cleanup(func() { output.Tap = nil })
 	a := tapAccess()
