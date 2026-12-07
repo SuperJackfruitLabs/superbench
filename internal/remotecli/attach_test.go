@@ -102,7 +102,7 @@ func TestAttachBuildsPinnedSSH(t *testing.T) {
 		t.Fatal("ssh calls", c)
 	}
 	known, cert := attachFlag(c[0], "UserKnownHostsFile="), attachFlag(c[0], "CertificateFile=")
-	want := []string{"-s", "-o", "UserKnownHostsFile=" + known, "-o", "StrictHostKeyChecking=yes", "-i", id, "-o", "CertificateFile=" + cert, "-p", "2222", "b-abc@100.64.0.1", "superbench-attach"}
+	want := []string{"-s", "-o", "UserKnownHostsFile=" + known, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-i", id, "-o", "CertificateFile=" + cert, "-p", "2222", "b-abc@100.64.0.1", "superbench-attach"}
 	if strings.Join(c[0], "\n") != strings.Join(want, "\n") {
 		t.Fatalf("argv:\n%q\nwant:\n%q", c[0], want)
 	}
@@ -144,21 +144,25 @@ func TestAttachTempDirPrivateAndRemoved(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, "attach", args, io.Discard, io.Discard) }()
-	for i := 0; i < 500; i++ {
-		if _, err := os.Stat(log + ".started"); err == nil {
-			break
-		}
+	started := false
+	for i := 0; i < 500 && !started; i++ {
+		_, err := os.Stat(log + ".started")
+		started = err == nil
 		time.Sleep(10 * time.Millisecond)
 	}
+	if !started {
+		t.Fatal("the fake ssh did not start attaching within 5 s")
+	}
 	tmp = filepath.Dir(attachFlag(calls(t, log)[0], "UserKnownHostsFile="))
-	if _, err := os.Stat(tmp); err != nil {
-		t.Fatal("temporary directory missing while attached", err)
+	entries, err := os.ReadDir(tmp)
+	if err != nil || len(entries) != 2 || entries[0].Name() != "cert.pub" || entries[1].Name() != "known_hosts" {
+		t.Fatal("temporary directory should hold only cert.pub and known_hosts while attached", entries, err)
 	}
 	cancel()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("cancelled attach reported success")
+		if err != nil {
+			t.Fatal("leaving with Ctrl-C is quiet and exits 0, got", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("attach did not stop")

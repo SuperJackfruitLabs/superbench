@@ -48,7 +48,7 @@ func run(args []string) error {
 		return mirrorclonescli.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && (args[0] == "web-login" || args[0] == "attach") {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer cancel()
 		return remotecli.Run(ctx, args[0], args[1:], os.Stdout, os.Stderr)
 	}

@@ -117,16 +117,18 @@ func attach(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	if err := os.WriteFile(known, []byte("["+host+"]:"+port+" "+fields[0]+" "+fields[1]+"\n"), 0o600); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-s", "-o", "UserKnownHostsFile="+known, "-o", "StrictHostKeyChecking=yes",
-		"-i", *identity, "-o", "CertificateFile="+cert, "-p", port, user+"@"+host, attachSubsystem)
+	// Only the pinned key is trusted and only the watcher's identity is offered;
+	// the rest of the user's ssh config (ProxyJump and so on) still applies.
+	cmd := exec.CommandContext(ctx, "ssh", "-s", "-o", "UserKnownHostsFile="+known, "-o", "GlobalKnownHostsFile=/dev/null",
+		"-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-i", *identity, "-o", "CertificateFile="+cert, "-p", port, user+"@"+host, attachSubsystem)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = cliStdin, stdout, stderr
 	err = cmd.Run()
 	var ee *exec.ExitError
 	switch {
-	case ctx.Err() != nil:
-		return ctx.Err()
 	case errors.As(err, &ee) && ee.ExitCode() > 0:
 		return exitStatus(ee.ExitCode())
+	case ctx.Err() != nil:
+		return nil // Ctrl-C (or a hangup) is the normal way out; ssh was killed by our cancel
 	case err != nil:
 		return fmt.Errorf("cannot run ssh: %w", err)
 	}
