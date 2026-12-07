@@ -337,6 +337,8 @@ func TestNowHeldSinceFromHistory(t *testing.T) {
 	if !now.HeldSince.Known || !now.HeldSince.At.Equal(t0.Add(3*time.Minute)) {
 		t.Fatalf("held since %+v", now.HeldSince)
 	}
+	// No terminal mirror (r.Terminal nil), as after a restart: last write
+	// unknown, terminal not live.
 	if now.LastWrite.Known || now.TerminalLive || now.NeedsPerson == nil || len(now.NeedsPerson) != 0 || now.Holder == nil || now.Holder.Display != "worker" {
 		t.Fatalf("now %+v", now)
 	}
@@ -551,5 +553,55 @@ func TestRefusalCode(t *testing.T) {
 		if got := refusalCode(raw); got != want {
 			t.Errorf("refusalCode(%q) = %q, want %q", raw, got, want)
 		}
+	}
+}
+
+// fakeTerminal is a terminal mirror with one input and one live bench.
+type fakeTerminal struct {
+	at   time.Time
+	live string
+}
+
+func (f fakeTerminal) LastWrite(id string) (time.Time, bool) { return f.at, id == f.live }
+func (f fakeTerminal) Live(id string) bool                   { return id == f.live }
+
+// now.last_write and now.terminal_live come from the terminal mirror, per
+// bench: known and live for the bench that had input, unknown and not live
+// for another.
+func TestNowLastWriteAndLive(t *testing.T) {
+	f := newFixture(t)
+	f.workspace("alpha", benchID("a"), "x", nil)
+	f.workspace("beta", benchID("b"), "x", nil)
+	r := f.reader()
+	at := t0.Add(30*time.Minute + 1500*time.Microsecond)
+	r.Terminal = fakeTerminal{at: at, live: benchID("a")}
+	v := viewer("label:team=x")
+	got, err := observe(t, r, v, webproto.Observation{Operation: webproto.OpNow, Key: "alpha", BenchID: benchID("a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got.(*webproto.NowResult); !a.LastWrite.Known || !a.LastWrite.At.Equal(at) || !a.TerminalLive {
+		t.Fatalf("alpha %+v", a)
+	}
+	got, err = observe(t, r, v, webproto.Observation{Operation: webproto.OpNow, Key: "beta", BenchID: benchID("b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got.(*webproto.NowResult); b.LastWrite.Known || b.TerminalLive {
+		t.Fatalf("beta %+v", b)
+	}
+	// Visible is the same grant check: a bench outside the grants, another
+	// ID and a missing key are one ErrNotFound.
+	ctx := context.Background()
+	if err := r.Visible(ctx, v, "alpha", benchID("a")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"alpha", benchID("b")}, {"nope", benchID("a")}} {
+		if err := r.Visible(ctx, v, c[0], c[1]); !errors.Is(err, ErrNotFound) {
+			t.Fatal(c, err)
+		}
+	}
+	if err := r.Visible(ctx, viewer("label:team=y"), "alpha", benchID("a")); !errors.Is(err, ErrNotFound) {
+		t.Fatal("uncovered", err)
 	}
 }

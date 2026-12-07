@@ -25,7 +25,7 @@ import (
 //     MaxReply bytes. The host then closes the channel.
 //
 // ReadRelayRequest also refuses, before any handler runs, a path other than
-// /v2/web/sessions, /v2/web/observe and /v2/web/config, a method the socket
+// /v2/web/sessions, /v2/web/observe, /v2/web/config and /v2/web/stream, a method the socket
 // route does not serve on that path (POST everywhere, DELETE on sessions), a
 // session header that is not a handle and a source header that is not an IP
 // literal.
@@ -62,6 +62,7 @@ var relayMethods = map[string][]string{
 	"/v2/web/sessions": {"POST", "DELETE"},
 	"/v2/web/observe":  {"POST"},
 	"/v2/web/config":   {"POST"},
+	"/v2/web/stream":   {"POST"},
 }
 
 type relayRequestHeader struct {

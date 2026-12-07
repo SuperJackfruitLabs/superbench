@@ -12,8 +12,9 @@ import (
 
 // TestWebAPIEncodesThroughTheContract: internal/webapi never calls
 // webproto.Encode itself. Every observation reply goes through
-// EncodeObservation and every session or config reply through
-// EncodeSessionReply, which hold the bytes to the contract first.
+// EncodeObservation, every session or config reply through
+// EncodeSessionReply and every stream reply through EncodeStream or
+// EncodeStreamRefusal, which hold the bytes to the contract first.
 func TestWebAPIEncodesThroughTheContract(t *testing.T) {
 	dir := filepath.Join("..", "webapi")
 	entries, err := os.ReadDir(dir)
@@ -41,7 +42,7 @@ func TestWebAPIEncodesThroughTheContract(t *testing.T) {
 			return true
 		})
 	}
-	if calls["EncodeObservation"] == 0 || calls["EncodeSessionReply"] == 0 {
+	if calls["EncodeObservation"] == 0 || calls["EncodeSessionReply"] == 0 || calls["EncodeStream"] == 0 || calls["EncodeStreamRefusal"] == 0 {
 		t.Fatal("the scan found none of webapi's encoders", calls)
 	}
 }

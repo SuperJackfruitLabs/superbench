@@ -129,7 +129,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	}
 	if s.Web || s.WebRelay {
 		a.webOn, a.relayOn = s.Web, s.WebRelay && s.RemoteKeys
-		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL, Mirror: a.mirror})
 		if a.relayOn {
 			a.relay = &remoterelay.Server{Handler: a.web} // never a typed nil Handler
 		}

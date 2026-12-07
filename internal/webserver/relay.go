@@ -18,7 +18,7 @@ import (
 var callTimeout = 10 * time.Second
 
 // relayPaths are the only routes the relay calls.
-var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": true, "/v2/web/config": true}
+var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": true, "/v2/web/config": true, "/v2/web/stream": true}
 
 // Relayer carries the calls to /v2/web/*: Relay to benchd's socket, or in
 // workspace mode the front's host sessions (an observation may be ErrSignInAgain).

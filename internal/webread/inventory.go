@@ -101,6 +101,12 @@ func (r Reader) present(s state, v Viewer, o webproto.Observation, now time.Time
 	if item.HeldSince != nil {
 		result.HeldSince = *item.HeldSince
 	}
+	if r.Terminal != nil {
+		if at, ok := r.Terminal.LastWrite(b.Workspace.ID); ok {
+			result.LastWrite = webproto.TimeObservation{Known: true, At: at}
+		}
+		result.TerminalLive = r.Terminal.Live(b.Workspace.ID)
+	}
 	if item.Checkpoint != nil {
 		at, err := s.confirmedAt(b)
 		if err != nil {
