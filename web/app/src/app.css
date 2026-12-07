@@ -106,6 +106,21 @@ span.sb-item:hover { background: none; }
 }
 .sb-events li:first-child { border-top: 0; }
 
+/* The Terminal tab (Terminal.svelte): a read-only terminal of fixed columns. It scrolls inside
+   its box, sideways on a narrow screen; the page does not. */
+.sb-live { display: flex; flex-direction: column; gap: var(--vk-space-3); min-width: 0; }
+.sb-live__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--vk-space-2) var(--vk-space-4); }
+.sb-live__bar > .sb-meta { overflow-wrap: anywhere; }
+.sb-live__pause { display: inline-flex; align-items: center; gap: var(--vk-space-2); }
+.sb-term {
+  min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: var(--vk-space-2); box-sizing: border-box;
+  border-radius: var(--vk-radius-md); background: var(--vk-color-surface); box-shadow: 0 0 0 1px var(--vk-color-line); overscroll-behavior-x: contain;
+}
+.sb-term .xterm { width: max-content; }
+.sb-live__ended { display: flex; flex-direction: column; align-items: flex-start; gap: var(--vk-space-3); padding: var(--vk-space-4); border-radius: var(--vk-radius-md); background: var(--vk-color-raised); }
+.sb-attach { display: flex; flex-direction: column; align-items: flex-start; gap: var(--vk-space-2); padding: var(--vk-space-4); border-radius: var(--vk-radius-md); background: var(--vk-color-surface); box-shadow: 0 0 0 1px var(--vk-color-line); min-width: 0; max-width: 100%; box-sizing: border-box; }
+.sb-attach__title { margin: 0; font: var(--vk-type-eyebrow); color: var(--vk-color-muted); }
+
 /* No access, and the signed-out pages the app points at. */
 .sb-narrow { max-width: 760px; display: flex; flex-direction: column; gap: var(--vk-space-4); }
 .sb-hint { display: flex; flex-direction: column; align-items: flex-start; gap: var(--vk-space-2); padding: var(--vk-space-4); border-radius: var(--vk-radius-md); background: var(--vk-color-raised); }
