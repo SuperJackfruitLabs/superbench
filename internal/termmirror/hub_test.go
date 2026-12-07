@@ -189,11 +189,12 @@ func TestNothingCopiedWhileUnwatched(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("%v allocations per unwatched write", allocs)
 	}
-	if c := readAll(t, h, "b1", 0); len(c.Data) != 0 || c.Cursor != 0 {
-		t.Fatalf("unwatched bytes were kept: cursor %d", c.Cursor)
+	// Nothing was kept; the unmirrored output is only a break (one offset).
+	if c := readAll(t, h, "b1", 0); len(c.Data) != 0 || c.Cursor != 1 || !c.Gap {
+		t.Fatalf("unwatched bytes were kept: %+v", c)
 	}
 	h.Header("b1", "make test")
-	if c := readAll(t, h, "b1", 0); c.Cursor != 0 {
+	if c := readAll(t, h, "b1", 1); len(c.Data) != 0 {
 		t.Fatalf("unwatched header kept: %q", c.Data)
 	}
 }
@@ -206,6 +207,9 @@ func TestTouchMakesAWatcherFor15s(t *testing.T) {
 	write(t, w, "a")
 	clk.add(WebWatchTTL - time.Second)
 	write(t, w, "b")
+	if c := readAll(t, h, "b1", 0); string(c.Data) != "ab" {
+		t.Fatalf("mirrored %q", c.Data)
+	}
 	if n, p := h.Watchers("b1"); n != 1 || len(p) != 1 || p[0] != "alice" {
 		t.Fatalf("watchers at 14s: %d %v", n, p)
 	}
@@ -214,13 +218,15 @@ func TestTouchMakesAWatcherFor15s(t *testing.T) {
 	if n, p := h.Watchers("b1"); n != 0 || len(p) != 0 {
 		t.Fatalf("watchers at 15s: %d %v", n, p)
 	}
-	if c := readAll(t, h, "b1", 0); string(c.Data) != "ab" {
-		t.Fatalf("mirrored %q", c.Data)
+	// "c" went unmirrored: a reader from 0 gets a gap, not "ab".
+	if c := readAll(t, h, "b1", 0); len(c.Data) != 0 || !c.Gap || c.Cursor != 3 {
+		t.Fatalf("after the lapse %+v", c)
 	}
 	h.Touch("b1", "alice")
 	write(t, w, "d")
-	if c := readAll(t, h, "b1", 0); string(c.Data) != "abd" {
-		t.Fatalf("after a new touch %q", c.Data)
+	// "c" went unmirrored: the ring does not stitch "ab" to "d".
+	if c := readAll(t, h, "b1", 0); string(c.Data) != "d" || !c.Gap || c.Start != 3 || c.Cursor != 4 {
+		t.Fatalf("after a new touch %+v", c)
 	}
 }
 
@@ -466,4 +472,101 @@ func TestConcurrentWritersReadersSubscribers(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	cancel()
 	wg.Wait()
+}
+
+func TestLapsedViewerGetsGap(t *testing.T) {
+	clk := newClock()
+	h := New(clk.now)
+	w := h.Writer("b1")
+	h.Touch("b1", "alice")
+	write(t, w, "a")
+	c := readAll(t, h, "b1", 0)
+	if c.Cursor != 1 {
+		t.Fatalf("first read %+v", c)
+	}
+	clk.add(16 * time.Second)
+	write(t, w, "b") // unwatched
+	h.Touch("b1", "alice")
+	write(t, w, "c")
+	c = readAll(t, h, "b1", 1)
+	if !c.Gap || string(c.Data) != "c" {
+		t.Fatalf("resumed read %+v", c)
+	}
+	// A skipped header is a break too.
+	clk.add(16 * time.Second)
+	h.Header("b1", "make")
+	h.Touch("b1", "alice")
+	write(t, w, "d")
+	if c2 := readAll(t, h, "b1", c.Cursor); !c2.Gap || string(c2.Data) != "d" {
+		t.Fatalf("after skipped header %+v", c2)
+	}
+}
+
+func TestSubscriberAfterLapseSeesNoStitch(t *testing.T) {
+	clk := newClock()
+	h := New(clk.now)
+	w := h.Writer("b1")
+	h.Touch("b1", "alice")
+	write(t, w, "before;")
+	clk.add(16 * time.Second)
+	write(t, w, "missed;")
+	s, err := h.Subscribe("b1", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	write(t, w, "after")
+	if got := recv(t, s, 5); string(got) != "after" {
+		t.Fatalf("sub got %q", got)
+	}
+	if c := readAll(t, h, "b1", 0); string(c.Data) != "after" || !c.Gap {
+		t.Fatalf("ring %+v", c)
+	}
+}
+
+func TestSameHolderLeaseKeepsWriters(t *testing.T) {
+	h := New(time.Now)
+	h.Touch("b1", "web")
+	h.Lease("b1", "alice")
+	w := h.Writer("b1")
+	h.Lease("b1", "alice") // a renewal
+	write(t, w, "still")
+	want := "── lease: alice ──\r\nstill"
+	if c := readAll(t, h, "b1", 0); string(c.Data) != want {
+		t.Fatalf("ring %q", c.Data)
+	}
+}
+
+func TestReadAtWrapBoundary(t *testing.T) {
+	h := New(time.Now)
+	h.Touch("b1", "web")
+	w := h.Writer("b1")
+	total := RingBytes + 10
+	all := make([]byte, total)
+	for i := range all {
+		all[i] = byte(i % 251)
+	}
+	for i := 0; i < total; i += 1000 { // writes that cross the wrap too
+		end := i + 1000
+		if end > total {
+			end = total
+		}
+		write(t, w, string(all[i:end]))
+	}
+	for _, tc := range []struct {
+		cursor int64
+		max    int
+	}{{RingBytes, 4}, {RingBytes + 1, 3}, {RingBytes - 5, 8}, {RingBytes - 1, 2}, {10, RingBytes}} {
+		c, err := h.Read(context.Background(), "b1", tc.cursor, 0, tc.max)
+		if err != nil || c.Gap || c.Start != 10 {
+			t.Fatalf("%+v: %v gap=%v start=%d", tc, err, c.Gap, c.Start)
+		}
+		want := all[tc.cursor:]
+		if len(want) > tc.max {
+			want = want[:tc.max]
+		}
+		if !bytes.Equal(c.Data, want) || c.Cursor != tc.cursor+int64(len(want)) {
+			t.Fatalf("%+v: got %v cursor %d, want %v", tc, c.Data, c.Cursor, want)
+		}
+	}
 }

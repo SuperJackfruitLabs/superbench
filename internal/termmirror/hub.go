@@ -48,10 +48,12 @@ type bench struct {
 	// Read without b.mu by the writer's fast path.
 	subCount atomic.Int32
 	webUntil atomic.Int64 // unix nanoseconds until which a web viewer watches
+	lost     atomic.Bool  // output went unmirrored since the last mirrored byte
 
 	mu        sync.Mutex
 	ring      ring
-	gen       uint64        // bumped by Lease; writers of an older one are dropped
+	gen       uint64        // bumped by a Lease change; writers of an older one are dropped
+	holder    string        // the holder named by the last Lease
 	notify    chan struct{} // closed on the next mirrored byte; nil with no waiting reader
 	subs      map[*Sub]struct{}
 	web       map[string]time.Time // principal -> last Touch
@@ -86,11 +88,20 @@ func (b *bench) watched() bool {
 	return b.subCount.Load() > 0 || b.h.now().UnixNano() < b.webUntil.Load()
 }
 
+// settleLocked turns output that went unmirrored into a break in the ring
+// before anyone reads it. b.mu held.
+func (b *bench) settleLocked() {
+	if b.lost.Swap(false) {
+		b.ring.skip()
+	}
+}
+
 // appendLocked mirrors p into the ring and to every subscriber. b.mu held.
 func (b *bench) appendLocked(p []byte) {
 	if len(p) == 0 {
 		return
 	}
+	b.settleLocked()
 	b.ring.write(p)
 	if len(b.subs) > 0 {
 		data := append([]byte(nil), p...) // shared, never modified
@@ -112,7 +123,8 @@ type writer struct {
 // Writer returns the tap for one writer session or run of the bench. Write
 // never blocks on watchers and always reports the whole of p written; while
 // the bench is unwatched it copies nothing. Bytes written after a Lease
-// that followed this call are dropped.
+// that changed the holder after this call are dropped, so a holder's taps
+// must be made after the Lease that names it.
 func (h *Hub) Writer(benchID string) io.Writer {
 	b := h.bench(benchID)
 	b.mu.Lock()
@@ -122,6 +134,9 @@ func (h *Hub) Writer(benchID string) io.Writer {
 
 func (w *writer) Write(p []byte) (int, error) {
 	if !w.b.watched() {
+		if len(p) > 0 {
+			w.b.lost.Store(true)
+		}
 		return len(p), nil
 	}
 	w.b.mu.Lock()
@@ -137,6 +152,7 @@ func (w *writer) Write(p []byte) (int, error) {
 func (h *Hub) Header(benchID, name string) {
 	b := h.bench(benchID)
 	if !b.watched() {
+		b.lost.Store(true)
 		return
 	}
 	b.mu.Lock()
@@ -144,12 +160,18 @@ func (h *Hub) Header(benchID, name string) {
 	b.mu.Unlock()
 }
 
-// Lease marks the ring with "── lease: <holder> ──" and drops any later bytes
-// from writers made before this call, so the old holder's late output never
-// shows after the mark.
+// Lease records the bench's lease holder. When the holder changes, it marks
+// the ring with "── lease: <holder> ──" and drops any later bytes from
+// writers made before this call, so the old holder's late output never shows
+// after the mark. The same holder again (a renewal) changes nothing.
 func (h *Hub) Lease(benchID, holder string) {
 	b := h.bench(benchID)
 	b.mu.Lock()
+	if holder == b.holder {
+		b.mu.Unlock()
+		return
+	}
+	b.holder = holder
 	b.gen++
 	b.appendLocked(marker("lease: " + holder))
 	b.mu.Unlock()
@@ -222,7 +244,9 @@ func (h *Hub) Live(benchID string) bool {
 // Read returns up to max bytes after cursor. A cursor past the end is
 // clamped to the end; one older than the ring starts at the ring with Gap.
 // With nothing to return, it waits up to wait for a mirrored byte; an ended
-// ctx returns the empty chunk with ctx's error.
+// ctx returns the empty chunk with ctx's error. Read does not make the caller
+// a watcher: a web caller Touches first, or nothing is mirrored to read.
+// Output that went unmirrored is a break: a cursor from before it gets Gap.
 func (h *Hub) Read(ctx context.Context, benchID string, cursor int64, wait time.Duration, max int) (Chunk, error) {
 	if max <= 0 {
 		max = RingBytes
@@ -231,6 +255,7 @@ func (h *Hub) Read(ctx context.Context, benchID string, cursor int64, wait time.
 	var timer *time.Timer
 	for {
 		b.mu.Lock()
+		b.settleLocked()
 		c := Chunk{Start: b.ring.start(), Cursor: cursor}
 		if c.Cursor > b.ring.end {
 			c.Cursor = b.ring.end
@@ -354,6 +379,7 @@ func (h *Hub) Subscribe(benchID, principal string) (*Sub, error) {
 	}
 	s.C, s.Done = s.c, s.done
 	b.mu.Lock()
+	b.settleLocked()
 	if data := b.ring.read(b.ring.start(), RingBytes); len(data) > 0 {
 		s.pending, s.queued = append(s.pending, data), len(data)
 	}

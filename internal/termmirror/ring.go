@@ -5,16 +5,27 @@ package termmirror
 // The buffer is allocated on the first write, so a bench that is never
 // watched costs nothing.
 type ring struct {
-	buf []byte
-	end int64 // offset just past the newest byte
+	buf   []byte
+	end   int64 // offset just past the newest byte
+	floor int64 // no byte before it continues into the bytes after it
 }
 
-// start is the offset of the oldest byte the ring still holds.
+// start is the offset of the oldest byte the ring still holds that runs
+// on, without a break, to the newest.
 func (r *ring) start() int64 {
-	if r.end > RingBytes {
-		return r.end - RingBytes
+	s := r.floor
+	if r.end-RingBytes > s {
+		s = r.end - RingBytes
 	}
-	return 0
+	return s
+}
+
+// skip records that output went unmirrored: the offsets jump by one and
+// nothing older stays readable, so a reader with an older cursor gets a gap
+// instead of output stitched across the break.
+func (r *ring) skip() {
+	r.end++
+	r.floor = r.end
 }
 
 func (r *ring) write(p []byte) {
