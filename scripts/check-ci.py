@@ -12,6 +12,15 @@ import sys
 import tempfile
 
 
+def go_parallelism():
+    """Packages built and tested at once: every core this job may use, never fewer than 2."""
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cores = os.cpu_count() or 1
+    return max(2, cores)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--user', default='nobody')
@@ -81,10 +90,12 @@ def main():
         os.setgid(account.pw_gid)
         os.setuid(account.pw_uid)
 
+    parallel = go_parallelism()
+    print('Go parallelism:', parallel, flush=True)
     env = {'PATH': str(Path(go).parent) + ':' + str(Path(node).parent) + ':/usr/local/bin:/usr/bin:/bin',
            'HOME': str(task_home), 'TMPDIR': str(task_tmp), 'GOCACHE': str(build_cache),
-           'GOMODCACHE': str(module_cache), 'GOTOOLCHAIN': 'local', 'GOFLAGS': '-p=2',
-           'GOMAXPROCS': '2', 'CI': 'true'}
+           'GOMODCACHE': str(module_cache), 'GOTOOLCHAIN': 'local',
+           'GOFLAGS': '-p=%d' % parallel, 'GOMAXPROCS': str(parallel), 'CI': 'true'}
     for name in ('GOPROXY', 'GOSUMDB', 'GOMEMLIMIT'):
         if name in os.environ:
             env[name] = os.environ[name]
