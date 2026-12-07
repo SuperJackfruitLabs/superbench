@@ -152,7 +152,7 @@ func (d *fakeDoor) Do(ctx context.Context, host string, r webproto.RelayRequest)
 		return sessionReply(webproto.OperationSession, webproto.Session{Session: h, Principal: principal, ExpiresAt: now.Add(8 * time.Hour), GrantsUntil: now.Add(15 * time.Minute)}, ""), nil
 	case r.Path == "/v2/web/config":
 		return webproto.RelayReply{Status: 200, Body: []byte(`{}`)}, nil
-	case r.Path == "/v2/web/observe":
+	case r.Path == "/v2/web/observe" || r.Path == "/v2/web/stream":
 		if _, ok := live[r.Session]; !ok {
 			return webproto.RelayReply{Status: 403, Body: []byte(`{"error":"forbidden"}`)}, nil
 		}
@@ -859,5 +859,28 @@ func TestEvictedViewerEnded(t *testing.T) {
 	}
 	if _, _, err := f.observe(first.Session, "a"); !errors.Is(err, webserver.ErrSignInAgain) {
 		t.Fatalf("the evicted viewer: %v", err)
+	}
+}
+
+// A stream call goes to the host WithHost names with the viewer's session
+// there, as an observation does, and a dead host session it cannot reopen
+// (the token was presented there already) is a sign-in again.
+func TestStreamCallLikeObservation(t *testing.T) {
+	f := newFront(t)
+	_, sess := f.mustSignIn(t, "", 30*time.Minute)
+	stream := func() (int, error) {
+		status, _, err := f.s.Do(webserver.WithHost(context.Background(), "b"), "POST", "/v2/web/stream", sess.Session, []byte(`{}`))
+		return status, err
+	}
+	if status, err := stream(); status != 200 || err != nil {
+		t.Fatalf("stream: %d %v", status, err)
+	}
+	f.door.kill("b")
+	if _, err := stream(); !errors.Is(err, webserver.ErrSignInAgain) {
+		t.Fatalf("after the host session died: %v, want ErrSignInAgain", err)
+	}
+	got := f.door.requests("POST", "/v2/web/stream")
+	if len(got) != 2 || got[0].host != "b" || got[0].session == sess.Session || got[1].session != got[0].session {
+		t.Fatalf("stream calls %+v", got)
 	}
 }

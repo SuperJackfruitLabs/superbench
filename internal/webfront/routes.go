@@ -155,7 +155,7 @@ func (s *Sessions) inventory(ctx context.Context, handle, host string) (hostList
 		if err != nil {
 			return hostList{}, nil
 		}
-		r, err := s.observe(ctx, handle, host, raw)
+		r, err := s.observe(ctx, handle, host, pathObserve, raw)
 		if errors.Is(err, webserver.ErrSignInAgain) {
 			return hostList{}, err
 		}

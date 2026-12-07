@@ -164,9 +164,10 @@ func TestArchitecture(t *testing.T) {
 				"internal/websession":              {"internal/remotegrant"},                                             // Web sessions and one-time key login codes, in memory.
 				"internal/remoteoidc":              {"internal/benchlabels", "internal/remotepolicy"},                    // OIDC token verification on the standard library; no grant authority.
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
-				"cmd/bench-web":                    {"internal/activation", "internal/webfront", "internal/webserver"},
+				"cmd/bench-web":                    {"internal/activation", "internal/webfront", "internal/webserver", "internal/webstream"},
 				"internal/webfront":                {"internal/activation", "internal/webdoor", "internal/webproto", "internal/webserver"}, // A workspace front: config, host sessions, routing.
 				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webseal", "internal/webui"},
+				"internal/webstream":               {"internal/webproto", "internal/webserver"},
 				"internal/webseal":                 {},                       // Seals cookie values under an in-memory key.
 				"internal/termmirror":              {},                       // The per-bench terminal mirror: ring, watchers, last write; in memory.
 				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.

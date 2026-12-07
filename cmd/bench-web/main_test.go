@@ -2,16 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"net"
+	"net/http/httptest"
 	"net/netip"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webfront"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
 )
 
 func noService(name string) (*user.User, error) { return nil, user.UnknownUserError(name) }
@@ -114,5 +118,34 @@ func TestWorkspaceMode(t *testing.T) {
 	e.uid, e.euid = 0, 0
 	if code := run([]string{"bench-web"}, e); code != 1 || !strings.Contains(stderr.String(), "root") {
 		t.Fatalf("root: exit %d, %q", code, stderr.String())
+	}
+}
+
+// The stream routes are mounted in front of webserver's, behind its
+// security headers; every other path still reaches webserver.
+func TestStreamsMounted(t *testing.T) {
+	sw := activation.Switches{FreshPayload: true, Cancellation: true, RemoteAccess: true, RemoteFleetAddress: netip.MustParseAddrPort("100.64.0.7:2222"),
+		RemoteWatchers: true, RemoteKeys: true, Web: true, WebAddress: netip.MustParseAddrPort("127.0.0.1:0")}
+	socket := filepath.Join(t.TempDir(), "benchd.sock")
+	relay := webserver.NewRelay(socket)
+	s, err := webserver.New(webserver.Config{Socket: socket, Switches: sw, Relay: relay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	defer s.Serve(ctx) // closes the listener
+	streams := mount(s, relay)
+	defer streams.Close()
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/k/card/stream", nil))
+	if h := rec.Header(); h.Get("Content-Type") != "text/event-stream" || h.Get("Content-Security-Policy") == "" ||
+		rec.Body.String() != "retry: 3000\n\nevent: end\ndata: {\"reason\":\"signed_out\"}\n\n" {
+		t.Fatalf("stream: %v %q", h, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	if rec.Body.String() != "ok\n" {
+		t.Fatalf("healthz: %q", rec.Body.String())
 	}
 }

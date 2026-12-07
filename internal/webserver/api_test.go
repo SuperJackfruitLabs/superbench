@@ -416,3 +416,22 @@ func TestResolvePagesTheInventory(t *testing.T) {
 		t.Fatalf("%d inventory pages read, want %d", n, maxInventoryPages)
 	}
 }
+
+// The stream handler's accessor: the cookie's viewer and a key's bench ID,
+// from Outer, which gets each request behind the security headers.
+func TestViewerAccessor(t *testing.T) {
+	r, b := pageRig(t, &observer{benches: map[string]string{"b1": benchB1}})
+	var id string
+	r.s.Outer = func(routes http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if v, ok := r.s.ViewerOf(q); ok && v.Principal == "ada" {
+				id, _ = r.s.Resolve(q.Context(), v, "b1")
+			}
+			routes.ServeHTTP(w, q)
+		})
+	}
+	b.h = r.s.Handler()
+	if resp, _ := b.do("GET", "/healthz", ""); id != benchB1 || resp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatalf("accessor: %q %v", id, resp.Header)
+	}
+}

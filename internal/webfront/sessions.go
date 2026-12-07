@@ -41,6 +41,7 @@ const (
 	pathSessions = "/v2/web/sessions"
 	pathObserve  = "/v2/web/observe"
 	pathConfig   = "/v2/web/config"
+	pathStream   = "/v2/web/stream"
 )
 
 // ErrHostRefused is a host that refused to open, renew or end a session
@@ -391,8 +392,8 @@ func (s *Sessions) fallback(ctx context.Context, v *viewer, source string, t idT
 }
 
 // Do answers bench-web's other calls: the front's config (the workspace
-// issuer), the end of a front session, and an observation on the host
-// webserver.WithHost named.
+// issuer), the end of a front session, and an observation or a stream call
+// on the host webserver.WithHost named.
 func (s *Sessions) Do(ctx context.Context, method, path, session string, body []byte) (int, []byte, error) {
 	switch {
 	case method == http.MethodPost && path == pathConfig:
@@ -401,22 +402,22 @@ func (s *Sessions) Do(ctx context.Context, method, path, session string, body []
 			AuthorizationEndpoint: i.AuthorizationEndpoint, TokenEndpoint: i.TokenEndpoint, ClientID: i.ClientID}}}, "")
 	case method == http.MethodDelete && path == pathSessions:
 		return s.end(ctx, session)
-	case method == http.MethodPost && path == pathObserve:
+	case method == http.MethodPost && (path == pathObserve || path == pathStream):
 		host := webserver.HostOf(ctx)
 		if host == "" {
 			return 0, nil, errors.New("web relay: an observation names no host")
 		}
-		r, err := s.observe(ctx, session, host, body)
+		r, err := s.observe(ctx, session, host, path, body)
 		return r.Status, r.Body, err
 	}
 	return 0, nil, fmt.Errorf("web relay: %s %q is not a front route", method, path)
 }
 
-// observe sends one observation to host with the viewer's session there,
-// opening it first if needed. A host's forbidden (its session is not live)
+// observe sends one observation (or stream call, at path) to host with the
+// viewer's session there, opening it first if needed. A host's forbidden (its session is not live)
 // reopens it once; a second, or a reopen that needs a token the front
 // cannot give, is ErrSignInAgain.
-func (s *Sessions) observe(ctx context.Context, handle, name string, body []byte) (webproto.RelayReply, error) {
+func (s *Sessions) observe(ctx context.Context, handle, name, path string, body []byte) (webproto.RelayReply, error) {
 	host, ok := s.byName[name]
 	if !ok {
 		return webproto.RelayReply{}, webdoor.ErrUnknownHost
@@ -431,7 +432,7 @@ func (s *Sessions) observe(ctx context.Context, handle, name string, body []byte
 		if err != nil {
 			return webproto.RelayReply{}, err
 		}
-		r, err := s.door.Do(ctx, name, webproto.RelayRequest{Method: http.MethodPost, Path: pathObserve, Session: h, Body: body})
+		r, err := s.door.Do(ctx, name, webproto.RelayRequest{Method: http.MethodPost, Path: path, Session: h, Body: body})
 		if err != nil || r.Status != http.StatusForbidden {
 			return r, err
 		}

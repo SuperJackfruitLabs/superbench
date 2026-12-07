@@ -59,6 +59,10 @@ type Server struct {
 	seal    webseal.Sealer // __Host-sb_login's in-memory key
 	tokens  *http.Client   // issuers' token endpoints
 	signins *signins
+
+	// Outer, set before Serve, gets every request behind the security
+	// headers and passes the routes what it does not serve itself.
+	Outer func(routes http.Handler) http.Handler
 }
 
 // New checks the activation file's rules, loads the TLS files when they are
@@ -108,7 +112,7 @@ func (s *Server) Addr() net.Addr { return s.ln.Addr() }
 // Handler is every route, behind the security headers. Paths are matched
 // as sent: nothing is cleaned or redirected.
 func (s *Server) Handler() http.Handler {
-	return secure(strings.HasPrefix(s.origin(), "https://"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var routes http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
 		case p == "/healthz":
@@ -132,7 +136,11 @@ func (s *Server) Handler() http.Handler {
 		default:
 			notFound(w, r)
 		}
-	}))
+	})
+	if s.Outer != nil {
+		routes = s.Outer(routes)
+	}
+	return secure(strings.HasPrefix(s.origin(), "https://"), routes)
 }
 
 // Serve answers on the listener until ctx ends, then shuts down. It closes

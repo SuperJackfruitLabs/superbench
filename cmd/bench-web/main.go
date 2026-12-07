@@ -1,6 +1,7 @@
 // bench-web serves SuperBench web: it binds web_address from the activation
 // file and relays every data request to benchd's /v2/web/* socket routes
-// with the viewer's web session. It decides no access, holds no grants and
+// with the viewer's web session; live terminals stream from webstream,
+// mounted in front of the routes. It decides no access, holds no grants and
 // reads no bench files. It refuses to run as root or as the superbench user;
 // with web off it exits 0 at once.
 package main
@@ -21,6 +22,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webfront"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webstream"
 )
 
 func main() {
@@ -73,12 +75,13 @@ func run(args []string, e env) int {
 		fmt.Fprintf(e.stderr, "bench-web: %s: %v\n", activation.FixedPath, err)
 		return 1
 	}
-	s, err := webserver.New(webserver.Config{Socket: *socket, Switches: switches})
+	relay := webserver.NewRelay(*socket)
+	s, err := webserver.New(webserver.Config{Socket: *socket, Switches: switches, Relay: relay})
 	if errors.Is(err, webserver.ErrOff) {
 		fmt.Fprintln(e.stderr, "bench-web: web is off")
 		return 0
 	}
-	return serve(s, err, e)
+	return serve(s, relay, err, e)
 }
 
 // serveWorkspace serves workspace mode: plain HTTP on the config's loopback
@@ -90,7 +93,7 @@ func serveWorkspace(cfg webfront.Config, e env) int {
 	if err == nil {
 		fmt.Fprintf(e.stderr, "bench-web: workspace %s: %d hosts\n", cfg.Workspace, len(cfg.Hosts))
 	}
-	code := serve(s, err, e)
+	code := serve(s, wc.Relay, err, e)
 	if front, ok := wc.Relay.(*webfront.Sessions); ok && err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), webfront.EndWithin)
 		front.EndAll(ctx)
@@ -99,18 +102,33 @@ func serveWorkspace(cfg webfront.Config, e env) int {
 	return code
 }
 
-// serve answers until SIGINT or SIGTERM; err is New's.
-func serve(s *webserver.Server, err error, e env) int {
+// serve answers until SIGINT or SIGTERM; err is New's. The live streams
+// end first, so the shutdown does not wait on them.
+func serve(s *webserver.Server, relay webserver.Relayer, err error, e env) int {
 	if err != nil {
 		fmt.Fprintln(e.stderr, "bench-web:", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	streams := mount(s, relay)
+	go func() {
+		<-ctx.Done()
+		streams.Close()
+	}()
 	fmt.Fprintf(e.stderr, "bench-web: serving on %s\n", s.Addr())
 	if err := s.Serve(ctx); err != nil {
 		fmt.Fprintln(e.stderr, "bench-web:", err)
 		return 1
 	}
 	return 0
+}
+
+// mount puts the stream handler in front of s's routes: GET
+// /api/k/<key>/stream, and /api/h/<host>/k/<key>/stream in workspace mode,
+// reaching hosts through relay as viewers s signed in.
+func mount(s *webserver.Server, relay webserver.Relayer) *webstream.Streams {
+	streams := webstream.New(relay, s, nil)
+	s.Outer = streams.Front
+	return streams
 }
