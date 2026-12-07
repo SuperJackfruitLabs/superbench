@@ -178,7 +178,8 @@ func TestStreamRefusedWithoutGrant(t *testing.T) {
 	for len(f.h.streams) == 0 {
 		time.Sleep(5 * time.Millisecond)
 	}
-	time.Sleep(100 * time.Millisecond) // past the first grant check, into the hold
+	// Past the first grant check, into the hold.
+	time.Sleep(100 * time.Millisecond)
 	f.skew.Store(int64(16 * time.Minute)) // the issuer grant runs out
 	_, _ = f.h.mirror.Writer(f.benchID).Write([]byte("secret"))
 	if status := <-done; status != 404 {
