@@ -104,6 +104,8 @@
       const make = () => new Terminal({
         disableStdin: true, cols: 120, rows: 30, scrollback: 5000, fontSize: 13, fontFamily: mono || 'monospace',
         cursorBlink: false, cursorInactiveStyle: 'none',
+        // An exec without a terminal writes a bare \n; without this each line starts where the last ended.
+        convertEol: true,
         // An OSC 8 link in agent output opens only http(s), with no opener; any other scheme does nothing.
         linkHandler: { activate: (_e: MouseEvent, uri: string) => void (/^https?:\/\//i.test(uri) && window.open(uri, '_blank', 'noopener,noreferrer')) },
         theme: { background: token('--vk-color-surface'), foreground: token('--vk-color-text'), selectionBackground: token('--vk-color-accent-wash') },

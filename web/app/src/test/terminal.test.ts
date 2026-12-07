@@ -108,6 +108,13 @@ test('TestTerminalReadOnly', async () => {
   expect(es.url).toBe('/api/k/b1/stream');
 });
 
+// Output of an exec without a terminal ends lines with a bare \n: each line
+// still starts at the left edge.
+test('TestBareNewlineStartsALine', async () => {
+  const { term } = await connected();
+  expect(term.options.convertEol).toBe(true);
+});
+
 // Paused, the view stays while bytes arrive; resuming shows them and jumps to the end.
 test('TestPauseScrolling', async () => {
   const { el, es, term } = await connected();
