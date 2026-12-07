@@ -45,9 +45,11 @@ const (
 )
 
 // ErrHostRefused is a host that refused to open, renew or end a session
-// (its refusal code follows). A refusal of the viewer's token (any code
-// but unavailable, which may pass) is also a webserver.ErrRefused: the
-// viewer's streams from that host end until the viewer signs in again.
+// (its refusal code follows). A refusal of the viewer's token with any code
+// but unavailable is also a webserver.ErrRefused: the viewer's streams from
+// that host end until the viewer signs in again. Any refusal of a reopen,
+// unavailable included, is remembered against the current token, so later
+// calls with that token fail the same way until the next token.
 var ErrHostRefused = errors.New("webfront: host refused the session")
 
 // refusal is ErrHostRefused for host's code, and webserver.ErrRefused too
