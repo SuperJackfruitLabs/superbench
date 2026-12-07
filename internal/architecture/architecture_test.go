@@ -168,6 +168,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/webfront":                {"internal/activation", "internal/webdoor", "internal/webproto", "internal/webserver"}, // A workspace front: config, host sessions, routing.
 				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webseal", "internal/webui"},
 				"internal/webseal":                 {},                       // Seals cookie values under an in-memory key.
+				"internal/termmirror":              {},                       // The per-bench terminal mirror: ring, watchers, last write; in memory.
 				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.
 				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.
 				"internal/webui":                   {},                       // The built page app, embedded, and the frame of bench-web's own pages.
