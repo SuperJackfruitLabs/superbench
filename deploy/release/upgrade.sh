@@ -85,6 +85,9 @@ readonly ETC="$R/etc/superbench"
 readonly SOCK="$R/run/superbench/benchd.sock"
 readonly BACKUPS="$R/var/backups"
 readonly UPGRADES="$R/var/lib/superbench-upgrade"
+# Present from the stop until the run ends when superbench-web was active before it: a rerun
+# that finishes a dead run forward starts superbench-web again only when this says it ran.
+readonly WEB_MARK="$UPGRADES/web-was-active"
 readonly KEEP=5
 readonly KEEP_LOGS=20
 readonly HEALTH_SECONDS=30
@@ -264,6 +267,7 @@ trap on_exit EXIT
 
 finish_rollback() {
   if [ "$1" = ok ]; then
+    rm -f -- "$WEB_MARK"
     prune
     say "rolled back to $OLD"
     exit 1
@@ -426,11 +430,11 @@ forward_failed() {
 
 if cmp -s "$work/prev.sums" "$work/new.sums"; then
   say "same: the installed executables already are $NEW"
+  [ -e "$WEB_MARK" ] && WEB_ACTIVE=1
   if ! systemctl is-active --quiet superbench; then
     # A run that died between the stop and the start: finish it forward. Stopping benchd
-    # stopped superbench-web too; start it again if it is enabled.
+    # stopped superbench-web too; the dead run's mark says whether it ran.
     FORWARD=1
-    systemctl is-enabled --quiet superbench-web && WEB_ACTIVE=1
     sudo -u superbench bench migrate --state "$STATE" --data "$R$DATA" || forward_failed same "bench migrate"
     say "same: migrated"
     systemctl start superbench || forward_failed same "systemctl start superbench"
@@ -440,6 +444,7 @@ if cmp -s "$work/prev.sums" "$work/new.sums"; then
   detail="$(doctor "$NEW")" || forward_failed same "doctor: $detail"
   restart_web || forward_failed same "systemctl restart superbench-web"
   FORWARD=0
+  rm -f -- "$WEB_MARK"
   say "same: healthy, nothing to do"
   say "done $OLD -> $NEW"
   exit 0
@@ -467,6 +472,11 @@ say "holds: $(wc -l < "$work/holds.before" | tr -d ' ') held before the stop"
 
 # --- the stop: from here a failure rolls back ----------------------------------------
 
+if [ "$WEB_ACTIVE" = 1 ]; then
+  : > "$WEB_MARK" || refuse web "cannot write $WEB_MARK"
+else
+  rm -f -- "$WEB_MARK" || refuse web "cannot remove $WEB_MARK"
+fi
 STOPPED=1
 systemctl stop superbench || rollback stop "systemctl stop superbench"
 say "stop: benchd stopped"
@@ -506,6 +516,7 @@ say "holds: every hold survived"
 
 restart_web || rollback web "systemctl restart superbench-web"
 
+rm -f -- "$WEB_MARK"
 prune
 say "done $OLD -> $NEW"
 exit 0

@@ -68,7 +68,9 @@ address, its key and its pinned host key; the repository variable `FRONT_DEPLOY`
 
 The same build again does nothing harmful: when the installed executables already are this build,
 nothing is stopped or backed up. The host must still be healthy, and a stopped `benchd` (left by a
-run that died halfway) is migrated and started first.
+run that died halfway) is migrated and started first. `superbench-web` starts again only if that
+run found it active: it leaves a mark, `/var/lib/superbench-upgrade/web-was-active`, from the stop
+until it ends.
 
 ## A release that changes a packaged file
 

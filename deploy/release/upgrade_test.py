@@ -8,6 +8,7 @@ set per test through STUB_* variables in the environment upgrade.sh passes on:
   STUB_HOLDS_BEFORE  JSON list of {"key", "holder"}: the holds benchd lists while the old
   STUB_HOLDS_AFTER   build, or the new build, is installed (default: both []).
   STUB_INACTIVE      set: superbench starts out stopped.
+  STUB_SEE_MARK      a file: the first stop writes whether the web mark exists then
   STUB_ACTIVE        fail-new: is-active reports superbench inactive while the new benchd
                      is installed, though it was started.
   STUB_STOP          fail-second: the second "systemctl stop superbench" fails.
@@ -53,6 +54,9 @@ with open(log_path, "a") as log:
 state = log_path + ".inactive"
 new = b"0.0.2" in open(root + "/usr/local/bin/benchd", "rb").read()
 if args == ["stop", "superbench"]:
+    if os.environ.get("STUB_SEE_MARK") and not lines.count("stop superbench"):
+        with open(os.environ["STUB_SEE_MARK"], "w") as seen:
+            seen.write(str(os.path.exists(root + "/var/lib/superbench-upgrade/web-was-active")))
     if os.environ.get("STUB_STOP") == "fail-second" and lines.count("stop superbench") == 1:
         sys.exit(1)
     open(state, "w").close()
@@ -455,13 +459,52 @@ class Upgrade(unittest.TestCase):
         self.assert_exit(result, 1)
         self.assertEqual(self.calls()[-2:], ["start superbench", "restart superbench-web"])
 
-    def test_same_build_finish_restarts_enabled_web(self):
+    def test_same_build_finish_restarts_web_the_dead_run_saw_active(self):
+        self.make_release()
+        self.install_release()
+        mark = self.root / "var/lib/superbench-upgrade/web-was-active"
+        mark.parent.mkdir(parents=True)
+        mark.touch()
+        result = self.run_upgrade(inactive=True)
+        self.assert_exit(result, 0)
+        calls = self.calls()
+        self.assertLess(calls.index("start superbench"), calls.index("restart superbench-web"))
+        self.assertFalse(mark.exists())
+
+    def test_same_build_finish_leaves_enabled_but_stopped_web_alone(self):
+        # Enabled is not running: the dead run left no mark, so the rerun does not start it.
         self.make_release()
         self.install_release()
         result = self.run_upgrade(inactive=True, STUB_WEB="enabled")
         self.assert_exit(result, 0)
-        calls = self.calls()
-        self.assertLess(calls.index("start superbench"), calls.index("restart superbench-web"))
+        self.assertIn("start superbench", self.calls())
+        self.assertNotIn("restart superbench-web", self.calls())
+
+    def test_web_mark_lives_from_the_stop_to_the_end(self):
+        self.make_release()
+        mark = self.root / "var/lib/superbench-upgrade/web-was-active"
+        seen = self.root / "mark-at-stop"
+        # The first stop records whether the mark exists at that moment.
+        result = self.run_upgrade(STUB_WEB="active", STUB_SEE_MARK=str(seen))
+        self.assert_exit(result, 0)
+        self.assertEqual(seen.read_text(), "True")
+        self.assertFalse(mark.exists())
+        self.assertIn("restart superbench-web", self.calls())
+
+    def test_inactive_web_leaves_no_mark_at_the_stop(self):
+        self.make_release()
+        seen = self.root / "mark-at-stop"
+        result = self.run_upgrade(STUB_SEE_MARK=str(seen))
+        self.assert_exit(result, 0)
+        self.assertEqual(seen.read_text(), "False")
+        self.assertNotIn("restart superbench-web", self.calls())
+
+    def test_web_mark_removed_after_rollback(self):
+        self.make_release()
+        mark = self.root / "var/lib/superbench-upgrade/web-was-active"
+        result = self.run_upgrade(STUB_WEB="active", STUB_HEALTH="fail-new")
+        self.assert_exit(result, 1)
+        self.assertFalse(mark.exists())
 
     def test_signal_during_same_build_finish_is_not_a_refusal(self):
         self.make_release()
