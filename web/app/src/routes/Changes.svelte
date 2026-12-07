@@ -80,11 +80,11 @@
 </script>
 
 <div class="sb-row">
-  <Segmented label="Compare" bind:value={compare} size="sm" options={[
+  <div class="sb-modes"><Segmented label="Compare" bind:value={compare} size="sm" options={[
     { value: 'worktree_base', label: 'Working tree vs base' },
     { value: 'checkpoint_base', label: 'Last checkpoint vs base', disabled: !checkpoint },
     { value: 'worktree_checkpoint', label: 'Since last checkpoint', disabled: !checkpoint },
-  ]} />
+  ]} /></div>
   {#if !checkpoint}<span class="sb-meta">No confirmed checkpoint yet: only the working tree compares.</span>{/if}
 </div>
 

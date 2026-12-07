@@ -54,10 +54,11 @@
 }
 .sb-now__title { margin: 0; font: var(--vk-type-eyebrow); color: var(--vk-color-muted); text-transform: uppercase; letter-spacing: .06em; }
 
-/* A bench's tabs stay one row: on a narrow screen the row scrolls sideways inside its box, the page
-   does not. The padding keeps each tab's 44px target and focus ring inside the box. */
-.sb-tabs { min-width: 0; max-width: calc(100% + 2 * var(--vk-space-2)); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: var(--vk-space-2); margin: calc(-1 * var(--vk-space-2)); }
-.sb-tabs .vk-tabs { flex-wrap: nowrap; }
+/* A bench's tabs, and the compare modes on Changes, stay one row: on a narrow screen the row
+   scrolls sideways inside its box, the page does not. The padding keeps each item's 44px target
+   and focus ring inside the box. */
+.sb-tabs, .sb-modes { min-width: 0; max-width: calc(100% + 2 * var(--vk-space-2)); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding: var(--vk-space-2); margin: calc(-1 * var(--vk-space-2)); }
+.sb-tabs .vk-tabs, .sb-modes .vk-segmented { flex-wrap: nowrap; }
 
 /* Changes, files and logs: a list beside a code pane. */
 .sb-split {

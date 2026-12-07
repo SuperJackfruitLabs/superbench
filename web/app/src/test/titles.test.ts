@@ -131,7 +131,7 @@ test('TestListShortensGeneratedIds', async () => {
   await vi.waitFor(() => expect(page.querySelector('.sb-tiles')?.textContent).toContain('Benches on this host'));
 });
 
-// The rules that keep names whole and the tabs in one row; jsdom draws no layout, so the
+// The rules that keep names whole and the tabs and compare modes in one row; jsdom draws no layout, so the
 // stylesheet itself is pinned (the browser check is in the change's report).
 test('TestLayoutRulesArePinned', () => {
   const css = readFileSync(join(process.cwd(), 'src/app.css'), 'utf8');
@@ -139,8 +139,11 @@ test('TestLayoutRulesArePinned', () => {
   expect(css).toMatch(/\.sb-holder \{[^}]*max-width:/);
   expect(css).toMatch(/\.sb-holder\.sb-mono \{[^}]*white-space: nowrap/);
   expect(css).toMatch(/\.vk-datatable__card dl \{[^}]*align-items: baseline/);
-  expect(css).toMatch(/\.sb-tabs \{[^}]*overflow-x: auto/);
-  // Padding on every side, so the end tabs' focus rings are not cut.
-  expect(css).toMatch(/\.sb-tabs \{[^}]*padding: var\(--vk-space-2\);/);
-  expect(css).toMatch(/\.sb-tabs \.vk-tabs \{[^}]*flex-wrap: nowrap/);
+  // A bench's tabs and the compare modes on Changes share one scrolling-row rule.
+  expect(css).toMatch(/\.sb-tabs, \.sb-modes \{[^}]*overflow-x: auto/);
+  // Padding on every side, so the end items' focus rings are not cut.
+  expect(css).toMatch(/\.sb-tabs, \.sb-modes \{[^}]*padding: var\(--vk-space-2\);/);
+  expect(css).toMatch(/\.sb-tabs \.vk-tabs, \.sb-modes \.vk-segmented \{[^}]*flex-wrap: nowrap/);
+  const changes = readFileSync(join(process.cwd(), 'src/routes/Changes.svelte'), 'utf8');
+  expect(changes).toMatch(/<div class="sb-modes"><Segmented label="Compare"/);
 });
