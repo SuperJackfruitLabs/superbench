@@ -11,6 +11,14 @@ import (
 
 const Marker = "\n[SuperBench: log output Truncated at configured limit]\n"
 
+// Tap, when set, mirrors a capture's output: each Open asks it once with the
+// log's path, and a nil reply means no mirror. The pump writes each chunk it
+// reads to the log first and then to the mirror, whose errors it ignores, so
+// the log is the same with or without one. A mirror that is an io.Closer is
+// closed when the capture's output ends. benchd sets it once before serving;
+// it is nil elsewhere.
+var Tap func(logPath string) io.Writer
+
 type Capture struct {
 	File, reader, Writer *os.File
 	done                 chan struct{}
@@ -51,8 +59,19 @@ func Open(path string, limit uint64) (*Capture, error) {
 		return nil, e
 	}
 	c := &Capture{File: f, reader: r, Writer: w, done: make(chan struct{})}
+	tap := Tap
 	go func() {
 		defer close(c.done)
+		var mirror io.Writer
+		if tap != nil {
+			// Asked here, not before Open returns: a caller may open the capture
+			// inside a state transaction whose lock the resolver reads under.
+			if mirror = tap(path); mirror != nil {
+				if closer, ok := mirror.(io.Closer); ok {
+					defer closer.Close()
+				}
+			}
+		}
 		buf := make([]byte, 32<<10)
 		remaining := limit - uint64(len(Marker))
 		for {
@@ -73,6 +92,9 @@ func Open(path string, limit uint64) (*Capture, error) {
 					if c.err == nil {
 						_, c.err = f.WriteString(Marker)
 					}
+				}
+				if mirror != nil {
+					_, _ = mirror.Write(buf[:n])
 				}
 			}
 			if e != nil {

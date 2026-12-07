@@ -16,6 +16,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteaccess"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/service"
 )
@@ -34,9 +35,11 @@ func countNew(t *testing.T) *atomic.Int32 {
 }
 
 // benchd builds remote access only when activation enables it, and hands
-// the server exactly that adapter.
+// the server exactly that adapter; only then do supervised runs get a tap.
 func TestRunBuildsRemoteAccessOnlyWhenOn(t *testing.T) {
 	calls := countNew(t)
+	output.Tap = nil
+	t.Cleanup(func() { output.Tap = nil })
 	c := daemonConfig(t, activation.Switches{})
 	var got *service.Config
 	serve := func(_ context.Context, config service.Config) error { got = &config; return nil }
@@ -44,7 +47,7 @@ func TestRunBuildsRemoteAccessOnlyWhenOn(t *testing.T) {
 	if err := run(daemonArgs(c), func() (activation.Switches, error) { return off, nil }, serve); err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.Remote != nil || calls.Load() != 0 {
+	if got == nil || got.Remote != nil || calls.Load() != 0 || output.Tap != nil {
 		t.Fatalf("off: remote %v, New called %d times", got, calls.Load())
 	}
 	on := off
@@ -52,7 +55,7 @@ func TestRunBuildsRemoteAccessOnlyWhenOn(t *testing.T) {
 	if err := run(daemonArgs(c), func() (activation.Switches, error) { return on, nil }, serve); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got.Remote.(*remoteaccess.Access); !ok || calls.Load() != 1 || got.Activation != on {
+	if _, ok := got.Remote.(*remoteaccess.Access); !ok || calls.Load() != 1 || got.Activation != on || output.Tap == nil {
 		t.Fatalf("on: remote %T, New called %d times", got.Remote, calls.Load())
 	}
 	if _, err := os.Lstat(filepath.Join(c.Store.State, "remote")); !os.IsNotExist(err) {

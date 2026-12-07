@@ -108,6 +108,7 @@ func run(args []string, load func() (activation.Switches, error), serve func(con
 		if e != nil {
 			return e
 		}
+		remote.TapRuns() // Supervised runs mirror into the terminal mirror.
 		c.Remote = remote
 	}
 	return serve(ctx, c)
