@@ -49,6 +49,7 @@ type fakeDoor struct {
 	sessions map[string]map[string]string // host → handle → principal
 	issuers  map[string]string            // host → its name for the issuer
 	down     map[string]error             // host → the error the door answers with
+	codes    map[string]string            // host → the code it answers every sign-in with
 	seen     []seen
 	// gate, when set, holds every request until it is closed.
 	gate chan struct{}
@@ -130,6 +131,8 @@ func (d *fakeDoor) Do(ctx context.Context, host string, r webproto.RelayRequest)
 		}
 		delete(live, r.Session)
 		return sessionReply(webproto.OperationSessionEnd, struct{}{}, ""), nil
+	case r.Path == "/v2/web/sessions" && d.codes[host] != "":
+		return sessionReply(webproto.OperationSession, nil, d.codes[host]), nil
 	case r.Path == "/v2/web/sessions":
 		if req.OIDC == nil {
 			return sessionReply(webproto.OperationSession, nil, webproto.CodeInvalidToken), nil
@@ -882,5 +885,31 @@ func TestStreamCallLikeObservation(t *testing.T) {
 	got := f.door.requests("POST", "/v2/web/stream")
 	if len(got) != 2 || got[0].host != "b" || got[0].session == sess.Session || got[1].session != got[0].session {
 		t.Fatalf("stream calls %+v", got)
+	}
+}
+
+// A host that refuses the viewer's token on a reopen is a
+// webserver.ErrRefused, then and on every later call with that token (a
+// stream from it ends signed_out); one answering unavailable (busy, or off
+// the contract) is not, as it may pass. For pages both are ErrHostRefused.
+func TestReopenRefusedOnlyWhenRefused(t *testing.T) {
+	for code, refused := range map[string]bool{webproto.CodeInvalidToken: true, webproto.CodeForbidden: true, webproto.CodeUnavailable: false} {
+		f := newFront(t)
+		_, sess := f.mustSignIn(t, "", 30*time.Minute)
+		f.observe(sess.Session, "b")
+		// b misses the quiet re-sign-in, so the new token can reopen it.
+		f.door.setDown("b", fmt.Errorf("%w: b", webdoor.ErrHostKey))
+		f.mustSignIn(t, sess.Session, 30*time.Minute)
+		f.door.setDown("b", nil)
+		f.door.kill("b")
+		f.door.mu.Lock()
+		f.door.codes = map[string]string{"b": code}
+		f.door.mu.Unlock()
+		for _, when := range []string{"reopen", "later"} {
+			_, _, err := f.s.Do(webserver.WithHost(context.Background(), "b"), "POST", "/v2/web/stream", sess.Session, []byte(`{}`))
+			if !errors.Is(err, webfront.ErrHostRefused) || errors.Is(err, webserver.ErrRefused) != refused {
+				t.Fatalf("%s, %s: %v", code, when, err)
+			}
+		}
 	}
 }

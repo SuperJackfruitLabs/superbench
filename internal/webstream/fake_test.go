@@ -26,6 +26,7 @@ type host struct {
 	data     map[string][]byte
 	refuse   map[string]string // session → refusal code for every call
 	fail     map[string]error  // session → the relay's error for every call
+	hang     map[string]bool   // session → every zero-wait call hangs until its context ends
 	bare404  bool              // a host without the route
 	skew     int64             // added to each reply's cursor, not its data
 	watchers int
@@ -43,7 +44,7 @@ type call struct {
 }
 
 func newHost() *host {
-	return &host{data: map[string][]byte{}, refuse: map[string]string{}, fail: map[string]error{}, gen: make(chan struct{}), held: map[string]int{}, maxHeld: map[string]int{}, watchers: 1}
+	return &host{data: map[string][]byte{}, refuse: map[string]string{}, fail: map[string]error{}, hang: map[string]bool{}, gen: make(chan struct{}), held: map[string]int{}, maxHeld: map[string]int{}, watchers: 1}
 }
 
 // bumpLocked wakes every held call.
@@ -73,6 +74,12 @@ func (h *host) Do(ctx context.Context, method, path, session string, body []byte
 		h.held[req.BenchID]++
 		h.maxHeld[req.BenchID] = max(h.maxHeld[req.BenchID], h.held[req.BenchID])
 		defer func() { h.held[req.BenchID]-- }()
+	}
+	if req.WaitMS == 0 && h.hang[session] {
+		h.mu.Unlock()
+		<-ctx.Done()
+		h.mu.Lock()
+		return 0, nil, ctx.Err()
 	}
 	refusal := func() (int, []byte, error, bool) {
 		if err := h.fail[session]; err != nil {
@@ -194,6 +201,13 @@ func (c *clock) after(d time.Duration) <-chan time.Time {
 	return ch
 }
 
+// time is the clock's now: the epoch plus the time advanced.
+func (c *clock) time() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Unix(0, 0).Add(c.now)
+}
+
 func (c *clock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -262,7 +276,7 @@ func newRigOn(t *testing.T, workspace bool) *rig {
 	if workspace {
 		relay = front{r.h}
 	}
-	r.s = webstream.New(relay, r.v, r.clk.after)
+	r.s = webstream.New(relay, r.v, r.clk.time, r.clk.after)
 	r.srv = httptest.NewServer(r.s.Front(http.NotFoundHandler()))
 	t.Cleanup(func() {
 		r.s.Close()

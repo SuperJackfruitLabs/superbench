@@ -84,7 +84,9 @@ type viewer struct {
 	finished bool // the handler returned: out is not used again
 
 	// Guarded by Streams.mu: the offset v has output up to, whether the
-	// last output followed a gap, and the last state event sent.
+	// last output followed a gap, the last state event sent, and when v's
+	// own call last succeeded.
+	lastOK time.Time
 	cursor int64
 	gap    bool
 	state  string
@@ -98,8 +100,14 @@ func newViewer(who webserver.Viewer, out *stream) *viewer {
 // a state event when it changed, then the bytes past v's offset in out
 // events of at most maxOut. Bytes v already has are skipped; bytes it never
 // had are a gap. A reply behind v means the host started its offsets again.
-// It reports false when v's queue is full: v is then dropped.
-func (v *viewer) deliverLocked(asked int64, got webproto.Stream) bool {
+// It reports false, queuing nothing, when v's last good own call is
+// staleAfter old at now (v ends unavailable), and when v's queue is full
+// (v is dropped).
+func (v *viewer) deliverLocked(now time.Time, asked int64, got webproto.Stream) bool {
+	if now.Sub(v.lastOK) >= staleAfter {
+		v.end(EndUnavailable)
+		return false
+	}
 	restarted := got.Cursor < v.cursor
 	if restarted {
 		v.cursor, v.gap = got.Start, true

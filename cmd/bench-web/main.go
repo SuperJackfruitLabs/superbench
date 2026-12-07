@@ -128,7 +128,7 @@ func serve(s *webserver.Server, relay webserver.Relayer, err error, e env) int {
 // /api/k/<key>/stream, and /api/h/<host>/k/<key>/stream in workspace mode,
 // reaching hosts through relay as viewers s signed in.
 func mount(s *webserver.Server, relay webserver.Relayer) *webstream.Streams {
-	streams := webstream.New(relay, s, nil)
+	streams := webstream.New(relay, s, nil, nil)
 	s.Outer = streams.Front
 	return streams
 }

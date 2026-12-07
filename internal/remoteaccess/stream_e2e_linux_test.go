@@ -83,7 +83,7 @@ func TestStreamEndToEnd(t *testing.T) {
 	handles := map[string]string{"socket": session(f.socketAsk(login("192.0.2.7")), nil), "relay": session(relayAsk(door, login("203.0.113.9")))}
 	tick := regexp.MustCompile(`tick[0-9]+\n`)
 	for name, relay := range map[string]webserver.Relayer{"socket": webserver.NewRelay(socket), "relay": relayer{c: door}} {
-		streams := webstream.New(relay, signedIn{handles[name], benchID}, nil)
+		streams := webstream.New(relay, signedIn{handles[name], benchID}, nil, nil)
 		web := httptest.NewServer(streams)
 		resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(web.URL + "/api/k/card/stream")
 		if err != nil {

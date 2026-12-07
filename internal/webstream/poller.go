@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"slices"
-	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
@@ -56,9 +55,10 @@ func (s *Streams) run(p *poller) {
 			s.endAllLocked(p, reason)
 		default:
 			p.cursor = got.Cursor
+			now := s.now()
 			for _, w := range slices.Clone(p.viewers) {
-				if !w.deliverLocked(asked, got) {
-					s.removeLocked(p, w) // fell behind: dropped
+				if !w.deliverLocked(now, asked, got) {
+					s.removeLocked(p, w) // stale or fell behind: ended
 				}
 			}
 		}
@@ -76,14 +76,14 @@ func (s *Streams) run(p *poller) {
 	}
 }
 
-// checker makes v's own call every checkEvery while v streams; a refusal
-// of v's session or grants ends v. Any other failed check is made again
-// after retryAfter, and the stream fails closed: once v's last successful
-// own call is staleAfter old, v gets no more bytes and ends unavailable.
-// The age is the clock's waits between calls; each call is bounded by
-// retryAfter, so a call that hangs counts as failed.
+// checker makes v's own call every checkEvery while v streams. A success
+// renews v.lastOK; a refusal of v's session or grants ends v; any other
+// failure is tried again after retryAfter. The age that matters is
+// v.lastOK's on the clock, call time included, and it is checked where
+// bytes are queued (deliverLocked): once it reaches staleAfter v gets
+// nothing more and ends unavailable, however long a check takes. The
+// checker also ends v so when it finds that age after a failed call.
 func (s *Streams) checker(ctx context.Context, p *poller, v *viewer) {
-	var since time.Duration // waited since v's last successful own call
 	wait := checkEvery
 	for {
 		select {
@@ -93,28 +93,23 @@ func (s *Streams) checker(ctx context.Context, p *poller, v *viewer) {
 			return
 		case <-s.after(wait):
 		}
-		since += wait
 		s.mu.Lock()
 		cursor := p.cursor // only the check matters, not the bytes
 		s.mu.Unlock()
-		call, cancel := context.WithTimeout(ctx, retryAfter)
-		_, reason, transient := s.call(call, v.who, p.key, p.at.bench, cursor, 0)
-		cancel()
-		switch {
-		case reason == "" && !transient:
-			since, wait = 0, checkEvery
-			continue
-		case viewerOnly(reason):
-		case since < staleAfter:
-			wait = min(retryAfter, staleAfter-since)
-			continue
-		default:
-			reason = EndUnavailable
-		}
+		_, reason, transient := s.call(ctx, v.who, p.key, p.at.bench, cursor, 0)
 		s.mu.Lock()
-		s.endLocked(p, v, reason)
+		now := s.now()
+		switch age := now.Sub(v.lastOK); {
+		case reason == "" && !transient:
+			v.lastOK, wait = now, checkEvery
+		case viewerOnly(reason):
+			s.endLocked(p, v, reason)
+		case age >= staleAfter:
+			s.endLocked(p, v, EndUnavailable)
+		default:
+			wait = min(retryAfter, staleAfter-age)
+		}
 		s.mu.Unlock()
-		return
 	}
 }
 

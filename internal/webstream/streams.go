@@ -78,6 +78,7 @@ type Streams struct {
 	relay   webserver.Relayer
 	front   webserver.Front // workspace mode: every stream names a known host
 	viewers Viewers
+	now     func() time.Time
 	after   func(time.Duration) <-chan time.Time
 
 	mu      sync.Mutex
@@ -86,14 +87,18 @@ type Streams struct {
 	closed  bool
 }
 
-// New is the handler for relay's hosts and viewers' sessions; after is the
-// clock the 10 s checks wait on (nil: time.After).
-func New(relay webserver.Relayer, viewers Viewers, after func(time.Duration) <-chan time.Time) *Streams {
+// New is the handler for relay's hosts and viewers' sessions; now and after
+// are the clock (nil: time.Now and time.After) the checks, their age and the
+// keep-alives run on.
+func New(relay webserver.Relayer, viewers Viewers, now func() time.Time, after func(time.Duration) <-chan time.Time) *Streams {
+	if now == nil {
+		now = time.Now
+	}
 	if after == nil {
 		after = time.After
 	}
 	front, _ := relay.(webserver.Front)
-	return &Streams{relay: relay, front: front, viewers: viewers, after: after, pollers: map[ref]*poller{}, hosts: map[string]int{}}
+	return &Streams{relay: relay, front: front, viewers: viewers, now: now, after: after, pollers: map[ref]*poller{}, hosts: map[string]int{}}
 }
 
 // Front serves the stream paths and passes every other request to routes:
@@ -175,7 +180,8 @@ func (s *Streams) join(ctx context.Context, at ref, key string, v *viewer) (*pol
 			return nil, reason
 		}
 		s.mu.Lock()
-		if s.closed || !v.deliverLocked(cursor, got) {
+		v.lastOK = s.now() // its own call succeeded
+		if s.closed || !v.deliverLocked(v.lastOK, cursor, got) {
 			s.mu.Unlock()
 			return nil, ""
 		}

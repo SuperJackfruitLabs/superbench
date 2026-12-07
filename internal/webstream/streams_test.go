@@ -452,16 +452,22 @@ func TestKeepAliveWhenIdle(t *testing.T) {
 	v := r.open(t, "s1", "a")
 	v.expect("state")
 	r.opened(t, 1)
-	for range 2 {
-		eventually(t, "the keep-alive timer", func() bool { return r.clk.keepAlives() == 1 })
-		r.clk.advance(20 * time.Second)
+	// 10 s at a time, each check made, so the viewer's last good check
+	// stays recent.
+	steps := func(n int) {
+		for range n {
+			checked := r.h.checks("s1")
+			eventually(t, "the timers", func() bool { return r.clk.keepAlives() == 1 && r.clk.pending() == 1 })
+			r.clk.advance(10 * time.Second)
+			eventually(t, "the check", func() bool { return r.h.checks("s1") > checked })
+		}
 	}
+	steps(4)
 	v.expect("keep-alive")
 	r.h.write(benchA, []byte("z"))
 	v.expect("out")
-	eventually(t, "the next keep-alive timer", func() bool { return r.clk.keepAlives() == 1 })
-	r.clk.advance(20 * time.Second)
-	eventually(t, "the timer after a busy interval", func() bool { return r.clk.keepAlives() == 1 && r.clk.pending() == 1 })
+	steps(2)
+	eventually(t, "the timer after a busy interval", func() bool { return r.clk.keepAlives() == 1 })
 	r.h.write(benchA, []byte("w"))
 	if e := v.expect("out"); e.data != base64.StdEncoding.EncodeToString([]byte("w")) {
 		t.Fatalf("out %q", e.data)
@@ -479,4 +485,41 @@ func TestInconsistentReplyUnavailable(t *testing.T) {
 	r.held(t)
 	r.h.set(func(h *host) { h.skew = 1000 })
 	v.ended("unavailable")
+}
+
+// Review Focus: a viewer past its last good check gets nothing, checked
+// where bytes are delivered, however long its check takes. Here s2's check
+// hangs (as a workspace reopen can stall) across 12 s of the clock; output
+// written then reaches s1 only, and s2 ends unavailable with no out.
+func TestStaleViewerGetsNoBytes(t *testing.T) {
+	r := newRig(t)
+	a := r.open(t, "s1", "a") // the poller's session
+	a.expect("state")
+	r.opened(t, 1)
+	b := r.open(t, "s2", "a")
+	b.expect("state")
+	r.opened(t, 2)
+	r.h.write(benchA, []byte("early"))
+	for _, v := range []*viewer{a, b} {
+		if got := v.read(5); string(got) != "early" {
+			t.Fatalf("got %q", got)
+		}
+	}
+	eventually(t, "both checks waiting", func() bool { return r.clk.pending() == 2 })
+	r.h.set(func(h *host) { h.hang["s2"] = true })
+	r.clk.advance(10 * time.Second)
+	// s2's check hangs; s1's is done and its next one waits.
+	eventually(t, "the checks", func() bool { return r.h.checks("s2") == 2 && r.h.checks("s1") == 2 && r.clk.pending() == 1 })
+	r.clk.advance(2 * time.Second) // s2's last good check is now 12 s old
+	r.held(t)
+	r.h.write(benchA, []byte("late"))
+	if got := a.read(4); string(got) != "late" {
+		t.Fatalf("got %q", got)
+	}
+	for e := b.next(); e.name != "end"; e = b.next() {
+		if e.name == "out" {
+			t.Fatalf("a stale viewer got out %q", e.data)
+		}
+	}
+	r.opened(t, 1)
 }
