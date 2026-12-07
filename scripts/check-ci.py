@@ -26,6 +26,8 @@ def main():
     parser.add_argument('--user', default='nobody')
     parser.add_argument('--gocache')
     parser.add_argument('--gomodcache')
+    parser.add_argument('--fixture', help='a fixed absolute path that must not exist yet; Go keys test '
+                        'results on the paths a test reads, so a fixed path keeps them cached between runs')
     parser.add_argument('--privileged-only', action='store_true',
                         help='run required root refusal and installed-identity fixtures on the dedicated runner')
     args = parser.parse_args()
@@ -54,7 +56,13 @@ def main():
                  'superbench-check-payload'):
         if os.path.lexists('/tmp/' + name):
             raise SystemExit('CI binary output already exists; use an isolated job tmp directory')
-    fixture = Path(tempfile.mkdtemp(prefix='superbench-ci-', dir='/var/tmp'))
+    if args.fixture is None:
+        fixture = Path(tempfile.mkdtemp(prefix='superbench-ci-', dir='/var/tmp'))
+    else:
+        fixture = Path(args.fixture)
+        if not fixture.is_absolute() or fixture.parent.resolve() != fixture.parent:
+            raise SystemExit('a fixed CI fixture must be an absolute path under a physical directory')
+        fixture.mkdir(mode=0o700)  # refuses an existing path, file or link
     # Physical-path inspectors open each ancestor; private children stay 0700.
     fixture.chmod(0o755)
     work, control = fixture / 'ordinary', fixture / 'control'

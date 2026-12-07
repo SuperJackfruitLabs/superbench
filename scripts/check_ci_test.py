@@ -61,6 +61,39 @@ class RunnerSeparation(unittest.TestCase):
             self.assertNotIn('explicit effective-root refusal', output.getvalue())
             chown.assert_not_called()
 
+    def run_with_fixture(self, module, fixture):
+        account = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
+        calls = []
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(module.sys, 'argv', ['check-ci.py', '--fixture', str(fixture)]))
+            stack.enter_context(mock.patch.object(module.shutil, 'disk_usage', return_value=SimpleNamespace(free=8 << 30)))
+            stack.enter_context(mock.patch.object(module.shutil, 'which', side_effect=lambda name: '/trusted/' + name + '/bin/' + name))
+            stack.enter_context(mock.patch.object(module.os.path, 'lexists', return_value=False))
+            stack.enter_context(mock.patch.object(module.pwd, 'getpwuid', return_value=account))
+            stack.enter_context(mock.patch.object(module.tempfile, 'mkdtemp', side_effect=AssertionError('random fixture')))
+            stack.enter_context(mock.patch.object(module.subprocess, 'run',
+                                                  side_effect=lambda args, **kwargs: calls.append((args, kwargs))))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            module.main()
+        return calls
+
+    def test_fixed_fixture_is_created_fresh_and_holds_home_and_tmp(self):
+        module = load()
+        with tempfile.TemporaryDirectory() as parent:
+            fixture = Path(parent).resolve() / 'fixed'
+            calls = self.run_with_fixture(module, fixture)
+            ordinary = [kwargs for args, kwargs in calls if args == ['sh', 'scripts/check.sh']]
+            self.assertEqual(ordinary[0]['env']['HOME'], str(fixture / 'ordinary/home'))
+            self.assertEqual(ordinary[0]['env']['TMPDIR'], str(fixture / 'ordinary/tmp'))
+
+    def test_fixed_fixture_refuses_an_existing_path_before_any_command(self):
+        module = load()
+        with tempfile.TemporaryDirectory() as parent:
+            fixture = Path(parent).resolve() / 'fixed'
+            fixture.mkdir()
+            with self.assertRaises(FileExistsError):
+                self.assertEqual(self.run_with_fixture(module, fixture), [])
+
     def test_unprivileged_privileged_job_refuses_before_any_command(self):
         module = load()
         with mock.patch.object(module.sys, 'argv', ['check-ci.py', '--privileged-only']), \
