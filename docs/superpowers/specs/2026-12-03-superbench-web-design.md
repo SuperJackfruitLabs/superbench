@@ -394,3 +394,33 @@ in `internal/output/capture.go`).
 - Ring buffer and stream back-pressure details; how a slow watcher is dropped.
 - How the payload read-only mode runs git diff within its fixed-policy shape.
 - Test plan, including fuzzing the new socket operations and a browser test of the no-access page.
+
+## Amendment 2026-12-07: Live over the workspace relay
+
+Section 5 assumed `bench-web` reads `benchd` over the host's socket. Since the workspace-front
+design, `bench-web` may run on another machine and reach each host through the relay subsystem on
+the host's SSH door, which carries one request and one bounded reply per channel (64 KiB request,
+1 MiB reply, 10 s). Live keeps section 5's behaviour and changes only the transport:
+
+- **Long-poll with a cursor, not a held stream.** `benchd` serves `POST /v2/web/stream`: the
+  request names the bench and a cursor (a byte offset into that bench's mirror); the reply carries
+  the bytes after it, the new cursor, whether bytes were lost to the ring (`gap`), the watchers and
+  whether the terminal is live. With nothing new, `benchd` holds the request up to 8 s. The same
+  request travels the socket (standalone) and the relay (workspace) unchanged; the relay protocol
+  does not change. Calls made here (check these): long-poll instead of streaming relay frames,
+  because it needs no protocol change, keeps the relay's bounded replies and works in both modes
+  at once; the cost is one round trip per burst of output.
+- **One poller per bench in `bench-web`,** fanned out to every viewer of that bench as
+  Server-Sent Events. Each viewer's grants are still checked by `benchd`: a viewer's first event,
+  and one every 10 s, comes from a stream request made with that viewer's own session; a refusal
+  ends that viewer's stream with `revoked`.
+- **Watchers** are the web viewers whose session polled within the last 15 s plus the open
+  `bench attach` sessions. The list travels in the stream reply, not in the `now` observation, so
+  the closed observation contract does not change; `now.last_write` and `now.terminal_live`
+  (already in it) become measured.
+- **Caps.** `benchd` serves at most 8 stream requests at once (the ninth is refused `busy`); a
+  front streams at most 8 benches per host at once, so half the relay's 16 channels stay free for
+  page reads.
+- **Version skew.** A host without `/v2/web/stream` answers 404; the Terminal tab then says the
+  live terminal is not available on that host yet.
+- `bench attach` is unchanged: it connects to the host's door directly with a watcher certificate.
