@@ -5,6 +5,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import App from '../App.svelte';
 import { now, ok, render, serve } from './fixtures';
 import { streamUrl, watchersLine } from '../lib/stream';
+import { navigate } from '../lib/route';
 import { terms } from './fakexterm';
 import { webgl } from './fakewebgl';
 
@@ -274,4 +275,26 @@ test.each([true, false])('TestLinksOpenOnlyHttp webgl=%s', async (gl) => {
   handler.activate(new MouseEvent('click'), 'https://example.test/a');
   expect(open).toHaveBeenCalledWith('https://example.test/a', '_blank', 'noopener,noreferrer');
   open.mockRestore();
+});
+
+// The same key on another host is another bench: moving there ends the first
+// host's terminal and opens one on the new host.
+test('TestSameKeyOtherHostReconnects', async () => {
+  const routes: Record<string, () => [number, unknown]> = { me: () => [200, { principal: 'ada' }] };
+  for (const h of ['east', 'west']) {
+    routes[`h/${h}/benches`] = () => ok('inventory', { items: [], complete: true });
+    routes[`h/${h}/k/b1/now`] = () => ok('now', now('b1'));
+  }
+  serve(routes);
+  vi.stubGlobal('EventSource', FakeSource);
+  history.replaceState(null, '', '/h/east/k/b1/terminal');
+  render(App, {});
+  await vi.waitFor(() => expect(FakeSource.all).toHaveLength(1));
+  const east = FakeSource.all[0]!;
+  expect(east.url).toBe('/api/h/east/k/b1/stream');
+  navigate('/h/west/k/b1/terminal');
+  flushSync();
+  await vi.waitFor(() => expect(FakeSource.all).toHaveLength(2));
+  expect(east.closed).toBe(true);
+  expect(FakeSource.all[1]!.url).toBe('/api/h/west/k/b1/stream');
 });

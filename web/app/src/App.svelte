@@ -83,7 +83,8 @@
     {:else if route.name === 'benches'}
       <Benches />
     {:else if route.name === 'bench'}
-      {#key route.key}
+      <!-- The same key on another host is another bench: a fresh page, its own terminal. -->
+      {#key `${route.host}/${route.key}`}
         <Bench key={route.key} tab={route.tab} rest={route.rest} />
       {/key}
     {:else}
