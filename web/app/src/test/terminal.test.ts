@@ -217,7 +217,15 @@ test('TestHandRunNote', async () => {
   const tab = el.querySelector('.sb-live')!;
   expect(tab.textContent).toContain('Runs started on the host by hand are not shown.');
   expect(tab.textContent).toContain('Watch from your machine');
-  expect(tab.querySelector('.vk-copyid')!.textContent).toContain('bench attach b1');
+  // The command as it must run: attach needs the door, its pinned host key and an identity.
+  const cmd = 'bench attach --remote HOST:PORT --known-hosts FILE --identity FILE b1';
+  expect(tab.querySelector('.vk-copyid')!.textContent).toContain(cmd);
+  const writeText = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  tab.querySelector<HTMLButtonElement>('.vk-copyid button')!.click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(cmd));
+  const docs = [...tab.querySelectorAll<HTMLAnchorElement>('a')].find((a) => a.textContent?.includes('bench attach'));
+  expect(docs?.getAttribute('href')).toBe('https://docs.superbench.dev/reference/bench/#bench-attach');
 });
 
 // Leaving the tab closes the stream.

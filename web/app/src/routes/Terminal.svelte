@@ -167,7 +167,8 @@
   {/if}
   <div class="sb-attach">
     <h3 class="sb-attach__title">Watch from your machine</h3>
-    <CopyId value={`bench attach ${key}`} label="command" />
+    <CopyId value={`bench attach --remote HOST:PORT --known-hosts FILE --identity FILE ${key}`} label="command" />
+    <p class="sb-meta sb-tight">Fill in your host's SSH door, its known_hosts file and your private key; on the host itself use <code>--socket</code> and <code>--principal</code>. See <a class="vk-link" href="https://docs.superbench.dev/reference/bench/#bench-attach" target="_blank" rel="noopener noreferrer">bench attach</a>.</p>
   </div>
   <p class="sb-meta sb-tight">Runs started on the host by hand are not shown.</p>
 </section>

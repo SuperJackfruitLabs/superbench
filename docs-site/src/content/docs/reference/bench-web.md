@@ -239,7 +239,9 @@ turn, so no viewer can fill the hosts' doors for the rest.
 `/terminal` on a bench page is the bench's [live terminal](/concepts/live-terminal/): the
 writer's output in a read-only terminal (drawn with WebGL, with a DOM fallback; truecolour needs
 WebGL). "Pause scrolling" holds the view. A line under it names who watches ("N watching: a, b"),
-and a "Watch from your machine" card gives the `bench attach <key>` command to copy.
+and a "Watch from your machine" card gives the [`bench attach`](/reference/bench/#bench-attach) command to
+copy, `bench attach --remote HOST:PORT --known-hosts FILE --identity FILE <key>`, with the door, the
+known_hosts file and the key file left for you to fill in.
 
 The page streams through `POST /v2/web/stream` on the host ([`benchd`](/reference/benchd/#the-stream-route)),
 which a front reaches over the relay unchanged. One poller serves all viewers of a bench, a front
