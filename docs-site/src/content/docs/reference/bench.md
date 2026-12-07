@@ -139,8 +139,10 @@ It first gets a watcher certificate the way `bench workspace remote-credential` 
 (default: `--identity` plus `.pub`). From another machine, `--remote` names the SSH door, and
 `--known-hosts` and `--identity` are required, with `--oidc` (an ID token on standard input) or
 `--id-token-file` for a host that signs viewers in through an issuer. Then it runs the stock `ssh`
-on the subsystem `superbench-attach`, trusting only the host key from the credential, offering only
-the watcher's identity, in batch mode. `--identity` must be a private key file with no group or
+on the subsystem `superbench-attach` with no standard input, trusting only the host key from the
+credential, offering the watcher's key and certificate with agent keys and connection sharing
+(`ControlMaster`) turned off, in batch mode. `IdentityFile` lines in your ssh config may still be
+offered. `--identity` must be a private key file with no group or
 other access.
 
 Falling behind the output ends the session with `superbench: you fell behind; attach again`, and

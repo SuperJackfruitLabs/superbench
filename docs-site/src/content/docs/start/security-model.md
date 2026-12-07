@@ -89,8 +89,10 @@ sudo, and a sudo caller cannot select another policy. See
   should not be printed on a bench that has watchers. The names of who is watching are shown to
   everyone who can see the bench.
 - **The live terminal has no input path.** The mirror is copied out; nothing a watcher types goes in.
-  The host discards what `bench attach` sends and refuses a terminal. `bench attach` pins the host
-  key it was given and offers only the watcher's identity.
+  `bench attach` gives ssh no input, and the host discards anything a watcher's connection sends and
+  refuses a terminal. `bench attach` pins the host key it was given, offers the watcher's key and
+  certificate, and turns off agent keys and connection sharing; `IdentityFile` lines in your ssh
+  config may still be offered.
 - **Remote sessions are not isolation of untrusted code.** A session sees only its bench, but a
   supervised run on the same host can still reach a live session through `/proc` and ptrace, and
   same-user abstract sockets and loopback are shared with writer sessions. A watcher's session has

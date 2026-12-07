@@ -18,7 +18,10 @@ import (
 // separated by "--call--"). A call with -s is the attach: it records the
 // permissions of the directory holding its known_hosts and a copy of the
 // certificate, then exits FAKE_ATTACH_EXIT or sleeps while FAKE_ATTACH_SLEEP
-// is set. Any other call is the door: it prints the canned reply.
+// is set. With FAKE_STDIN set it first keeps its standard input; with
+// FAKE_ATTACH_255 set it exits 255 while a child keeps its output open for
+// 2 s and marks .exited. Any other call is the door: it prints the canned
+// reply.
 func attachSSH(t *testing.T, reply any) (dir, log string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -35,6 +38,8 @@ if [ -n "$attach" ]; then
   ls -ld "$(dirname "$kh")" > "$FAKE_LOG.mode"
   cp "$cert" "$FAKE_LOG.cert"
   cp "$kh" "$FAKE_LOG.kh"
+  if [ -n "$FAKE_STDIN" ]; then cat > "$FAKE_LOG.stdin"; fi
+  if [ -n "$FAKE_ATTACH_255" ]; then (sleep 0.3; : > "$FAKE_LOG.exited"; sleep 2) & exit 255; fi
   if [ -n "$FAKE_ATTACH_SLEEP" ]; then : > "$FAKE_LOG.started"; exec sleep 30; fi
   exit "${FAKE_ATTACH_EXIT:-0}"
 fi
@@ -102,7 +107,7 @@ func TestAttachBuildsPinnedSSH(t *testing.T) {
 		t.Fatal("ssh calls", c)
 	}
 	known, cert := attachFlag(c[0], "UserKnownHostsFile="), attachFlag(c[0], "CertificateFile=")
-	want := []string{"-s", "-o", "UserKnownHostsFile=" + known, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-i", id, "-o", "CertificateFile=" + cert, "-p", "2222", "b-abc@100.64.0.1", "superbench-attach"}
+	want := []string{"-s", "-o", "UserKnownHostsFile=" + known, "-o", "GlobalKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-i", id, "-o", "CertificateFile=" + cert, "-p", "2222", "b-abc@100.64.0.1", "superbench-attach"}
 	if strings.Join(c[0], "\n") != strings.Join(want, "\n") {
 		t.Fatalf("argv:\n%q\nwant:\n%q", c[0], want)
 	}
@@ -182,6 +187,58 @@ func TestAttachPassesSSHExitStatus(t *testing.T) {
 	var exit interface{ ExitCode() int }
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatal("exit status not passed through", err)
+	}
+}
+
+// attach is watch-only: ssh gets no standard input, so nothing typed is
+// even sent to the host.
+func TestAttachSendsNoInput(t *testing.T) {
+	dir, log := attachSSH(t, nil)
+	id := identity(t, dir)
+	os.WriteFile(id+".pub", []byte("ssh-ed25519 AAAAkey\n"), 0o600)
+	socket, _ := watcherSocket(t)
+	cliStdin = strings.NewReader("typed\n")
+	t.Cleanup(func() { cliStdin = os.Stdin })
+	t.Setenv("FAKE_STDIN", "1")
+	if err := Run(context.Background(), "attach", []string{"--socket", socket, "--principal", "alice", "--identity", id, "card"}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(log + ".stdin"); err != nil || len(got) != 0 {
+		t.Fatalf("ssh read %q from standard input (%v)", got, err)
+	}
+}
+
+// Ctrl-C reaches ssh too, which may exit 255 before attach's own cancel
+// kills it: with the context cancelled that is still the quiet way out.
+func TestAttachQuietWhenCancelRacesSSHExit(t *testing.T) {
+	dir, log := attachSSH(t, nil)
+	id := identity(t, dir)
+	os.WriteFile(id+".pub", []byte("ssh-ed25519 AAAAkey\n"), 0o600)
+	socket, _ := watcherSocket(t)
+	t.Setenv("FAKE_ATTACH_255", "1")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, "attach", []string{"--socket", socket, "--principal", "alice", "--identity", id, "card"}, io.Discard, io.Discard)
+	}()
+	exited := false
+	for i := 0; i < 500 && !exited; i++ {
+		_, err := os.Stat(log + ".exited")
+		exited = err == nil
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !exited {
+		t.Fatal("the fake ssh did not exit within 5 s")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal("a cancelled attach is quiet whatever ssh exited with, got", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("attach did not stop")
 	}
 }
 
