@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const pinnedRevision = "f7d412c4059edfb79497ccc27e97fa23f8798d8f"
+const pinnedRevision = "8988d3adab612afa6f3197ee54abf796d0e4ae6a"
 
 // skipped names every vector the web does not serve, with why. The test
 // fails if a vector of that kind is not listed, or a listed one is gone.
@@ -47,7 +47,7 @@ func TestContractPins(t *testing.T) {
 		Files                        map[string]struct{ Local, SHA256 string }
 	}
 	readTestdata(t, "source.json", &pin)
-	if pin.Repository != "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty" || pin.Revision != pinnedRevision || len(pin.Files) != 7 {
+	if pin.Repository != "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty" || pin.Revision != pinnedRevision || len(pin.Files) != 10 {
 		t.Fatal("web contract pin changed", pin.Revision, len(pin.Files))
 	}
 	for name, p := range pin.Files {

@@ -1,7 +1,7 @@
 {
   "repository": "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty",
-  "revision": "f7d412c4059edfb79497ccc27e97fa23f8798d8f",
-  "status": "proposed web session and observation contracts; no deployment implied",
+  "revision": "8988d3adab612afa6f3197ee54abf796d0e4ae6a",
+  "status": "proposed web session, observation and stream contracts; no deployment implied",
   "files": {
     "schemas/superbench/observation-request.v1.json": {
       "local": "observation-request.v1.json",
@@ -30,6 +30,18 @@
     "fixtures/superbench-api/web-sessions.json": {
       "local": "web-sessions.json",
       "sha256": "8532517937e4aeca55265251ee895c987e6a53b1f79170faf202b20827f24659"
+    },
+    "schemas/superbench/web-stream-request.v1.json": {
+      "local": "web-stream-request.v1.json",
+      "sha256": "2833509f12f8ef226ee32aeac5f5fc7d5ae0153c85b0248e0253c5c483ee1f9d"
+    },
+    "schemas/superbench/web-stream-response.v1.json": {
+      "local": "web-stream-response.v1.json",
+      "sha256": "008c3ff7d477c8d43f9725e6f771b1e45db6fe9548ad3fc1bfd507a0f89e79d8"
+    },
+    "fixtures/superbench-api/web-stream.json": {
+      "local": "web-stream.json",
+      "sha256": "e6486ed4ecd54b64820bfa5a7164be7dbed9a9bc694ba29e9a19105626640c7f"
     }
   }
 }

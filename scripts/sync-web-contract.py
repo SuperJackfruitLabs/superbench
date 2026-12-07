@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin the committed web session and observation contracts for internal/webproto."""
+"""Pin the committed web session, observation and stream contracts for internal/webproto."""
 import hashlib
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REVISION = "f7d412c4059edfb79497ccc27e97fa23f8798d8f"
+DEFAULT_REVISION = "8988d3adab612afa6f3197ee54abf796d0e4ae6a"
 treaty = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT.parent / "treaty"
 requested = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_REVISION
 revision = subprocess.check_output(
@@ -18,7 +18,7 @@ destination.mkdir(parents=True, exist_ok=True)
 source = {
     "repository": "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty",
     "revision": revision,
-    "status": "proposed web session and observation contracts; no deployment implied",
+    "status": "proposed web session, observation and stream contracts; no deployment implied",
     "files": {},
 }
 for canonical in [
@@ -29,6 +29,9 @@ for canonical in [
     "schemas/superbench/web-config-response.v1.json",
     "fixtures/superbench-api/observations.json",
     "fixtures/superbench-api/web-sessions.json",
+    "schemas/superbench/web-stream-request.v1.json",
+    "schemas/superbench/web-stream-response.v1.json",
+    "fixtures/superbench-api/web-stream.json",
 ]:
     local = canonical.rsplit("/", 1)[1]
     raw = subprocess.check_output(["git", "-C", str(treaty), "show", revision + ":" + canonical])
