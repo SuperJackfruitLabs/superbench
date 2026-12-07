@@ -31,8 +31,8 @@
 1. **Run output tap** (unchanged from plan 3): `internal/output` gains `var Tap func(logPath string) io.Writer`, set once by `cmd/benchd` (through `remoteaccess`) before serving, nil elsewhere. `Open` asks it once; the pump writes each chunk to it after the log, ignoring its errors. Run IDs come from `run-<id>.log`; the resolver maps a run ID to a bench through the current lease's execution ID; unknown IDs get no tap.
 2. **Coverage:** the only non-test `output.Open` callers are `internal/stageexec/runner.go` and `internal/workspaceprep/capture.go`; a test pins that list. Runs the `bench` CLI starts by hand on the host are not mirrored; the Terminal tab says so.
 3. **Attach transport** (unchanged from plan 3): `bench attach <key>` gets a watcher certificate the way `bench workspace remote-credential` does (local socket on the host, else the door with `--identity` or `--oidc`), writes it and a pinned `known_hosts` into a private temporary directory and runs `ssh -s -o UserKnownHostsFile=<tmp> -o StrictHostKeyChecking=yes -i <key> -o CertificateFile=<cert> -p <port> <user>@<host> superbench-attach`.
-4. **Making room in `webserver`:** Task 1 moves the sign-in flow (`signin.go`, `signin_test.go`) into a new package `internal/websignin` as a pure move: no behaviour change, the moved tests pass unchanged apart from package and import lines. `webserver` ends at or below 3300 lines.
-5. **The SSE handler** lives in a new package `internal/webstream` (pollers, fan-out, SSE writing); `webserver` mounts it at `GET /api/k/<key>/stream` and `GET /api/h/<host>/k/<key>/stream` through one `Streams http.Handler` field. It reaches hosts through the same `Relayer.Do` both modes already use.
+4. **Making room in `webserver`** (revised 2026-12-07: sign-in is bound to `*Server` and the shared test rig, so it cannot move without a redesign): Task 1 moves only the cookie sealer (`seal.go`) into a new package `internal/webseal` (exported `Sealer`, `New`, `Seal`, `Open`, `MaxSealed`), with its own tests. No behaviour change.
+5. **The SSE handler** lives in a new package `internal/webstream` (pollers, fan-out, SSE writing). `cmd/bench-web` mounts it in front of `webserver` (an outer mux for `GET /api/k/<key>/stream` and `GET /api/h/<host>/k/<key>/stream`); `webserver` adds only an exported viewer accessor the handler uses to identify the signed-in viewer and that viewer's session handle (at most 40 lines in `webserver`, tests included). It reaches hosts through the same `Relayer.Do` both modes already use.
 
 ## Review Focus
 
@@ -46,11 +46,11 @@
 
 ### Task 1: Make room in `webserver`
 
-**Files:** Create `internal/websignin/` (moved `signin.go`, `signin_test.go`); Modify `internal/webserver/*` (call sites), `internal/architecture/architecture_test.go` (edges)
+**Files:** Create `internal/webseal/seal.go`, `seal_test.go` (moved from `internal/webserver/seal.go`); Modify `internal/webserver/*` (call sites), `internal/architecture/architecture_test.go` (edges)
 
-- [ ] **Step 1:** Move the files, change package and import lines only, wire `webserver` to call `websignin`.
-- [ ] **Step 2:** Run `go vet ./... && go test ./internal/webserver/ ./internal/websignin/ ./internal/architecture/ ./cmd/bench-web/` — PASS; `wc -l` over `internal/webserver/*.go` ≤ 3300.
-- [ ] **Step 3: Commit:** `webserver: sign-in moves to websignin (no behaviour change)`.
+- [ ] **Step 1: Failing tests** in `internal/webseal`: `TestSealOpenRoundTrip`; `TestPurposeBound` (sealed for one purpose does not open for another); `TestTamperedRefused`; `TestOversizeRefused` (over `MaxSealed`); `TestNewKeyEachStart` (a value sealed by one `New()` does not open in another).
+- [ ] **Step 2:** Move the code (exported names only where the boundary needs them), switch `webserver` to it; run `go vet ./... && go test ./internal/webseal/ ./internal/webserver/ ./internal/architecture/ ./cmd/bench-web/` — PASS; `internal/webserver` ≤ 3950 lines.
+- [ ] **Step 3: Commit:** `webseal: the cookie sealer moves out of webserver (no behaviour change)`.
 
 ### Task 2: `internal/termmirror`
 
@@ -100,7 +100,7 @@
 
 ### Task 7: Streams in `bench-web`
 
-**Files:** Create `internal/webstream/` (`streams.go`, `poller.go`, `sse.go`, tests); Modify `internal/webserver` (mount `Streams`), `cmd/bench-web/main.go` (construct with the mode's `Relayer`), `internal/architecture/architecture_test.go`; Test `internal/webstream/*_test.go`, `internal/remoteaccessit/stream_e2e_linux_test.go`
+**Files:** Create `internal/webstream/` (`streams.go`, `poller.go`, `sse.go`, tests); Modify `internal/webserver` (the exported viewer accessor only, ≤ 40 lines), `cmd/bench-web/main.go` (construct with the mode's `Relayer`; outer mux), `internal/architecture/architecture_test.go`; Test `internal/webstream/*_test.go`, `internal/remoteaccessit/stream_e2e_linux_test.go`
 
 **Interfaces:** Consumes the `Relayer.Do` both modes implement and the Task 6 endpoint. Produces `webstream.New(relay Relayer, now func() time.Time) *Streams` (`http.Handler`), the SSE events in Global Constraints.
 
