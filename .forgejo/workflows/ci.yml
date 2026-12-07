@@ -8,6 +8,17 @@ jobs:
       trusted_ref: ${{ steps.trusted_ref.outputs.trusted_ref }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request's base, for the scope below.
+          fetch-depth: 0
+      # A pull request that changes only Markdown, docs-site/ or landing/ skips the suite (those
+      # sites have their own jobs; the suite reads no Markdown). Pushes always run it: the release
+      # gate reads main's run.
+      - id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_scope.py "$BASE" >> "$GITHUB_OUTPUT"
       - id: trusted_ref
         name: Verify protected current main through the server API
         env:
@@ -19,12 +30,19 @@ jobs:
           CI_GATE_TOKEN: ${{ github.token }}
         run: python3 scripts/check-trusted-ref.py
       - uses: actions/setup-go@v5
+        if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
         with:
           go-version: '1.26.4'
       - uses: actions/setup-node@v4
+        if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
         with:
           node-version-file: .node-version
-      - run: python3 scripts/check-ci.py
+      - name: The suite
+        if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
+        run: python3 scripts/check-ci.py
+      - name: The suite (skipped; this pull request changes only Markdown or the sites)
+        if: github.event_name == 'pull_request' && steps.scope.outputs.go != 'true'
+        run: echo "skipped the Go suite; main's push run still runs it"
 
   privileged-identity:
     # Privileged proof is separate from ordinary CI. Only protected main pushes qualify;
