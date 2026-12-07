@@ -570,3 +570,32 @@ func TestReadAtWrapBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestLongPollAfterLapseKeepsGap(t *testing.T) {
+	clk := newClock()
+	h := New(clk.now)
+	w := h.Writer("b1")
+	h.Touch("b1", "alice")
+	write(t, w, "a")
+	clk.add(16 * time.Second)
+	write(t, w, "b") // unwatched
+	h.Touch("b1", "alice")
+	got := make(chan Chunk, 1)
+	go func() {
+		c, err := h.Read(context.Background(), "b1", 1, 5*time.Second, RingBytes)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- c
+	}()
+	time.Sleep(50 * time.Millisecond) // let the read start waiting
+	write(t, w, "c")
+	select {
+	case c := <-got:
+		if !c.Gap || string(c.Data) != "c" {
+			t.Fatalf("long-poll after a lapse %+v", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("long-poll never returned")
+	}
+}

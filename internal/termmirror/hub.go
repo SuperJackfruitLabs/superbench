@@ -134,7 +134,7 @@ func (h *Hub) Writer(benchID string) io.Writer {
 
 func (w *writer) Write(p []byte) (int, error) {
 	if !w.b.watched() {
-		if len(p) > 0 {
+		if len(p) > 0 && !w.b.lost.Load() {
 			w.b.lost.Store(true)
 		}
 		return len(p), nil
@@ -253,6 +253,7 @@ func (h *Hub) Read(ctx context.Context, benchID string, cursor int64, wait time.
 	}
 	b := h.bench(benchID)
 	var timer *time.Timer
+	gap := false // carried across waits: a gap found before waiting still counts
 	for {
 		b.mu.Lock()
 		b.settleLocked()
@@ -261,8 +262,9 @@ func (h *Hub) Read(ctx context.Context, benchID string, cursor int64, wait time.
 			c.Cursor = b.ring.end
 		}
 		if c.Cursor < c.Start {
-			c.Cursor, c.Gap = c.Start, true
+			c.Cursor, gap = c.Start, true
 		}
+		c.Gap = gap
 		if c.Cursor < b.ring.end || wait <= 0 {
 			c.Data = b.ring.read(c.Cursor, max)
 			c.Cursor += int64(len(c.Data))
