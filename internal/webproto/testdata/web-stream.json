@@ -1,0 +1,348 @@
+{
+  "version": "superbench.web-stream-fixtures.v1",
+  "status": "proposed; structural conformance is not runtime evidence",
+  "request": {
+    "valid": {
+      "first call": {
+        "version": "superbench.web-stream.v1",
+        "key": "alpha",
+        "bench_id": "0123456789abcdef0123456789abcdef",
+        "cursor": 0,
+        "wait_ms": 8000
+      },
+      "resume with no wait": {
+        "version": "superbench.web-stream.v1",
+        "key": "alpha",
+        "bench_id": "0123456789abcdef0123456789abcdef",
+        "cursor": 18,
+        "wait_ms": 0
+      },
+      "longest wait": {
+        "version": "superbench.web-stream.v1",
+        "key": "alpha",
+        "bench_id": "0123456789abcdef0123456789abcdef",
+        "cursor": 1048576,
+        "wait_ms": 8000
+      }
+    },
+    "invalid": [
+      {
+        "name": "extra field",
+        "why": "the request is closed",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": 0,
+          "wait_ms": 8000,
+          "extra": 1
+        }
+      },
+      {
+        "name": "wait over the cap",
+        "why": "wait_ms is at most 8000 so a reply fits the relay's 10 s",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": 0,
+          "wait_ms": 8001
+        }
+      },
+      {
+        "name": "negative cursor",
+        "why": "a cursor is a non-negative offset",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": -1,
+          "wait_ms": 8000
+        }
+      },
+      {
+        "name": "missing wait",
+        "why": "wait_ms is required",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": 0
+        }
+      },
+      {
+        "name": "fractional cursor",
+        "why": "a cursor is an integer",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": 1.5,
+          "wait_ms": 8000
+        }
+      },
+      {
+        "name": "other version",
+        "why": "the version is fixed",
+        "body": {
+          "version": "superbench.web-stream.v2",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": 0,
+          "wait_ms": 8000
+        }
+      },
+      {
+        "name": "bad key",
+        "why": "a key starts with a letter or digit",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "-x",
+          "bench_id": "0123456789abcdef0123456789abcdef",
+          "cursor": 0,
+          "wait_ms": 8000
+        }
+      },
+      {
+        "name": "short bench id",
+        "why": "a bench id is 32 lowercase hex characters",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "key": "alpha",
+          "bench_id": "0123456789abcdef0123456789abcde",
+          "cursor": 0,
+          "wait_ms": 8000
+        }
+      }
+    ]
+  },
+  "response": {
+    "valid": {
+      "bytes after the first call": {
+        "version": "superbench.web-stream.v1",
+        "cursor": 18,
+        "start": 0,
+        "gap": false,
+        "data": "JCBtYWtlIHRlc3QNCm9rDQo=",
+        "live": true,
+        "watchers": {
+          "count": 1,
+          "principals": [
+            "alice"
+          ]
+        }
+      },
+      "gap after the ring moved on": {
+        "version": "superbench.web-stream.v1",
+        "cursor": 900000,
+        "start": 637856,
+        "gap": true,
+        "data": "JCBtYWtlIHRlc3QNCm9rDQo=",
+        "live": true,
+        "watchers": {
+          "count": 2,
+          "principals": [
+            "alice",
+            "bob"
+          ]
+        }
+      },
+      "empty after a wait": {
+        "version": "superbench.web-stream.v1",
+        "cursor": 18,
+        "start": 18,
+        "gap": false,
+        "data": "",
+        "live": false,
+        "watchers": {
+          "count": 0,
+          "principals": []
+        }
+      }
+    },
+    "invalid": [
+      {
+        "name": "extra field",
+        "why": "the reply is closed",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": 0,
+          "gap": false,
+          "data": "",
+          "live": true,
+          "watchers": {
+            "count": 0,
+            "principals": []
+          },
+          "extra": 1
+        }
+      },
+      {
+        "name": "data not base64",
+        "why": "data is base64",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": 0,
+          "gap": false,
+          "data": "not base64!",
+          "live": true,
+          "watchers": {
+            "count": 0,
+            "principals": []
+          }
+        }
+      },
+      {
+        "name": "negative start",
+        "why": "start is a non-negative offset",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": -1,
+          "gap": false,
+          "data": "",
+          "live": true,
+          "watchers": {
+            "count": 0,
+            "principals": []
+          }
+        }
+      },
+      {
+        "name": "duplicate principals",
+        "why": "principals are unique",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": 0,
+          "gap": false,
+          "data": "",
+          "live": true,
+          "watchers": {
+            "count": 2,
+            "principals": [
+              "alice",
+              "alice"
+            ]
+          }
+        }
+      },
+      {
+        "name": "too many principals",
+        "why": "at most 64 principals",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": 0,
+          "gap": false,
+          "data": "",
+          "live": true,
+          "watchers": {
+            "count": 65,
+            "principals": [
+              "p0",
+              "p1",
+              "p2",
+              "p3",
+              "p4",
+              "p5",
+              "p6",
+              "p7",
+              "p8",
+              "p9",
+              "p10",
+              "p11",
+              "p12",
+              "p13",
+              "p14",
+              "p15",
+              "p16",
+              "p17",
+              "p18",
+              "p19",
+              "p20",
+              "p21",
+              "p22",
+              "p23",
+              "p24",
+              "p25",
+              "p26",
+              "p27",
+              "p28",
+              "p29",
+              "p30",
+              "p31",
+              "p32",
+              "p33",
+              "p34",
+              "p35",
+              "p36",
+              "p37",
+              "p38",
+              "p39",
+              "p40",
+              "p41",
+              "p42",
+              "p43",
+              "p44",
+              "p45",
+              "p46",
+              "p47",
+              "p48",
+              "p49",
+              "p50",
+              "p51",
+              "p52",
+              "p53",
+              "p54",
+              "p55",
+              "p56",
+              "p57",
+              "p58",
+              "p59",
+              "p60",
+              "p61",
+              "p62",
+              "p63",
+              "p64"
+            ]
+          }
+        }
+      },
+      {
+        "name": "missing gap",
+        "why": "gap is required",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": 0,
+          "data": "",
+          "live": true,
+          "watchers": {
+            "count": 0,
+            "principals": []
+          }
+        }
+      },
+      {
+        "name": "watchers extra field",
+        "why": "watchers is closed",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "cursor": 0,
+          "start": 0,
+          "gap": false,
+          "data": "",
+          "live": true,
+          "watchers": {
+            "count": 0,
+            "principals": [],
+            "x": 1
+          }
+        }
+      }
+    ]
+  }
+}

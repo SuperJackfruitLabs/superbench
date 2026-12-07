@@ -1,6 +1,7 @@
 // Package webapi serves benchd's /v2/web/* socket routes for the web front
 // end's relay: web sign-in and sign-out, the issuers a viewer may use, and
-// read observations of benches. Only the configured relay uid may call them
+// read observations of benches, and the long-poll over a bench's terminal
+// mirror (stream.go). Only the configured relay uid may call them
 // on the socket, and a workspace front only over the relay subsystem
 // (ServeRelay). Neither holds grants of its own: every call is decided for
 // the principal bound to the web session it names, against that principal's
@@ -30,6 +31,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/termmirror"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webread"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/websession"
@@ -58,6 +60,9 @@ type Config struct {
 	Address   netip.AddrPort
 	TLS       bool
 	PublicURL string
+	// Mirror is the host's terminal mirror the stream reads and now
+	// measures; nil is an empty one of the routes' own.
+	Mirror *termmirror.Hub
 }
 
 // Handler is the web routes. Use it by pointer; until Start, and after its
@@ -73,6 +78,8 @@ type Handler struct {
 	address  netip.AddrPort
 	tls      bool
 	public   string
+	mirror   *termmirror.Hub
+	streams  chan struct{} // one slot per held stream request (wait_ms over 0)
 
 	mu     sync.Mutex
 	state  *remotestate.Manager
@@ -90,8 +97,13 @@ func New(c Config) *Handler {
 		now = time.Now
 	}
 	clock := func() time.Time { return now().UTC() }
+	mirror := c.Mirror
+	if mirror == nil {
+		mirror = termmirror.New(time.Now)
+	}
 	return &Handler{relay: c.RelayUID, noSocket: c.NoSocketRelay, store: c.Store, verifier: c.Verifier, now: clock, sessions: websession.New(clock), limits: newLimits(clock),
-		address: c.Address, tls: c.TLS, public: c.PublicURL, held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
+		address: c.Address, tls: c.TLS, public: c.PublicURL, mirror: mirror, streams: make(chan struct{}, MaxStreams),
+		held: map[string]map[string]bool{}, bytes: map[string]int64{}, minted: map[string][]time.Time{}}
 }
 
 // Start serves the routes with m, the state manager remote access serves
@@ -121,7 +133,7 @@ func (h *Handler) Start(ctx context.Context, m remotestate.Manager, launcher rem
 	runner := &webread.ScopeRunner{Scopes: m, Launcher: launcher, Policy: policy, Now: h.now}
 	h.mu.Lock()
 	h.state, h.runner = &m, runner
-	h.reader = webread.Reader{Store: h.store, Policy: policy, Now: h.now, Content: webread.PayloadContent{Store: h.store, Run: runner, Policy: policy}}
+	h.reader = webread.Reader{Store: h.store, Policy: policy, Now: h.now, Content: webread.PayloadContent{Store: h.store, Run: runner, Policy: policy}, Terminal: h.mirror}
 	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -249,6 +261,8 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request, via string, admi
 		h.signIn(w, r, via, admit)
 	case "/v2/web/observe":
 		h.observe(w, r, via, admit)
+	case "/v2/web/stream":
+		h.stream(w, r, via, admit)
 	case "/v2/web/config":
 		h.config(w, r, admit)
 	default:
@@ -268,6 +282,8 @@ func (h *Handler) forbid(w http.ResponseWriter, r *http.Request) {
 		h.refuseSession(w, webproto.OperationConfig, webproto.CodeForbidden)
 	case r.URL.Path == "/v2/web/observe":
 		h.refuseObservation(w, "", webproto.Observation{}, webproto.CodeForbidden)
+	case r.URL.Path == "/v2/web/stream":
+		h.refuseStream(w, webproto.CodeForbidden)
 	default:
 		write(w, 403, offBody[403])
 	}

@@ -123,6 +123,32 @@ file content is ever recorded. The kinds:
   `created`, and `dropped` counts them.
 - Setup failures are in setup receipts and run history, not here.
 
+## bench attach
+
+```sh
+bench attach --socket PATH --principal P [--public-key FILE] --identity FILE KEY
+bench attach --remote HOST:PORT --known-hosts FILE [--oidc | --id-token-file FILE] --identity FILE KEY
+```
+
+`attach` shows a bench's [live terminal](/concepts/live-terminal/) in your own terminal. It is
+watch-only: the host discards anything you type and refuses a terminal. Leave with Ctrl-C (`~.`
+does not work, because no terminal is allocated).
+
+It first gets a watcher certificate the way `bench workspace remote-credential` does. On the host,
+`--socket` and `--principal` ask `benchd` through the socket, with the public key from `--public-key`
+(default: `--identity` plus `.pub`). From another machine, `--remote` names the SSH door, and
+`--known-hosts` and `--identity` are required, with `--oidc` (an ID token on standard input) or
+`--id-token-file` for a host that signs viewers in through an issuer. Then it runs the stock `ssh`
+on the subsystem `superbench-attach` with no standard input, trusting only the host key from the
+credential, offering the watcher's key and certificate with agent keys and connection sharing
+(`ControlMaster`) turned off, in batch mode. `IdentityFile` lines in your ssh config may still be
+offered. `--identity` must be a private key file with no group or
+other access.
+
+Falling behind the output ends the session with `superbench: you fell behind; attach again`, and
+`attach` exits 1. An attach session is audited as kind `attach` in `remote-status` and counts
+against the bench's 8 watcher sessions.
+
 ## bench web-login
 
 ```sh

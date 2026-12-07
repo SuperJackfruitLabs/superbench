@@ -47,16 +47,16 @@ func run(args []string) error {
 		defer cancel()
 		return mirrorclonescli.Run(ctx, args[1:], os.Stdout, os.Stderr)
 	}
-	if len(args) > 0 && args[0] == "web-login" {
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if len(args) > 0 && (args[0] == "web-login" || args[0] == "attach") {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer cancel()
-		return remotecli.Run(ctx, "web-login", args[1:], os.Stdout, os.Stderr)
+		return remotecli.Run(ctx, args[0], args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "workspace" {
 		return workspaceCLI(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: bench <web-login|archive-run|retention-preview|retention-enable|retention-disable|retention-status|retention-run|retention-ack-pending|inspect-log|adopt-log|history|events|reconcile-log|plan-collect|collect|resume-collect|cancel-collect|collections|lease-repair|create-cold|recover-cold|archive|plan-reap|reap|create|recover|lease|checkpoint|release|status|run|stop|migrate|configure-host|host-status|setup> [flags] [key]; flags precede key")
+		return fmt.Errorf("usage: bench <web-login|attach|archive-run|retention-preview|retention-enable|retention-disable|retention-status|retention-run|retention-ack-pending|inspect-log|adopt-log|history|events|reconcile-log|plan-collect|collect|resume-collect|cancel-collect|collections|lease-repair|create-cold|recover-cold|archive|plan-reap|reap|create|recover|lease|checkpoint|release|status|run|stop|migrate|configure-host|host-status|setup> [flags] [key]; flags precede key\n  bench attach <key>: watch a bench's terminal from this machine; watch-only, it sends no input")
 	}
 	config, err := os.UserConfigDir()
 	if err != nil {

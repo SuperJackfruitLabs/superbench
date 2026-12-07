@@ -285,7 +285,11 @@ func (h *Harness) Pipe(t *testing.T) (net.Conn, <-chan struct{}) {
 	t.Cleanup(func() {
 		cancel()
 		_ = client.Close()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Errorf("HandleConn still running 10 s after close: a session never ended")
+		}
 	})
 	return client, done
 }
@@ -324,8 +328,13 @@ func (h *Harness) ServeTCP(t *testing.T) string {
 	go func() { done <- remotessh.Serve(ctx, l, h.Cfg) }()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Serve: %v", err)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("Serve still running 10 s after cancel: a session never ended")
 		}
 	})
 	return l.Addr().String()

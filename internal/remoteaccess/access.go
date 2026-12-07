@@ -8,6 +8,7 @@ package remoteaccess
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteapi"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotegrant"
@@ -31,6 +34,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotesession"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/termmirror"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webapi"
 )
 
@@ -79,6 +83,9 @@ type Access struct {
 	webOn    bool                // web (the socket relay and its sign-in link) is on
 	relayOn  bool                // web_relay with remote_keys: relay keys reach the door's relay path
 	relay    *remoterelay.Server // the relay path, only with relayOn; Serve gives it the state
+	// mirror is the benches' terminal mirror: writer sessions and supervised
+	// runs write to it, attach and web watchers read it. One per process.
+	mirror *termmirror.Hub
 
 	mu        sync.Mutex
 	serving   bool
@@ -104,7 +111,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	case !s.RemoteFleetAddress.IsValid():
 		return nil, errors.Join(ErrOff, errors.New("remote_access requires remote_fleet_address"))
 	}
-	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, keys: s.RemoteKeys, oidc: s.RemoteOIDC, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}}
+	a := &Access{store: store, address: s.RemoteFleetAddress, operators: operators, readers: readers, watchers: s.RemoteWatchers, keys: s.RemoteKeys, oidc: s.RemoteOIDC, registry: remotessh.NewRegistry(), launcher: remotesession.Installed{}, mirror: termmirror.New(time.Now)}
 	if s.RemotePublic {
 		a.publicAddress = s.RemotePublicAddress
 	}
@@ -122,7 +129,7 @@ func New(store bench.Store, s activation.Switches, operators, readers map[uint32
 	}
 	if s.Web || s.WebRelay {
 		a.webOn, a.relayOn = s.Web, s.WebRelay && s.RemoteKeys
-		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL})
+		a.web = webapi.New(webapi.Config{Store: store, RelayUID: relay, NoSocketRelay: !s.Web, Verifier: a.verifier, Address: s.WebAddress, TLS: s.WebTLSCert != "", PublicURL: s.WebPublicURL, Mirror: a.mirror})
 		if a.relayOn {
 			a.relay = &remoterelay.Server{Handler: a.web} // never a typed nil Handler
 		}
@@ -249,7 +256,7 @@ func (a *Access) Serve(ctx context.Context) error {
 	if public != nil {
 		log.Printf("remote access: public listener on %s, host key %s", public.Addr(), authority.HostFingerprint())
 	}
-	cfg := remotessh.Config{Authority: authority, Admit: admit(state), Launcher: a.launcher, Audit: state, Registry: a.registry}
+	cfg := remotessh.Config{Authority: authority, Admit: admit(state), Launcher: a.launcher, Audit: state, Registry: a.registry, Mirror: a.mirror}
 	if a.watchers {
 		cfg.Watch = state
 	}
@@ -297,6 +304,52 @@ func (a *Access) Serve(ctx context.Context) error {
 	wg.Wait()
 	return err
 }
+
+// TapRuns sets output.Tap to mirror supervised runs into the access's
+// terminal mirror. benchd calls it once, before serving; a run starts
+// mirroring only while Serve runs.
+func (a *Access) TapRuns() { output.Tap = a.tap }
+
+// tap is output.Tap: the mirror writer of the bench whose current lease runs
+// the supervised execution logging to logPath ("run-<id>.log"), named as that
+// lease's holder and open until the run's output ends. A log that names no
+// current lease's run, or any log while Serve is not running, gets none.
+func (a *Access) tap(logPath string) io.Writer {
+	id, run := strings.CutPrefix(filepath.Base(logPath), "run-")
+	id, logName := strings.CutSuffix(id, ".log")
+	if !run || !logName || id == "" || a.mirror == nil {
+		return nil
+	}
+	a.mu.Lock()
+	read := a.state.Prep.Read
+	a.mu.Unlock()
+	if read == nil {
+		return nil
+	}
+	var benchID, holder string
+	err := read(func(rows benchstate.Database) error {
+		for _, b := range rows {
+			if b.Workspace != nil && b.Lease != nil && b.Lease.Execution != nil && b.Lease.Execution.ID == id {
+				benchID, holder = b.Workspace.ID, b.Lease.Holder
+			}
+		}
+		return nil
+	})
+	if err != nil || benchID == "" {
+		return nil
+	}
+	// R5: name the holder before its tap.
+	a.mirror.Lease(benchID, holder)
+	return runTap{a.mirror.Writer(benchID), a.mirror.Open(benchID)}
+}
+
+// runTap is a run's mirror writer; Close ends the run's live mark.
+type runTap struct {
+	io.Writer
+	done func()
+}
+
+func (r runTap) Close() error { r.done(); return nil }
 
 // door is the credential user's key list and answer: the state manager's
 // Lookup names listed keys, and the socket routes' handler, as it is at each

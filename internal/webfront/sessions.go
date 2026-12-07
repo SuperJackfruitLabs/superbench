@@ -41,11 +41,25 @@ const (
 	pathSessions = "/v2/web/sessions"
 	pathObserve  = "/v2/web/observe"
 	pathConfig   = "/v2/web/config"
+	pathStream   = "/v2/web/stream"
 )
 
 // ErrHostRefused is a host that refused to open, renew or end a session
-// (its refusal code follows).
+// (its refusal code follows). A refusal of the viewer's token with any code
+// but unavailable is also a webserver.ErrRefused: the viewer's streams from
+// that host end until the viewer signs in again. Any refusal of a reopen,
+// unavailable included, is remembered against the current token, so later
+// calls with that token fail the same way until the next token.
 var ErrHostRefused = errors.New("webfront: host refused the session")
+
+// refusal is ErrHostRefused for host's code, and webserver.ErrRefused too
+// unless the code is unavailable (a host busy or off the contract).
+func refusal(host, code string) error {
+	if code == webproto.CodeUnavailable {
+		return fmt.Errorf("%w: %s: %s", ErrHostRefused, host, code)
+	}
+	return fmt.Errorf("%w: %s: %s (%w)", ErrHostRefused, host, code, webserver.ErrRefused)
+}
 
 // Door reaches the hosts: webdoor's Pool in a running front.
 type Door interface {
@@ -112,6 +126,7 @@ type slot struct {
 	handle    string // "" while none is open
 	principal string // the host's name for the viewer, once known
 	refused   string // the last token this host refused (it answered: not spent unheard)
+	code      string // its refusal code
 }
 
 // claim hands out the current token for host unless it already went there,
@@ -225,7 +240,7 @@ func (s *Sessions) open(ctx context.Context, source string, t idToken) (webproto
 			delete(t.presented, h.Name)
 		}
 		if code != "" {
-			slots[h.Name] = &slot{refused: t.raw}
+			slots[h.Name] = &slot{refused: t.raw, code: code}
 		}
 		if err != nil || code != "" {
 			if err != nil || code == webproto.CodeUnavailable {
@@ -279,7 +294,7 @@ func (s *Sessions) renew(ctx context.Context, v *viewer, handle, source string, 
 				o.code = webproto.CodeUnavailable
 			case code == webproto.CodeForbidden:
 			case code != "":
-				sl.refused = t.raw
+				sl.refused, sl.code = t.raw, code
 			case got.Principal != sl.principal:
 				// The old session had ended and the host opened one for the
 				// token's principal, who is someone else: end it.
@@ -374,7 +389,7 @@ func (s *Sessions) fallback(ctx context.Context, v *viewer, source string, t idT
 		case errors.Is(err, webdoor.ErrHostKey):
 			delete(t.presented, h.Name)
 		case code != "":
-			sl.refused = t.raw
+			sl.refused, sl.code = t.raw, code
 		case err != nil:
 		case got.Principal != want:
 			s.endHost(ctx, h.Name, got.Session)
@@ -391,8 +406,8 @@ func (s *Sessions) fallback(ctx context.Context, v *viewer, source string, t idT
 }
 
 // Do answers bench-web's other calls: the front's config (the workspace
-// issuer), the end of a front session, and an observation on the host
-// webserver.WithHost named.
+// issuer), the end of a front session, and an observation or a stream call
+// on the host webserver.WithHost named.
 func (s *Sessions) Do(ctx context.Context, method, path, session string, body []byte) (int, []byte, error) {
 	switch {
 	case method == http.MethodPost && path == pathConfig:
@@ -401,22 +416,22 @@ func (s *Sessions) Do(ctx context.Context, method, path, session string, body []
 			AuthorizationEndpoint: i.AuthorizationEndpoint, TokenEndpoint: i.TokenEndpoint, ClientID: i.ClientID}}}, "")
 	case method == http.MethodDelete && path == pathSessions:
 		return s.end(ctx, session)
-	case method == http.MethodPost && path == pathObserve:
+	case method == http.MethodPost && (path == pathObserve || path == pathStream):
 		host := webserver.HostOf(ctx)
 		if host == "" {
 			return 0, nil, errors.New("web relay: an observation names no host")
 		}
-		r, err := s.observe(ctx, session, host, body)
+		r, err := s.observe(ctx, session, host, path, body)
 		return r.Status, r.Body, err
 	}
 	return 0, nil, fmt.Errorf("web relay: %s %q is not a front route", method, path)
 }
 
-// observe sends one observation to host with the viewer's session there,
-// opening it first if needed. A host's forbidden (its session is not live)
+// observe sends one observation (or stream call, at path) to host with the
+// viewer's session there, opening it first if needed. A host's forbidden (its session is not live)
 // reopens it once; a second, or a reopen that needs a token the front
 // cannot give, is ErrSignInAgain.
-func (s *Sessions) observe(ctx context.Context, handle, name string, body []byte) (webproto.RelayReply, error) {
+func (s *Sessions) observe(ctx context.Context, handle, name, path string, body []byte) (webproto.RelayReply, error) {
 	host, ok := s.byName[name]
 	if !ok {
 		return webproto.RelayReply{}, webdoor.ErrUnknownHost
@@ -431,7 +446,7 @@ func (s *Sessions) observe(ctx context.Context, handle, name string, body []byte
 		if err != nil {
 			return webproto.RelayReply{}, err
 		}
-		r, err := s.door.Do(ctx, name, webproto.RelayRequest{Method: http.MethodPost, Path: pathObserve, Session: h, Body: body})
+		r, err := s.door.Do(ctx, name, webproto.RelayRequest{Method: http.MethodPost, Path: path, Session: h, Body: body})
 		if err != nil || r.Status != http.StatusForbidden {
 			return r, err
 		}
@@ -473,7 +488,7 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 		// while its door is (a config call carries no session or token);
 		// once it answers, the viewer signs in again.
 		if v.refusedHere(sl) {
-			return "", fmt.Errorf("%w: %s", ErrHostRefused, host.Name)
+			return "", refusal(host.Name, sl.code)
 		}
 		if _, err := s.door.Do(ctx, host.Name, webproto.RelayRequest{Method: http.MethodPost, Path: pathConfig}); err != nil {
 			return "", err
@@ -489,8 +504,8 @@ func (s *Sessions) hostSession(ctx context.Context, v *viewer, host Host, dead s
 		v.unclaim(host.Name, t, err)
 		return "", err
 	case code != "":
-		sl.refused = t.raw
-		return "", fmt.Errorf("%w: %s: %s", ErrHostRefused, host.Name, code)
+		sl.refused, sl.code = t.raw, code
+		return "", refusal(host.Name, code)
 	case sl.principal != "" && got.Principal != sl.principal:
 		s.endHost(context.WithoutCancel(ctx), host.Name, got.Session)
 		return "", webserver.ErrSignInAgain

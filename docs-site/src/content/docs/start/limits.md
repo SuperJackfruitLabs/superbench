@@ -40,6 +40,10 @@ unfinished work. [Status](/start/status/) says which is which.
 | Reap manifest | 100,000 entries, 16 MiB encoded | `docs/archive.md` |
 | Archive grace | 0 to 365 days, seven days by default | `docs/archive.md` |
 | Mirror deadline | two minutes by default, up to one hour | `docs/mirrors.md` |
+| Live terminal mirror | 256 KiB per bench, newest kept | `internal/termmirror` |
+| Held stream calls | 8 per `benchd`, `wait_ms` at most 8000 | `internal/webproto` |
+| Live benches streamed by a front | 8 per host | `internal/webstream` |
+| Watcher sessions per bench | 8, `bench attach` included | [Remote access](/concepts/remote-access/) |
 | Captured output per command | 1 MiB by default (`--max-log-bytes`) | `bench` flags |
 
 Receipt exhaustion refuses new growth (create, recover, lease, run, setup) until reviewed
@@ -56,4 +60,5 @@ one key.
 - Shared-cache, mirror and receipt collection are not built.
 - A response schema and SDK for the local API are still pending; the shapes are proposed contract
   data.
-- Remote authentication, a UI and suite integrations are not built.
+- The live terminal does not copy runs started on the host by hand with the `bench` CLI, or SFTP.
+- Suite integrations are not built.

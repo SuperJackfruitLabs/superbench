@@ -358,6 +358,19 @@ func (s *Server) observe(ctx context.Context, v Viewer, o webproto.Observation, 
 	return webproto.Observed{}, nil, 0, webproto.CodeUnavailable
 }
 
+// ViewerOf is the live viewer r's session cookie names, for a handler
+// outside the routes (a quiet re-sign-in due is left to the page's calls).
+func (s *Server) ViewerOf(r *http.Request) (Viewer, bool) {
+	v, ok := s.signins.get(handle(r), s.now())
+	return Viewer{Handle: v.handle, Principal: v.principal}, ok
+}
+
+// Resolve is resolve for such a handler, on the host WithHost names; a
+// negative status means sign in again.
+func (s *Server) Resolve(ctx context.Context, v Viewer, key string) (string, int) {
+	return s.resolve(ctx, v, key)
+}
+
 // resolve finds key's bench ID in the viewer's inventory: 200 and the ID,
 // 404 when the viewer sees no bench of that key (or the key is malformed),
 // 401 when benchd says the session is not live, or 502 when benchd cannot

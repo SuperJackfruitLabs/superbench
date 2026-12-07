@@ -17,6 +17,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webseal"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webui"
 )
 
@@ -55,9 +56,13 @@ type Server struct {
 	public  string         // web_public_url: the origin when set
 	proxy   bool           // behind a loopback proxy: the viewer is its X-Forwarded-For
 	keys    bool           // listed keys are on: the sign-in page says how
-	seal    sealer         // __Host-sb_login's in-memory key
+	seal    webseal.Sealer // __Host-sb_login's in-memory key
 	tokens  *http.Client   // issuers' token endpoints
 	signins *signins
+
+	// Outer, set before Serve, gets every request behind the security
+	// headers and passes the routes what it does not serve itself.
+	Outer func(routes http.Handler) http.Handler
 }
 
 // New checks the activation file's rules, loads the TLS files when they are
@@ -82,7 +87,7 @@ func New(c Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	seal, err := newSealer()
+	seal, err := webseal.New()
 	if err != nil {
 		ln.Close()
 		return nil, err
@@ -107,7 +112,7 @@ func (s *Server) Addr() net.Addr { return s.ln.Addr() }
 // Handler is every route, behind the security headers. Paths are matched
 // as sent: nothing is cleaned or redirected.
 func (s *Server) Handler() http.Handler {
-	return secure(strings.HasPrefix(s.origin(), "https://"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var routes http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
 		case p == "/healthz":
@@ -131,7 +136,11 @@ func (s *Server) Handler() http.Handler {
 		default:
 			notFound(w, r)
 		}
-	}))
+	})
+	if s.Outer != nil {
+		routes = s.Outer(routes)
+	}
+	return secure(strings.HasPrefix(s.origin(), "https://"), routes)
 }
 
 // Serve answers on the listener until ctx ends, then shuts down. It closes

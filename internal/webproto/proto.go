@@ -1,6 +1,7 @@
 // Package webproto is the wire contract for benchd's /v2/web/* socket routes:
-// web sign-in (superbench.web-session.v1) and read observations
-// (superbench.observation.v1). It parses strictly and encodes bounded replies.
+// web sign-in (superbench.web-session.v1), read observations
+// (superbench.observation.v1) and the terminal stream
+// (superbench.web-stream.v1). It parses strictly and encodes bounded replies.
 // It has no authority. The contract is proposed and pinned in treaty; see
 // testdata/source.json.
 package webproto

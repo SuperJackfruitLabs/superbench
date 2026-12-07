@@ -1,42 +1,58 @@
 <script lang="ts">
   // A bench page (artboards 2–5): the page head, the Now panel and the tabs.
-  // Last write stays unknown and the terminal is not live until the live
-  // terminal ships. Watching is read-only: nothing here takes or writes.
+  // Now is read again on the poll; while the Terminal tab is open, whether a
+  // terminal is live comes from its stream. Watching is read-only: nothing
+  // here takes or writes.
   import { CopyId, FactList, Notice, StateLabel, Tabs, type State } from '@superjackfruitlabs/vibekit-ui';
   import PageHeading from '../shell/PageHeading.svelte';
   import { onMount } from 'svelte';
   import { inventory, observe, Refused, type InventoryItem, type Now, type Observed } from '../lib/api';
   import { PHASE_WORDS, short, since } from '../lib/format';
   import { benchName, isGenerated, shortId } from '../lib/names';
+  import { poll } from '../lib/poll';
   import { benchHref, currentHost, type Tab } from '../lib/route';
   import { repoKey, session } from '../lib/state.svelte';
   import Changes from './Changes.svelte';
   import Files from './Files.svelte';
   import Logs from './Logs.svelte';
+  import Terminal from './Terminal.svelte';
   import Timeline from './Timeline.svelte';
 
   let { key, tab, rest }: { key: string; tab: Tab; rest: string[] } = $props();
+  // The first read: the tabs read at its snapshot.
   let now = $state<Observed<Now> | null>(null);
+  // The latest read (the poll), and the stream's word on live while the Terminal tab is open.
+  let latest = $state<Now | null>(null);
+  let streamLive = $state<boolean | null>(null);
   let item = $state<InventoryItem | null>(null);
   let failed = $state('');
   const host = currentHost();
 
-  onMount(async () => {
+  const readNow = () => observe<Now>(`k/${encodeURIComponent(key)}/now`, { operation: 'now', key });
+  async function load() {
     try {
-      const [n, list] = await Promise.all([observe<Now>(`k/${encodeURIComponent(key)}/now`, { operation: 'now', key }), inventory()]);
+      if (now) {
+        latest = (await readNow()).result;
+        return;
+      }
+      const [n, list] = await Promise.all([readNow(), inventory()]);
       now = n;
+      latest = n.result;
       item = list.items.find((i) => i.key === key) ?? null;
+      failed = '';
     } catch (e) {
-      failed = e instanceof Refused ? e.code : 'unavailable';
+      if (!now) failed = e instanceof Refused ? e.code : 'unavailable';
     }
-  });
+  }
+  onMount(() => poll(load));
 
   const tabs = $derived(
     (['changes', 'timeline', 'files', 'logs', 'terminal'] as const).map((value) => ({
       value, label: value[0]!.toUpperCase() + value.slice(1), href: benchHref(key, value),
     })),
   );
-  const n = $derived(now?.result);
+  const n = $derived(latest ?? now?.result);
+  const live = $derived(streamLive ?? n?.terminal_live ?? false);
   // A person reads the title: a chosen key, or what a generated key's bench holds (lib/names.ts).
   // Until this page's own read answers, the list's row (if the page was opened from it) names the bench.
   const name = $derived(benchName(key, item?.member_names ?? session.repos[repoKey(host, key)]));
@@ -56,6 +72,7 @@
     { term: 'Holder', value: n.holder ? holderValue : 'nobody', note: n.holder?.source },
     { term: 'Held for', value: n.holder ? since(n.held_since) : '—' },
     { term: 'Last write', value: since(n.last_write) === 'unknown' ? 'unknown' : `${since(n.last_write)} ago` },
+    { term: 'Terminal', value: live ? 'live' : 'not live' },
     {
       term: 'Last checkpoint', value: n.checkpoint ? short(n.checkpoint.id) : 'none yet',
       note: [n.checkpoint_confirmed_at?.status === 'known' ? `confirmed ${since(n.checkpoint_confirmed_at)} ago` : '', n.pending_checkpoint ? 'one pending' : '']
@@ -108,6 +125,6 @@
   {:else if tab === 'logs'}
     <Logs {key} snapshot={now.snapshot} run={rest[0] ?? ''} />
   {:else}
-    <p class="sb-note">The live terminal is not available on this host yet. Saved output is under Logs.</p>
+    <Terminal {key} onlive={(l) => (streamLive = l)} />
   {/if}
 {/if}

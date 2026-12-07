@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/SuperJackfruitLabs/treaty/main/schemas/superbench/web-stream-request.v1.json",
+  "title": "PROPOSED SuperBench web stream request, a long-poll for a bench's terminal bytes",
+  "description": "POST /v2/web/stream from the configured relay uid only, with a valid Superbench-Web-Session header; grants are checked on every call and a refusal is as for observations. The request names the bench and a cursor, an absolute byte offset into that bench's terminal mirror (offsets start at 0 per benchd start). benchd holds the request until bytes after the cursor exist or wait_ms has passed (0 to 8000, so a reply arrives inside the relay's 10 s), then replies. At most 8 stream requests are in flight per benchd; the ninth is refused 503 busy. A host without the route answers 404.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "key", "bench_id", "cursor", "wait_ms"],
+  "properties": {
+    "version": {
+      "const": "superbench.web-stream.v1"
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+    },
+    "bench_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "cursor": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "wait_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8000
+    }
+  }
+}

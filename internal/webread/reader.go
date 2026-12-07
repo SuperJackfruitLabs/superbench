@@ -79,6 +79,31 @@ type Reader struct {
 	Policy  func() remotepolicy.Policy
 	Now     func() time.Time
 	Content ContentReader
+	// Terminal measures now's last_write and terminal_live; nil leaves them
+	// unknown and false.
+	Terminal Terminal
+}
+
+// Terminal is the terminal mirror as now reads it, by bench ID: the latest
+// input (false until one since benchd started) and whether a writer session
+// or mirrored run is open. termmirror.Hub is one.
+type Terminal interface {
+	LastWrite(benchID string) (time.Time, bool)
+	Live(benchID string) bool
+}
+
+// Visible returns nil when key is the workspace benchID and v's grants cover
+// it now; otherwise the same ErrNotFound, through the same check, as an
+// observation of it.
+func (r Reader) Visible(ctx context.Context, v Viewer, key, benchID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now, p := r.now(), r.policy()
+	return r.read(func(s state) error {
+		_, err := r.lookup(s, v, key, benchID, now, p)
+		return err
+	})
 }
 
 const (

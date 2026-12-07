@@ -18,7 +18,7 @@ import (
 var callTimeout = 10 * time.Second
 
 // relayPaths are the only routes the relay calls.
-var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": true, "/v2/web/config": true}
+var relayPaths = map[string]bool{"/v2/web/sessions": true, "/v2/web/observe": true, "/v2/web/config": true, "/v2/web/stream": true}
 
 // Relayer carries the calls to /v2/web/*: Relay to benchd's socket, or in
 // workspace mode the front's host sessions (an observation may be ErrSignInAgain).
@@ -35,6 +35,9 @@ var ErrSignInAgain = errors.New("web relay: sign in again")
 // read. Their quiet re-sign-in starts only if one can start now; else the
 // others are shown (Benches' reply lists those hosts unreachable).
 var ErrSomeSignInAgain = fmt.Errorf("%w: some hosts", ErrSignInAgain)
+
+// ErrRefused: a host refused the viewer's session until its next sign-in.
+var ErrRefused = errors.New("web relay: the host refused the session")
 
 // Front is workspace mode's view across hosts (webfront's Sessions): the
 // host names of its config, and the reads that span them. Its errors are

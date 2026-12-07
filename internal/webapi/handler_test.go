@@ -346,7 +346,7 @@ func (b *countingBody) Read(p []byte) (int, error) { b.read.Store(true); return 
 
 func TestOnlyRelayUID(t *testing.T) {
 	f := newFixture(t)
-	for _, path := range []string{"/v2/web/sessions", "/v2/web/observe", "/v2/web/config", "/v2/web/nope"} {
+	for _, path := range []string{"/v2/web/sessions", "/v2/web/observe", "/v2/web/config", "/v2/web/stream", "/v2/web/nope"} {
 		for _, method := range []string{"POST", "DELETE"} {
 			b := &countingBody{}
 			r := httptest.NewRequest(method, path, b)

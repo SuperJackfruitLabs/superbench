@@ -1,7 +1,7 @@
 // Package remotecli is `bench workspace remote-credential`, `remote-status`,
 // `remote-grant`, `remote-watch` and `remote-policy`: thin clients of
-// benchd's /v2/remote/* socket routes; and `bench web-login`, a client of the
-// SSH door. The lease token is read from --token
+// benchd's /v2/remote/* socket routes; `bench web-login`, a client of the
+// SSH door, and `bench attach`, which watches a bench's terminal through ssh. The lease token is read from --token
 // or BENCH_LEASE_TOKEN, sent only in the request body and never printed.
 package remotecli
 
@@ -25,6 +25,9 @@ const maxPublicKeyFile = 8 << 10
 func Run(ctx context.Context, op string, args []string, stdout, stderr io.Writer) error {
 	if op == "web-login" {
 		return webLogin(ctx, args, stdout, stderr)
+	}
+	if op == "attach" {
+		return attach(ctx, args, stdout, stderr)
 	}
 	f := flag.NewFlagSet("workspace "+op, flag.ContinueOnError)
 	f.SetOutput(stderr)

@@ -405,7 +405,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, name, back string
 		}
 	}
 	raw, _ := json.Marshal(l)
-	sealed, err := s.seal.seal(loginCookie, raw)
+	sealed, err := s.seal.Seal(loginCookie, raw)
 	to, err2 := s.authorizeURL(i, l)
 	if err != nil || err2 != nil {
 		s.signinPage(w, r, http.StatusServiceUnavailable, back, "Sign-in with that issuer is not available.")
@@ -426,7 +426,7 @@ func (s *Server) started(r *http.Request) (login, bool) {
 	if err != nil {
 		return login{}, false
 	}
-	raw, ok := s.seal.open(loginCookie, c.Value)
+	raw, ok := s.seal.Open(loginCookie, c.Value)
 	var l login
 	if !ok || json.Unmarshal(raw, &l) != nil || l.State == "" {
 		return login{}, false
