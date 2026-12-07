@@ -6,6 +6,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: on a phone, the compare modes on a bench's Changes page stay one row and scroll
+  sideways, as the tabs do, instead of wrapping onto two or three lines.
+- Fixed: rerunning a deploy that died halfway starts `superbench-web` again only if it was
+  running before; an enabled but stopped unit is left alone instead of failing the rerun.
+
 ## v0.0.12 — 2026-12-06
 
 - Changed: tag deploys are on. A `v*` tag now upgrades the bench host from the release's archive,
