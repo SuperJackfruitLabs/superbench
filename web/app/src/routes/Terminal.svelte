@@ -70,6 +70,28 @@
     return /^#[0-9a-f]{3,8}$/i.test(v) ? v : undefined;
   }
 
+  // WebGL draws every cell itself, truecolour included, with no inline style
+  // (the page's CSP refuses those). It is loaded before open, so xterm's DOM
+  // renderer (whose <style> elements the CSP refuses) is not made at all.
+  // Without WebGL2 the terminal is made again with the DOM renderer, its
+  // rules through the CSSOM (lib/xtermcss.ts), 24-bit colours then in the
+  // default colour; a lost context drops back to it the same way.
+  async function loadWebgl(t: Terminal) {
+    let gl: import('@xterm/addon-webgl').WebglAddon | undefined;
+    try {
+      const { WebglAddon } = await import('@xterm/addon-webgl');
+      gl = new WebglAddon();
+      gl.onContextLoss(() => gl?.dispose());
+      t.loadAddon(gl);
+    } catch {
+      try {
+        gl?.dispose();
+      } catch {
+        // never activated
+      }
+    }
+  }
+
   onMount(() => {
     let gone = false;
     let close = () => {};
@@ -77,14 +99,26 @@
     (async () => {
       const { Terminal } = await import('@xterm/xterm');
       if (gone || !box) return;
-      const mono = box ? getComputedStyle(box).getPropertyValue('--vk-font-mono').trim() : '';
-      term = new Terminal({
+      const el = box;
+      const mono = getComputedStyle(el).getPropertyValue('--vk-font-mono').trim();
+      const make = () => new Terminal({
         disableStdin: true, cols: 120, rows: 30, scrollback: 5000, fontSize: 13, fontFamily: mono || 'monospace',
         cursorBlink: false, cursorInactiveStyle: 'none',
         theme: { background: token('--vk-color-surface'), foreground: token('--vk-color-text'), selectionBackground: token('--vk-color-accent-wash') },
       });
-      unstyle = adoptXtermStyles(box);
-      term.open(box);
+      unstyle = adoptXtermStyles(el);
+      let t = make();
+      await loadWebgl(t);
+      if (gone) return t.dispose();
+      try {
+        t.open(el); // a WebGL addon that cannot start throws here
+      } catch {
+        t.dispose();
+        el.replaceChildren();
+        t = make();
+        t.open(el);
+      }
+      term = t;
       // xterm keeps a focusable text box for keys; here it takes none and says so.
       term.textarea?.setAttribute('readonly', '');
       term.textarea?.setAttribute('aria-label', 'Terminal output, read-only');

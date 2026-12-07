@@ -17,6 +17,7 @@ export class FakeTerminal {
     terms.push(this);
   }
   open(parent: HTMLElement) {
+    for (const a of this.addons) a.activate(this);
     this.element = document.createElement('div');
     this.element.className = 'xterm';
     const input = document.createElement('textarea');
@@ -34,6 +35,13 @@ export class FakeTerminal {
   }
   reset() {
     this.writes.push('RESET');
+  }
+  addons: { activate(t: unknown): void; dispose(): void }[] = [];
+  // As xterm does: an addon loaded before open is activated by open, and
+  // open throws when it cannot start.
+  loadAddon(addon: { activate(t: unknown): void; dispose(): void }) {
+    this.addons.push(addon);
+    if (this.element) addon.activate(this);
   }
   scrollToBottom() {
     this.scrolledToBottom++;

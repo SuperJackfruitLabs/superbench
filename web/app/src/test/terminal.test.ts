@@ -6,8 +6,10 @@ import App from '../App.svelte';
 import { now, ok, render, serve } from './fixtures';
 import { streamUrl, watchersLine } from '../lib/stream';
 import { terms } from './fakexterm';
+import { webgl } from './fakewebgl';
 
 vi.mock('@xterm/xterm', () => import('./fakexterm'));
+vi.mock('@xterm/addon-webgl', () => import('./fakewebgl'));
 
 // A stand-in for the browser's EventSource that a test drives by hand.
 class FakeSource extends EventTarget {
@@ -39,6 +41,8 @@ class FakeSource extends EventTarget {
 beforeEach(() => {
   FakeSource.all = [];
   terms.length = 0;
+  webgl.supported = false;
+  webgl.addons.length = 0;
 });
 
 let current: Record<string, unknown> = {};
@@ -58,11 +62,10 @@ function page(path = '/k/b1/terminal', extra: Record<string, unknown> = {}) {
 // The terminal is open and its stream connected.
 async function connected(path?: string, extra?: Record<string, unknown>) {
   const p = page(path, extra);
-  await vi.waitFor(() => expect(terms).toHaveLength(1));
   await vi.waitFor(() => expect(FakeSource.all).toHaveLength(1));
   const es = FakeSource.all[0]!;
   es.emit('open');
-  return { ...p, es, term: terms[0]! };
+  return { ...p, es, term: terms.at(-1)! };
 }
 
 // The Now panel's value for a term.
@@ -228,4 +231,31 @@ test('TestStreamURL', () => {
   expect(streamUrl('b 1', '')).toBe('/api/k/b%201/stream');
   expect(streamUrl('b1', 'east')).toBe('/api/h/east/k/b1/stream');
   expect(watchersLine({ count: 3, principals: [] })).toBe('3 watching');
+});
+
+// The terminal draws with WebGL where it can (truecolour needs no inline
+// styles there; the addon is loaded before open, so xterm never makes its DOM
+// renderer), and with the DOM renderer where it cannot: when WebGL2 is
+// missing (the terminal is made again without it), and when the context is lost.
+test('TestWebglWithDomFallback', async () => {
+  webgl.supported = true;
+  const { es, term } = await connected();
+  expect(terms).toHaveLength(1);
+  expect(term.addons).toHaveLength(1);
+  const addon = webgl.addons[0]!;
+  addon.loseContext();
+  expect(addon.disposed).toBe(true);
+  es.out('still here\r\n');
+  expect(new TextDecoder().decode(term.shown())).toBe('still here\r\n');
+});
+
+test('TestNoWebglUsesDom', async () => {
+  const { el, es, term } = await connected();
+  expect(terms).toHaveLength(2);
+  expect(terms[0]!.disposed).toBe(true);
+  expect(term.addons).toHaveLength(0);
+  expect(term.options.disableStdin).toBe(true);
+  expect(el.querySelectorAll('.xterm')).toHaveLength(1);
+  es.out('dom\r\n');
+  expect(new TextDecoder().decode(term.shown())).toBe('dom\r\n');
 });
