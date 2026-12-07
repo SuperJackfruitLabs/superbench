@@ -77,10 +77,13 @@ deploy() {
   log "commit: $(git -C "$work/src" log -1 --format='%h %s')"
   # The clone has the checkout's tags; the published ones too, when the remote answers.
   url=$(git -C "$CHECKOUT" remote get-url origin 2>/dev/null || true)
-  if [ -n "$url" ] && ! git -C "$work/src" fetch -q --tags "$url" 2>/dev/null; then
+  # A remote that does not answer within a minute is skipped, not waited on.
+  if [ -n "$url" ] && ! GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$work/src" fetch -q --tags "$url" 2>/dev/null; then
     log "commit: could not fetch tags from $url; using the checkout's"
   fi
-  tag=$(git -C "$work/src" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+  # The last release tag, vX.Y.Z exactly: not a pre-release (vX.Y.Z-rc1) or another v-name.
+  tag=$(git -C "$work/src" describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' \
+    --exclude 'v*[!0-9.]*' HEAD 2>/dev/null || true)
   version=${tag:-v0.0.0}-main.$short
 
   want=$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2 }' "$work/src/go.mod")
