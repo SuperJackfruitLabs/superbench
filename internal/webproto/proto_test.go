@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const pinnedRevision = "8988d3adab612afa6f3197ee54abf796d0e4ae6a"
+const pinnedRevision = "a8b6ed0af26c3d0ca5778373f3d89606f7af9c11"
 
 // skipped names every vector the web does not serve, with why. The test
 // fails if a vector of that kind is not listed, or a listed one is gone.

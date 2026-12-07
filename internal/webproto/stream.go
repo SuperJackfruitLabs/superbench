@@ -149,7 +149,7 @@ func ParseStreamReply(raw []byte, status int) (Stream, error) {
 		return Stream{}, violation(true, "schema")
 	}
 	p := w.Watchers.Principals
-	if w.Start > w.Cursor || w.Watchers.Count < len(p) {
+	if w.Cursor-w.Start != int64(len(data)) || w.Watchers.Count < len(p) {
 		return Stream{}, violation(true, "schema")
 	}
 	for i, name := range p {

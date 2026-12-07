@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_REVISION = "8988d3adab612afa6f3197ee54abf796d0e4ae6a"
+DEFAULT_REVISION = "a8b6ed0af26c3d0ca5778373f3d89606f7af9c11"
 treaty = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT.parent / "treaty"
 requested = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_REVISION
 revision = subprocess.check_output(
