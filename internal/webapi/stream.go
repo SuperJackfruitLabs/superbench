@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webread"
@@ -23,6 +24,12 @@ const MaxStreams = 8
 // watcher of the bench for termmirror.WebWatchTTL. Every reply is encoded
 // by webproto.EncodeStream or EncodeStreamRefusal and counted in the
 // session's bytes out.
+//
+// Time budget: the socket server's 10 s ReadTimeout cancels r.Context()
+// about 10 s after the request started (the relay channel's 10 s likewise);
+// a hold of at most 8 s leaves about 2 s for the checks and encoding. A
+// call that overruns fails safe: Read returns the context's error and the
+// reply is 503 unavailable.
 func (h *Handler) stream(w http.ResponseWriter, r *http.Request, via string, admit func(*http.Request) error) {
 	raw, ok := body(r)
 	if !ok {
@@ -76,9 +83,12 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, via string, adm
 		sent = h.refuseStream(w, webread.Code(err))
 		return
 	}
-	count, principals := h.mirror.Watchers(req.BenchID)
-	if len(principals) > webproto.MaxStreamPrincipals {
-		principals = principals[:webproto.MaxStreamPrincipals]
+	count, all := h.mirror.Watchers(req.BenchID)
+	principals := make([]string, 0, len(all))
+	for _, p := range all { // one the contract cannot list is counted only
+		if n := utf8.RuneCountInString(p); n >= 1 && n <= webproto.MaxPrincipalRunes && len(principals) < webproto.MaxStreamPrincipals {
+			principals = append(principals, p)
+		}
 	}
 	reply := webproto.Stream{Cursor: c.Cursor, Start: c.Cursor - int64(len(c.Data)), Gap: c.Gap, Data: c.Data, Live: h.mirror.Live(req.BenchID), Count: count, Principals: principals}
 	if sent, err = webproto.EncodeStream(reply); err != nil {

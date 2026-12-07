@@ -168,18 +168,21 @@ func TestStreamRefusedWithoutGrant(t *testing.T) {
 		t.Fatal("dead session", status, string(raw))
 	}
 
+	// No priming call: cursor 0 on the empty ring holds, and the watcher
+	// appears only once the first grant check passed, just before the hold.
 	carol := f.carol(t)
-	_, _, first := f.streamCall(t, carol.Session, streamBody("card", f.benchID, 0, 0))
 	done := make(chan int)
 	go func() {
-		status, _ := f.post(carol.Session, streamBody("card", f.benchID, first.Cursor, 8000))
+		status, _ := f.post(carol.Session, streamBody("card", f.benchID, 0, 8000))
 		done <- status
 	}()
-	for len(f.h.streams) == 0 {
-		time.Sleep(5 * time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for n, _ := f.h.mirror.Watchers(f.benchID); n != 1; n, _ = f.h.mirror.Watchers(f.benchID) {
+		if time.Now().After(deadline) {
+			t.Fatal("the held call never passed its first grant check")
+		}
+		time.Sleep(time.Millisecond)
 	}
-	// Past the first grant check, into the hold.
-	time.Sleep(100 * time.Millisecond)
 	f.skew.Store(int64(16 * time.Minute)) // the issuer grant runs out
 	_, _ = f.h.mirror.Writer(f.benchID).Write([]byte("secret"))
 	if status := <-done; status != 404 {
@@ -232,5 +235,12 @@ func TestStreamTouchesWatcher(t *testing.T) {
 	}
 	if n, p := f.h.mirror.Watchers(f.benchID); n != 1 || p[0] != "acme:carol" {
 		t.Fatal("hub watchers", n, p)
+	}
+	// A watcher whose principal the contract cannot list is counted, not
+	// listed; the bench's replies still encode.
+	f.h.mirror.Touch(f.benchID, strings.Repeat("p", webproto.MaxPrincipalRunes+1))
+	status, raw, got = f.streamCall(t, s.Session, streamBody("card", f.benchID, got.Cursor, 0))
+	if status != 200 || got.Count != 2 || len(got.Principals) != 1 || got.Principals[0] != "acme:carol" {
+		t.Fatal("long principal", status, string(raw))
 	}
 }

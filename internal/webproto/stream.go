@@ -20,6 +20,8 @@ const (
 	MaxStreamData = 256 << 10
 	// MaxStreamPrincipals is how many watcher principals a reply lists.
 	MaxStreamPrincipals = 64
+	// MaxPrincipalRunes is the longest principal a reply lists.
+	MaxPrincipalRunes = 128
 	// CodeBusy refuses a stream request while MaxStreams are in flight.
 	CodeBusy = "busy"
 	// StreamRefusedMessage is the one message every stream refusal carries.
@@ -151,7 +153,7 @@ func ParseStreamReply(raw []byte, status int) (Stream, error) {
 		return Stream{}, violation(true, "schema")
 	}
 	for i, name := range p {
-		if n := utf8.RuneCountInString(name); n < 1 || n > 128 || slices.Contains(p[:i], name) {
+		if n := utf8.RuneCountInString(name); n < 1 || n > MaxPrincipalRunes || slices.Contains(p[:i], name) {
 			return Stream{}, violation(true, "schema")
 		}
 	}
