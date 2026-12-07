@@ -29,7 +29,8 @@ const (
 	// retryAfter is the pause after a call the host could not answer.
 	retryAfter = time.Second
 	// staleAfter is how old a viewer's last successful own call may get
-	// before its stream fails closed (unavailable).
+	// before its stream fails closed (closed with no end; the reconnect is
+	// checked at join).
 	staleAfter = checkEvery + 2*time.Second
 	// keepAlive is how often an idle stream gets a comment line, so proxies
 	// and tunnels do not close it.

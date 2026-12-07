@@ -380,8 +380,9 @@ func TestWorkspaceStreamsPerHost(t *testing.T) {
 
 // Fail closed: a viewer whose own calls keep failing other than by a
 // refusal (a workspace host the front can no longer reach for that viewer)
-// stops receiving and ends unavailable once its last good check is 12 s
-// old, while the other viewer keeps streaming.
+// stops receiving and is closed with no end once its last good check is
+// 12 s old (the browser connects again and is checked then), while the
+// other viewer keeps streaming.
 func TestFailedChecksFailClosed(t *testing.T) {
 	r := newRig(t)
 	a := r.open(t, "s1", "a") // the poller's session
@@ -396,7 +397,7 @@ func TestFailedChecksFailClosed(t *testing.T) {
 		r.clk.advance(step)
 		eventually(t, fmt.Sprint("check ", i+2), func() bool { return r.h.checks("s2") == i+2 })
 	}
-	b.ended("unavailable") // at 12 s
+	b.quiet() // at 12 s
 	r.opened(t, 1)
 	r.h.write(benchA, []byte("after"))
 	if got := a.read(5); string(got) != "after" {
@@ -490,7 +491,10 @@ func TestInconsistentReplyUnavailable(t *testing.T) {
 // Review Focus: a viewer past its last good check gets nothing, checked
 // where bytes are delivered, however long its check takes. Here s2's check
 // hangs (as a workspace reopen can stall) across 12 s of the clock; output
-// written then reaches s1 only, and s2 ends unavailable with no out.
+// written then reaches s1 only, and s2's stream closes with no out and no
+// end, so the browser connects again. That reconnect is checked with s2's
+// own call at join: still failing, it closes again with nothing; answered,
+// it streams.
 func TestStaleViewerGetsNoBytes(t *testing.T) {
 	r := newRig(t)
 	a := r.open(t, "s1", "a") // the poller's session
@@ -516,10 +520,23 @@ func TestStaleViewerGetsNoBytes(t *testing.T) {
 	if got := a.read(4); string(got) != "late" {
 		t.Fatalf("got %q", got)
 	}
-	for e := b.next(); e.name != "end"; e = b.next() {
-		if e.name == "out" {
-			t.Fatalf("a stale viewer got out %q", e.data)
-		}
+	b.quiet()
+	r.opened(t, 1)
+
+	r.h.set(func(h *host) {
+		delete(h.hang, "s2")
+		h.fail["s2"] = errors.New("door: the host could not be read")
+	})
+	checked := r.h.checks("s2")
+	r.open(t, "s2", "a").quiet()
+	if r.h.checks("s2") != checked+1 {
+		t.Fatal("the reconnect was not checked at join")
 	}
 	r.opened(t, 1)
+	r.h.set(func(h *host) { delete(h.fail, "s2") })
+	again := r.open(t, "s2", "a")
+	if got := again.read(9); string(got) != "earlylate" {
+		t.Fatalf("got %q", got)
+	}
+	r.opened(t, 2)
 }

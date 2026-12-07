@@ -66,7 +66,7 @@ Everyone who can see the bench also sees who is watching: web viewers who stream
 | Longest hold of one stream call | 8 seconds (`wait_ms`) |
 | Live benches the web front streams per host | 8 |
 | Watcher sessions per bench | 8; `bench attach` sessions count against it |
-| Re-check of each viewer's own access | every 10 seconds; a viewer whose last good check is older than 12 seconds gets nothing more |
+| Re-check of each viewer's own access | every 10 seconds; a viewer whose last good check is older than 12 seconds gets nothing more, and its stream closes so the browser reconnects and is checked again |
 | Keep-alive to the browser | every 20 seconds |
 
 The web front runs one poller for each watched bench and fans its output out to the viewers. A

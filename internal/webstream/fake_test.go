@@ -390,6 +390,25 @@ func (v *viewer) ended(reason string) {
 	}
 }
 
+// quiet checks the viewer's stream closes with no end event and no output:
+// the browser then connects again by itself.
+func (v *viewer) quiet() {
+	v.t.Helper()
+	for {
+		select {
+		case e, ok := <-v.events:
+			if !ok {
+				return
+			}
+			if e.name == "end" || e.name == "out" {
+				v.t.Fatalf("event %s %s before a quiet close", e.name, e.data)
+			}
+		case <-time.After(5 * time.Second):
+			v.t.Fatal("stream not closed")
+		}
+	}
+}
+
 // read collects out bytes until it has n, skipping state events.
 func (v *viewer) read(n int) []byte {
 	v.t.Helper()

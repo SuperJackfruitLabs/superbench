@@ -243,8 +243,9 @@ and a "Watch from your machine" card gives the `bench attach <key>` command to c
 
 The page streams through `POST /v2/web/stream` on the host ([`benchd`](/reference/benchd/#the-stream-route)),
 which a front reaches over the relay unchanged. One poller serves all viewers of a bench, a front
-streams at most 8 live benches per host, each viewer's own access is re-checked every 10 s (nothing
-more is sent once the last good check is older than 12 s) and the page is kept alive every 20 s.
+streams at most 8 live benches per host, each viewer's own access is re-checked every 10 s (once the last good check is older than 12 s,
+nothing more is sent and the stream closes with no message; the browser connects again 3 s later
+and that connect is checked anew) and the page is kept alive every 20 s.
 The stream ends with a message when the viewer's access ends, the bench is gone, the viewer is signed
 out, the host has too many live terminals, or the host has no stream route ("The live terminal is
 not available on this host yet. Saved output is under Logs."). The Now panel's last write and live

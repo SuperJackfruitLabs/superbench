@@ -81,8 +81,9 @@ func (s *Streams) run(p *poller) {
 // failure is tried again after retryAfter. The age that matters is
 // v.lastOK's on the clock, call time included, and it is checked where
 // bytes are queued (deliverLocked): once it reaches staleAfter v gets
-// nothing more and ends unavailable, however long a check takes. The
-// checker also ends v so when it finds that age after a failed call.
+// nothing more and is closed with no end, however long a check takes; the
+// browser connects again and join checks that connect with v's own call.
+// The checker also closes v so when it finds that age after a failed call.
 func (s *Streams) checker(ctx context.Context, p *poller, v *viewer) {
 	wait := checkEvery
 	for {
@@ -105,7 +106,7 @@ func (s *Streams) checker(ctx context.Context, p *poller, v *viewer) {
 		case viewerOnly(reason):
 			s.endLocked(p, v, reason)
 		case age >= staleAfter:
-			s.endLocked(p, v, EndUnavailable)
+			s.endLocked(p, v, "")
 		default:
 			wait = min(retryAfter, staleAfter-age)
 		}

@@ -101,11 +101,11 @@ func newViewer(who webserver.Viewer, out *stream) *viewer {
 // events of at most maxOut. Bytes v already has are skipped; bytes it never
 // had are a gap. A reply behind v means the host started its offsets again.
 // It reports false, queuing nothing, when v's last good own call is
-// staleAfter old at now (v ends unavailable), and when v's queue is full
-// (v is dropped).
+// staleAfter old at now (v is closed with no end, so the browser connects
+// again and join checks it), and when v's queue is full (v is dropped).
 func (v *viewer) deliverLocked(now time.Time, asked int64, got webproto.Stream) bool {
 	if now.Sub(v.lastOK) >= staleAfter {
-		v.end(EndUnavailable)
+		v.end("")
 		return false
 	}
 	restarted := got.Cursor < v.cursor
