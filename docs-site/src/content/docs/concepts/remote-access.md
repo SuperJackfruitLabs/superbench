@@ -122,6 +122,12 @@ the kernel, so a write fails whatever the command is. It also has no network, so
 service on the host to write for it. It is for a person or a tool that needs to see
 what an agent is doing, not for changing it.
 
+A watcher also sees the bench's [live terminal](/concepts/live-terminal/): in SuperBench web, or
+from its own machine with [`bench attach`](/reference/bench/#bench-attach). That is the output of
+the writer's sessions and of supervised runs, copied read-only. A watcher's keyboard has no path to
+the bench. An attach session is audited like the others, with the kind `attach`, and counts against
+the 8 watcher sessions a bench takes.
+
 ### Turning it on
 
 Watchers are off by default. Set `remote_watchers` to `true` in `/etc/superbench/activation.json`;

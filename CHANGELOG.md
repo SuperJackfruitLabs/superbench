@@ -6,6 +6,23 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Added: a live terminal and a live Now panel in SuperBench web. A bench's Terminal tab shows the
+  output of its writer's SSH sessions and of supervised runs, read-only, as it happens, with a
+  header line for each exec, a line for each lease change, "Pause scrolling" and a line saying who
+  watches ("2 watching: a, b"). `benchd` keeps the newest 256 KiB for each bench and copies nothing
+  while nobody watches; runs started on the host by hand with the `bench` CLI and SFTP are not
+  mirrored. The Now panel's `last_write` and `terminal_live` are now measured. A host without the
+  new `POST /v2/web/stream` route shows "The live terminal is not available on this host yet. Saved
+  output is under Logs."
+- Added: `bench attach <key>` watches a bench's live terminal from your own machine. It gets a
+  watcher certificate, then runs the stock `ssh` with only the host's pinned key and only the
+  watcher's identity, on the subsystem `superbench-attach`. It is watch-only: the host discards
+  what is typed. Leave with Ctrl-C. Attach sessions are audited as kind `attach` and count
+  against a bench's 8 watcher sessions.
+- Changed: anyone who can watch a bench, with remote watchers on and a grant for it, now also sees
+  its live terminal output. There is no separate switch, and who is watching is shown to everyone
+  who can see the bench.
+
 - Fixed: on a phone, the compare modes on a bench's Changes page stay one row and scroll
   sideways, as the tabs do, instead of wrapping onto two or three lines.
 - Fixed: rerunning a deploy that died halfway starts `superbench-web` again only if it was

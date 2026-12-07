@@ -34,7 +34,7 @@ host anyone relies on. Passing single-host drills are not evidence that a whole 
 | --- | --- | --- |
 | 0 | Host disk alert, a reviewed cleanup dry-run, branch and checkpoint rules for code stages | Partial. A host collector and capacity warning were checked; notification delivery and recovery, real handoff enforcement and an operator-reviewed cleanup remain unverified. |
 | 1 | Standalone CLI and host service; durable state and leases; checkpoints and recovery; quotas, shared mirrors and stores; verified archive and reap | In progress. Most of the single-host core is built and tested (below). The acceptance still to prove is listed under [Phase 1 acceptance still to prove](#phase-1-acceptance-still-to-prove). |
-| 2 | Suite adapters, a card panel, locality scoring, witness events; a read-only web view, terminal attach and MCP | Not built. Contracts come before consumers, and visual mockups before UI. Static mockups exist; no viewer ships. |
+| 2 | Suite adapters, a card panel, locality scoring, witness events; a read-only web view, terminal attach and MCP | Partial. A read-only web view with a [live terminal](/concepts/live-terminal/) and `bench attach` are built; suite adapters, the card panel, locality scoring, witness events and MCP are not. Contracts come before consumers. |
 | 3 | Remote editor launch or browser IDE; a second-host recovery drill; per-bench isolation (none yet); Salaam layout and execution-host integration | Not built. |
 
 ## Works in v0.0.2, with tests or recorded drills
@@ -96,7 +96,7 @@ single-host drills alone is not evidence that they are done.
 
 - A supported installation: packages, builds for other platforms, an upgrade promise or support.
 - Automatic lease expiry. By design, time alone never ends a lease.
-- Remote authentication, a web interface and suite integrations.
+- Suite integrations.
 - No payload isolation under a separate user yet, enforced end to end.
 - More than one host working together.
 - Collection of shared caches, mirrors and request receipts.

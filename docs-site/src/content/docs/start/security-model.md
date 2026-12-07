@@ -83,6 +83,14 @@ sudo, and a sudo caller cannot select another policy. See
   32 public slots and lock other public users out until the certificate expires; the fleet is
   unaffected. Run it behind your own firewall. See
   [Remote access](/concepts/remote-access/#public-listener).
+- **Anyone who can watch a bench sees its live terminal.** With remote watchers on and a grant for
+  a bench, a person sees what the bench's writer prints, in SuperBench web or through
+  `bench attach`. There is no separate switch for it, so output a writer would not want shown
+  should not be printed on a bench that has watchers. The names of who is watching are shown to
+  everyone who can see the bench.
+- **The live terminal has no input path.** The mirror is copied out; nothing a watcher types goes in.
+  The host discards what `bench attach` sends and refuses a terminal. `bench attach` pins the host
+  key it was given and offers only the watcher's identity.
 - **Remote sessions are not isolation of untrusted code.** A session sees only its bench, but a
   supervised run on the same host can still reach a live session through `/proc` and ptrace, and
   same-user abstract sockets and loopback are shared with writer sessions. A watcher's session has

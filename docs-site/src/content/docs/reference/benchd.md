@@ -36,6 +36,19 @@ must be private (0700), owned by the daemon and outside bench data.
 
 `benchd version` prints the build's version.
 
+## The stream route
+
+`POST /v2/web/stream` is the live terminal's route: a long poll by cursor over a bench's
+[terminal mirror](/concepts/live-terminal/), contract `superbench.web-stream.v1`. It travels the
+Unix socket (standalone) and the workspace relay unchanged, and like every `/v2/web/*` route it is
+answered only when `web` or `web_relay` is on.
+
+- `wait_ms` is 0 to 8000. A reply carries at most 256 KiB of output.
+- At most 8 stream calls are held at once on one `benchd`; the ninth is refused `busy` (HTTP 503).
+  A call that does not wait never counts.
+- The viewer's grants are checked on every call, and again when a held call ends.
+- A reply lists who watches: web viewers who streamed within 15 s, and attach sessions.
+
 ## Running alongside the CLI
 
 Keep host configuration consistent with the state, data and cgroup paths the daemon uses. Do not

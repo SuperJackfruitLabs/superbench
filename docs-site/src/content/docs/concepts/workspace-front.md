@@ -40,6 +40,13 @@ browser ──https──► tunnel or proxy ──► bench-web (workspace mode
 - **Hosts are pinned.** The front knows each host's door key in advance and refuses any other key,
   before it sends a request or a token.
 
+- **It streams the live terminal, and nothing more.** The Terminal tab asks each host for the bench's
+  [mirrored output](/concepts/live-terminal/) under the viewer's own session. The front runs one
+  poller for each watched bench and fans it out to the viewers, for at most 8 live benches per host.
+  It re-checks each viewer's own access every 10 s and sends nothing more to a viewer whose last good
+  check is older than 12 s. The stream travels the relay unchanged. A host without the stream route
+  shows "The live terminal is not available on this host yet. Saved output is under Logs."
+
 The host-side rules (the relay entry, its limits, revocation and audit) are under
 [Workspace fronts in Remote access](/concepts/remote-access/#workspace-fronts).
 

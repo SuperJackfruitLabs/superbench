@@ -234,6 +234,22 @@ The list and `/k/<key>` read every host for the viewer. A viewer's concurrent li
 share one such read, and the front runs at most 8 at once across all viewers; the others wait their
 turn, so no viewer can fill the hosts' doors for the rest.
 
+### The Terminal tab
+
+`/terminal` on a bench page is the bench's [live terminal](/concepts/live-terminal/): the
+writer's output in a read-only terminal (drawn with WebGL, with a DOM fallback; truecolour needs
+WebGL). "Pause scrolling" holds the view. A line under it names who watches ("N watching: a, b"),
+and a "Watch from your machine" card gives the `bench attach <key>` command to copy.
+
+The page streams through `POST /v2/web/stream` on the host ([`benchd`](/reference/benchd/#the-stream-route)),
+which a front reaches over the relay unchanged. One poller serves all viewers of a bench, a front
+streams at most 8 live benches per host, each viewer's own access is re-checked every 10 s (nothing
+more is sent once the last good check is older than 12 s) and the page is kept alive every 20 s.
+The stream ends with a message when the viewer's access ends, the bench is gone, the viewer is signed
+out, the host has too many live terminals, or the host has no stream route ("The live terminal is
+not available on this host yet. Saved output is under Logs."). The Now panel's last write and live
+marker come from the same measurement.
+
 ### Unreachable hosts
 
 A host whose door cannot be reached, whose key does not match its pin, or that refuses the viewer's

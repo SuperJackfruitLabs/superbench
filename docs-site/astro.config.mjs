@@ -75,6 +75,7 @@ export default defineConfig({
             { label: 'Payload identity and the fixed helpers', slug: 'concepts/payload-identity' },
             { label: 'Remote access', slug: 'concepts/remote-access' },
             { label: 'Run a workspace front', slug: 'concepts/workspace-front' },
+            { label: 'The live terminal', slug: 'concepts/live-terminal' },
             { label: 'Fresh allocations and recovery', slug: 'concepts/fresh-allocations' },
           ],
         },
