@@ -79,7 +79,7 @@ type Handler struct {
 	tls      bool
 	public   string
 	mirror   *termmirror.Hub
-	streams  chan struct{} // one slot per stream request in flight
+	streams  chan struct{} // one slot per held stream request (wait_ms over 0)
 
 	mu     sync.Mutex
 	state  *remotestate.Manager

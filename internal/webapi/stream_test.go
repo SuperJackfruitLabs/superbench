@@ -114,8 +114,9 @@ func TestStreamWaitCapped(t *testing.T) {
 	}
 }
 
-// Eight held streams fill benchd; the ninth is refused busy at once, and a
-// slot frees when a held stream returns.
+// Eight held streams fill benchd; the ninth is refused busy at once, a
+// zero-wait call is still served, and a slot frees when a held stream
+// returns.
 func TestNinthStreamBusy(t *testing.T) {
 	f := newFixture(t)
 	s := f.carol(t)
@@ -139,6 +140,9 @@ func TestNinthStreamBusy(t *testing.T) {
 	status, raw, _ := f.streamCall(t, s.Session, streamBody("card", f.benchID, first.Cursor, 8000))
 	if status != 503 || !strings.Contains(string(raw), `"busy"`) || time.Since(start) > time.Second {
 		t.Fatal("ninth", status, string(raw))
+	}
+	if status, raw, _ := f.streamCall(t, s.Session, streamBody("card", f.benchID, first.Cursor, 0)); status != 200 {
+		t.Fatal("a zero-wait call while eight are held", status, string(raw))
 	}
 	_, _ = f.h.mirror.Writer(f.benchID).Write([]byte("x"))
 	wg.Wait()

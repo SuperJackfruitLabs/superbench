@@ -11,8 +11,8 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/websession"
 )
 
-// MaxStreams is how many stream requests benchd holds at once; one more is
-// refused busy.
+// MaxStreams is how many stream requests benchd holds at once (those with a
+// wait_ms over 0); one more is refused busy. A zero-wait call never is.
 const MaxStreams = 8
 
 // stream answers one long-poll over the terminal mirror of the bench the
@@ -53,12 +53,14 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, via string, adm
 		sent = h.refuseStream(w, webproto.CodeUnavailable)
 		return
 	}
-	select {
-	case h.streams <- struct{}{}:
-		defer func() { <-h.streams }()
-	default:
-		sent = h.refuseStream(w, webproto.CodeBusy)
-		return
+	if req.WaitMS > 0 {
+		select {
+		case h.streams <- struct{}{}:
+			defer func() { <-h.streams }()
+		default:
+			sent = h.refuseStream(w, webproto.CodeBusy)
+			return
+		}
 	}
 	visible := func() error {
 		grants := h.grants(m, s)
