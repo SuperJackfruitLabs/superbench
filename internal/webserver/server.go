@@ -17,6 +17,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/activation"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webreach"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webseal"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webui"
 )
 
@@ -55,7 +56,7 @@ type Server struct {
 	public  string         // web_public_url: the origin when set
 	proxy   bool           // behind a loopback proxy: the viewer is its X-Forwarded-For
 	keys    bool           // listed keys are on: the sign-in page says how
-	seal    sealer         // __Host-sb_login's in-memory key
+	seal    webseal.Sealer // __Host-sb_login's in-memory key
 	tokens  *http.Client   // issuers' token endpoints
 	signins *signins
 }
@@ -82,7 +83,7 @@ func New(c Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	seal, err := newSealer()
+	seal, err := webseal.New()
 	if err != nil {
 		ln.Close()
 		return nil, err

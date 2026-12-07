@@ -166,7 +166,8 @@ func TestArchitecture(t *testing.T) {
 				"cmd/bench-sftp":                   {"internal/remotesftp"},
 				"cmd/bench-web":                    {"internal/activation", "internal/webfront", "internal/webserver"},
 				"internal/webfront":                {"internal/activation", "internal/webdoor", "internal/webproto", "internal/webserver"}, // A workspace front: config, host sessions, routing.
-				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webui"},
+				"internal/webserver":               {"internal/activation", "internal/webproto", "internal/webreach", "internal/webseal", "internal/webui"},
+				"internal/webseal":                 {},                       // Seals cookie values under an in-memory key.
 				"internal/webserverit":             {},                       // Test-only: webserver black-box tests.
 				"internal/webreach":                {},                       // bench-web's public reach: ACME (x/crypto/acme below) and the proxy's forwarded address.
 				"internal/webui":                   {},                       // The built page app, embedded, and the frame of bench-web's own pages.

@@ -1,4 +1,6 @@
-package webserver
+// Package webseal seals short values (cookie contents) under a key that
+// lives only in memory.
+package webseal
 
 import (
 	"crypto/aes"
@@ -7,32 +9,33 @@ import (
 	"encoding/base64"
 )
 
-// maxSealed bounds a sealed value read back from a cookie.
-const maxSealed = 4096
+// MaxSealed bounds a sealed value read back from a cookie.
+const MaxSealed = 4096
 
-// sealer seals cookie values with AES-256-GCM under a key made at start and
+// Sealer seals cookie values with AES-256-GCM under a key made at start and
 // kept only in memory: a restart makes every sealed value unreadable.
-type sealer struct{ aead cipher.AEAD }
+type Sealer struct{ aead cipher.AEAD }
 
-func newSealer() (sealer, error) {
+// New makes a Sealer under a fresh random key.
+func New() (Sealer, error) {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
-		return sealer{}, err
+		return Sealer{}, err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return sealer{}, err
+		return Sealer{}, err
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return sealer{}, err
+		return Sealer{}, err
 	}
-	return sealer{aead: aead}, nil
+	return Sealer{aead: aead}, nil
 }
 
-// seal encrypts plain for purpose (bound as additional data, so a value
+// Seal encrypts plain for purpose (bound as additional data, so a value
 // sealed for one cookie never opens as another) as base64url text.
-func (s sealer) seal(purpose string, plain []byte) (string, error) {
+func (s Sealer) Seal(purpose string, plain []byte) (string, error) {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
@@ -40,10 +43,10 @@ func (s sealer) seal(purpose string, plain []byte) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(s.aead.Seal(nonce, nonce, plain, []byte(purpose))), nil
 }
 
-// open is seal's inverse; ok is false for anything seal did not make for
+// Open is Seal's inverse; ok is false for anything Seal did not make for
 // purpose with this key.
-func (s sealer) open(purpose, text string) ([]byte, bool) {
-	if len(text) > maxSealed {
+func (s Sealer) Open(purpose, text string) ([]byte, bool) {
+	if len(text) > MaxSealed {
 		return nil, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(text)
