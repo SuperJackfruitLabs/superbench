@@ -259,3 +259,19 @@ test('TestNoWebglUsesDom', async () => {
   es.out('dom\r\n');
   expect(new TextDecoder().decode(term.shown())).toBe('dom\r\n');
 });
+
+// An OSC 8 link in the output opens only http(s), in a new window with no
+// opener; a javascript: or data: link does nothing. Both renderers.
+test.each([true, false])('TestLinksOpenOnlyHttp webgl=%s', async (gl) => {
+  webgl.supported = gl;
+  const { term } = await connected();
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+  const handler = term.options.linkHandler as { activate(e: MouseEvent, uri: string): void };
+  for (const uri of ['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'file:///etc/passwd', 'vbscript:x']) {
+    handler.activate(new MouseEvent('click'), uri);
+  }
+  expect(open).not.toHaveBeenCalled();
+  handler.activate(new MouseEvent('click'), 'https://example.test/a');
+  expect(open).toHaveBeenCalledWith('https://example.test/a', '_blank', 'noopener,noreferrer');
+  open.mockRestore();
+});
