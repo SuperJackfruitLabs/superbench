@@ -199,6 +199,30 @@ func TestNothingCopiedWhileUnwatched(t *testing.T) {
 	}
 }
 
+func TestUnwatchedLeaseKeepsNothing(t *testing.T) {
+	h := New(time.Now)
+	old := h.Writer("b1")
+	holders := [2]string{"alice", "bob"}
+	i := 0
+	allocs := testing.AllocsPerRun(1000, func() {
+		i++
+		h.Lease("b1", holders[i%2])
+	})
+	if allocs != 0 {
+		t.Fatalf("%v allocations per unwatched lease change", allocs)
+	}
+	if b := h.lookup("b1"); b.ring.buf != nil {
+		t.Fatal("an unwatched lease allocated the ring")
+	}
+	// The holder still changed: the old holder's writer stays muted.
+	h.Touch("b1", "web")
+	write(t, old, "late")
+	write(t, h.Writer("b1"), "new")
+	if c := readAll(t, h, "b1", 0); string(c.Data) != "new" || !c.Gap {
+		t.Fatalf("ring %+v", c)
+	}
+}
+
 func TestTouchMakesAWatcherFor15s(t *testing.T) {
 	clk := newClock()
 	h := New(clk.now)

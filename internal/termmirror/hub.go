@@ -163,18 +163,22 @@ func (h *Hub) Header(benchID, name string) {
 // Lease records the bench's lease holder. When the holder changes, it marks
 // the ring with "── lease: <holder> ──" and drops any later bytes from
 // writers made before this call, so the old holder's late output never shows
-// after the mark. The same holder again (a renewal) changes nothing.
+// after the mark. The same holder again (a renewal) changes nothing. Like a
+// header, the mark is not kept while the bench is unwatched.
 func (h *Hub) Lease(benchID, holder string) {
 	b := h.bench(benchID)
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if holder == b.holder {
-		b.mu.Unlock()
 		return
 	}
 	b.holder = holder
 	b.gen++
+	if !b.watched() {
+		b.lost.Store(true)
+		return
+	}
 	b.appendLocked(marker("lease: " + holder))
-	b.mu.Unlock()
 }
 
 // marker frames a name as one terminal line; control bytes in the name
