@@ -45,8 +45,9 @@ const (
 )
 
 // ErrHostRefused is a host that refused to open, renew or end a session
-// (its refusal code follows).
-var ErrHostRefused = errors.New("webfront: host refused the session")
+// (its refusal code follows). It is a webserver.ErrRefused: the viewer's
+// stream from that host ends until the viewer signs in again.
+var ErrHostRefused = fmt.Errorf("webfront: %w", webserver.ErrRefused)
 
 // Door reaches the hosts: webdoor's Pool in a running front.
 type Door interface {

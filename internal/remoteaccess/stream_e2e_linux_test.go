@@ -21,8 +21,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webstream"
 )
 
-// relayer is a workspace front's transport: each call on its own channel.
-// It signs no one in.
+// relayer is a workspace front's transport, one channel per call; no sign-in.
 type relayer struct {
 	webserver.Relayer
 	c *ssh.Client
@@ -44,8 +43,9 @@ func (v signedIn) Resolve(context.Context, webserver.Viewer, string) (string, in
 }
 
 // A writer session prints a counter through the real door; a viewer of
-// bench-web's stream handler sees it within 2 s, over benchd's socket
-// (standalone) and over a relay connection (a workspace front).
+// bench-web's stream handler sees it live (from a second out event, which
+// only the poller's long-poll sends) within 2 s, over benchd's socket
+// (standalone) and over a relay connection (a stub front: one channel per call).
 func TestStreamEndToEnd(t *testing.T) {
 	requireSSH(t)
 	a, front := newAcme(t), newClient(t)
@@ -89,14 +89,14 @@ func TestStreamEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(name, err)
 		}
-		var out []byte
-		for lines := bufio.NewScanner(resp.Body); !tick.Match(out) && lines.Scan(); {
-			if raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(lines.Text(), "data: ")); err == nil {
-				out = append(out, raw...)
+		n, last := 0, []byte(nil) // out events so far; the latest's bytes
+		for lines := bufio.NewScanner(resp.Body); (n < 2 || !tick.Match(last)) && lines.Scan(); {
+			if raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(lines.Text(), "data: ")); err == nil && len(raw) > 0 {
+				n, last = n+1, raw
 			}
 		}
-		if !tick.Match(out) {
-			t.Fatalf("%s: no counter within 2 s: %q", name, out)
+		if n < 2 || !tick.Match(last) { // the connect call makes one; the long-poll the rest
+			t.Fatalf("%s: no live counter within 2 s (%d out events): %q", name, n, last)
 		}
 		streams.Close()
 		resp.Body.Close()

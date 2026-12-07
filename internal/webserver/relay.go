@@ -36,6 +36,9 @@ var ErrSignInAgain = errors.New("web relay: sign in again")
 // others are shown (Benches' reply lists those hosts unreachable).
 var ErrSomeSignInAgain = fmt.Errorf("%w: some hosts", ErrSignInAgain)
 
+// ErrRefused: a host refused the viewer's session until its next sign-in.
+var ErrRefused = errors.New("web relay: the host refused the session")
+
 // Front is workspace mode's view across hosts (webfront's Sessions): the
 // host names of its config, and the reads that span them. Its errors are
 // ErrSignInAgain or ErrSomeSignInAgain (or the request's end); a host it

@@ -26,8 +26,14 @@ const (
 	maxPerHost = 8
 	// checkEvery is how often each viewer's own session is checked.
 	checkEvery = 10 * time.Second
-	// retryAfter is the poller's pause after a host it could not read.
+	// retryAfter is the pause after a call the host could not answer.
 	retryAfter = time.Second
+	// staleAfter is how old a viewer's last successful own call may get
+	// before its stream fails closed (unavailable).
+	staleAfter = checkEvery + 2*time.Second
+	// keepAlive is how often an idle stream gets a comment line, so proxies
+	// and tunnels do not close it.
+	keepAlive = 20 * time.Second
 	// catchUps bounds the extra own calls a joining viewer makes while the
 	// poller is ahead of it.
 	catchUps = 2
@@ -149,7 +155,7 @@ func (s *Streams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.leave(p, v)
 	go s.checker(ctx, p, v)
-	v.pump(ctx)
+	v.pump(ctx, s.after)
 }
 
 // join makes v's own call at connect, from offset 0 so it gets the ring's

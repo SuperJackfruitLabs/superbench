@@ -25,7 +25,9 @@ type host struct {
 	mu       sync.Mutex
 	data     map[string][]byte
 	refuse   map[string]string // session → refusal code for every call
+	fail     map[string]error  // session → the relay's error for every call
 	bare404  bool              // a host without the route
+	skew     int64             // added to each reply's cursor, not its data
 	watchers int
 	gen      chan struct{} // closed and replaced on every change
 	held     map[string]int
@@ -41,7 +43,7 @@ type call struct {
 }
 
 func newHost() *host {
-	return &host{data: map[string][]byte{}, refuse: map[string]string{}, gen: make(chan struct{}), held: map[string]int{}, maxHeld: map[string]int{}, watchers: 1}
+	return &host{data: map[string][]byte{}, refuse: map[string]string{}, fail: map[string]error{}, gen: make(chan struct{}), held: map[string]int{}, maxHeld: map[string]int{}, watchers: 1}
 }
 
 // bumpLocked wakes every held call.
@@ -73,6 +75,9 @@ func (h *host) Do(ctx context.Context, method, path, session string, body []byte
 		defer func() { h.held[req.BenchID]-- }()
 	}
 	refusal := func() (int, []byte, error, bool) {
+		if err := h.fail[session]; err != nil {
+			return 0, nil, err, true
+		}
 		if h.bare404 {
 			return 404, []byte("not found\n"), nil, true
 		}
@@ -106,7 +111,7 @@ func (h *host) Do(ctx context.Context, method, path, session string, body []byte
 	for i := range h.watchers {
 		principals = append(principals, "p"+string(rune('a'+i)))
 	}
-	raw, err := webproto.EncodeStream(webproto.Stream{Cursor: to, Start: from, Data: all[from:to], Count: h.watchers, Principals: principals})
+	raw, err := webproto.EncodeStream(webproto.Stream{Cursor: to + h.skew, Start: from, Data: all[from:to], Count: h.watchers, Principals: principals})
 	return 200, raw, err
 }
 
@@ -177,15 +182,15 @@ type clock struct {
 }
 
 type timer struct {
-	at time.Duration
-	c  chan time.Time
+	at, d time.Duration
+	c     chan time.Time
 }
 
 func (c *clock) after(d time.Duration) <-chan time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ch := make(chan time.Time, 1)
-	c.timers = append(c.timers, timer{c.now + d, ch})
+	c.timers = append(c.timers, timer{c.now + d, d, ch})
 	return ch
 }
 
@@ -204,7 +209,27 @@ func (c *clock) advance(d time.Duration) {
 	c.timers = kept
 }
 
-func (c *clock) pending() int { c.mu.Lock(); defer c.mu.Unlock(); return len(c.timers) }
+// pending counts the timers waiting, but the streams' 20 s keep-alives.
+func (c *clock) pending() int {
+	return c.count(func(d time.Duration) bool { return d != 20*time.Second })
+}
+
+// keepAlives counts the keep-alive timers waiting.
+func (c *clock) keepAlives() int {
+	return c.count(func(d time.Duration) bool { return d == 20*time.Second })
+}
+
+func (c *clock) count(match func(time.Duration) bool) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, t := range c.timers {
+		if match(t.d) {
+			n++
+		}
+	}
+	return n
+}
 
 // rig is the handler on a real HTTP server, the fake host and viewers.
 type rig struct {
@@ -294,6 +319,8 @@ func (r *rig) open(t *testing.T, sid, key string) *viewer {
 			case strings.HasPrefix(line, "data: "):
 				e.data = line[len("data: "):]
 			case line == "retry: 3000":
+			case line == ": keep-alive":
+				e.name = "keep-alive"
 			default:
 				panic("unexpected SSE line " + line)
 			}

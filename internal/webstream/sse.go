@@ -49,6 +49,15 @@ func (o *stream) send(name string, data []byte) error {
 	return o.rc.Flush()
 }
 
+// comment writes one comment line, which EventSource ignores.
+func (o *stream) comment(text string) error {
+	o.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	if _, err := fmt.Fprintf(o.w, ": %s\n\n", text); err != nil {
+		return err
+	}
+	return o.rc.Flush()
+}
+
 // end sends the last event: {"reason": reason}.
 func (o *stream) end(reason string) {
 	raw, _ := json.Marshal(map[string]string{"reason": reason})
@@ -98,7 +107,8 @@ func (v *viewer) deliverLocked(asked int64, got webproto.Stream) bool {
 	var data []byte
 	if got.Cursor > v.cursor {
 		v.gap = restarted || got.Start > v.cursor || got.Gap && v.cursor <= asked
-		data = got.Data[max(v.cursor-got.Start, 0):]
+		// The codec checks the data spans start to cursor; bound it anyway.
+		data = got.Data[min(max(v.cursor-got.Start, 0), int64(len(got.Data))):]
 		v.cursor = got.Cursor
 	}
 	if st := stateLine(got.Live, v.gap, got.Count, got.Principals); st != v.state {
@@ -169,8 +179,11 @@ func (v *viewer) finish() {
 	v.mu.Unlock()
 }
 
-// pump writes v's events until v ends, a write fails or the request ends.
-func (v *viewer) pump(ctx context.Context) {
+// pump writes v's events until v ends, a write fails or the request ends,
+// and a keep-alive comment every keepAlive on after's clock when nothing
+// else was written since the last one.
+func (v *viewer) pump(ctx context.Context, after func(time.Duration) <-chan time.Time) {
+	tick, wrote := after(keepAlive), false
 	for {
 		select {
 		case <-ctx.Done():
@@ -188,6 +201,13 @@ func (v *viewer) pump(ctx context.Context) {
 				v.end("")
 				return
 			}
+			wrote = true
+		case <-tick:
+			if !wrote && v.out.comment("keep-alive") != nil {
+				v.end("")
+				return
+			}
+			tick, wrote = after(keepAlive), false
 		case <-v.done:
 		case <-ctx.Done():
 		}

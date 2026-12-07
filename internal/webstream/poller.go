@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
@@ -28,8 +29,9 @@ type poller struct {
 // every viewer, until the poller stops. A refusal that is that viewer's
 // own ends that viewer, and the next call uses the next viewer's session;
 // a host without the route or answering off the contract ends them all; a
-// host it cannot reach, or a busy one (its slots also serve the viewers'
-// own calls and other fronts), is retried after retryAfter.
+// call that failed otherwise (the host unreachable, or busy with other
+// fronts' holds, or that viewer's call erring) is retried after retryAfter
+// with the next viewer's session, so one viewer cannot stall the others.
 func (s *Streams) run(p *poller) {
 	for {
 		s.mu.Lock()
@@ -43,7 +45,11 @@ func (s *Streams) run(p *poller) {
 		transient = transient || reason == EndBusy
 		s.mu.Lock()
 		switch {
-		case p.stopped, transient:
+		case p.stopped:
+		case transient:
+			if len(p.viewers) > 1 && p.viewers[0] == v {
+				p.viewers = append(p.viewers[1:], v)
+			}
 		case viewerOnly(reason):
 			s.endLocked(p, v, reason)
 		case reason != "":
@@ -71,10 +77,13 @@ func (s *Streams) run(p *poller) {
 }
 
 // checker makes v's own call every checkEvery while v streams; a refusal
-// of v's session or grants ends v. A check the host could not answer now
-// (unreachable or busy) is made again after retryAfter; the host's other
-// answers are the poller's to act on.
+// of v's session or grants ends v. Any other failed check is made again
+// after retryAfter, and the stream fails closed: once v's last successful
+// own call is staleAfter old, v gets no more bytes and ends unavailable.
+// The age is the clock's waits between calls; each call is bounded by
+// retryAfter, so a call that hangs counts as failed.
 func (s *Streams) checker(ctx context.Context, p *poller, v *viewer) {
+	var since time.Duration // waited since v's last successful own call
 	wait := checkEvery
 	for {
 		select {
@@ -84,19 +93,28 @@ func (s *Streams) checker(ctx context.Context, p *poller, v *viewer) {
 			return
 		case <-s.after(wait):
 		}
+		since += wait
 		s.mu.Lock()
 		cursor := p.cursor // only the check matters, not the bytes
 		s.mu.Unlock()
-		_, reason, transient := s.call(ctx, v.who, p.key, p.at.bench, cursor, 0)
-		wait = checkEvery
+		call, cancel := context.WithTimeout(ctx, retryAfter)
+		_, reason, transient := s.call(call, v.who, p.key, p.at.bench, cursor, 0)
+		cancel()
 		switch {
+		case reason == "" && !transient:
+			since, wait = 0, checkEvery
+			continue
 		case viewerOnly(reason):
-			s.mu.Lock()
-			s.endLocked(p, v, reason)
-			s.mu.Unlock()
-		case transient || reason == EndBusy:
-			wait = retryAfter
+		case since < staleAfter:
+			wait = min(retryAfter, staleAfter-since)
+			continue
+		default:
+			reason = EndUnavailable
 		}
+		s.mu.Lock()
+		s.endLocked(p, v, reason)
+		s.mu.Unlock()
+		return
 	}
 }
 
@@ -116,7 +134,7 @@ func (s *Streams) call(ctx context.Context, who webserver.Viewer, key, bench str
 	}
 	status, reply, err := s.relay.Do(ctx, http.MethodPost, "/v2/web/stream", who.Handle, body)
 	switch {
-	case errors.Is(err, webserver.ErrSignInAgain):
+	case errors.Is(err, webserver.ErrSignInAgain), errors.Is(err, webserver.ErrRefused):
 		return webproto.Stream{}, EndSignedOut, false
 	case err != nil:
 		return webproto.Stream{}, "", true
@@ -124,6 +142,9 @@ func (s *Streams) call(ctx context.Context, who webserver.Viewer, key, bench str
 	got, err := webproto.ParseStreamReply(reply, status)
 	var refused *webproto.APIError
 	switch {
+	case err == nil && got.Cursor-got.Start != int64(len(got.Data)):
+		log.Printf("web: stream: the host's reply does not span start to cursor")
+		return webproto.Stream{}, EndUnavailable, false
 	case err == nil:
 		return got, "", false
 	case !errors.As(err, &refused):

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webproto"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/webserver"
 )
 
 // opened waits until n viewers of bench a are fanned out to.
@@ -323,9 +324,9 @@ func TestCloseAndRefusedRequests(t *testing.T) {
 	}
 }
 
-// benchd's own busy (its slots also serve the viewers' checks and other
-// fronts) is retried after a second, by the poller and by the check; no
-// viewer is ended for it.
+// benchd's busy (its holds also serve other fronts) is retried by the
+// poller after a second, as is a check the host did not answer; no viewer
+// is ended for either while its last good check is recent.
 func TestHostBusyRetried(t *testing.T) {
 	r := newRig(t)
 	v := r.open(t, "s1", "a")
@@ -375,4 +376,107 @@ func TestWorkspaceStreamsPerHost(t *testing.T) {
 		}
 		return len(on) == 2 && on["h1"] == "s1" && on["h2"] == "s2"
 	})
+}
+
+// Fail closed: a viewer whose own calls keep failing other than by a
+// refusal (a workspace host the front can no longer reach for that viewer)
+// stops receiving and ends unavailable once its last good check is 12 s
+// old, while the other viewer keeps streaming.
+func TestFailedChecksFailClosed(t *testing.T) {
+	r := newRig(t)
+	a := r.open(t, "s1", "a") // the poller's session
+	a.expect("state")
+	r.opened(t, 1)
+	b := r.open(t, "s2", "a")
+	b.expect("state")
+	r.opened(t, 2)
+	r.h.set(func(h *host) { h.fail["s2"] = errors.New("door: the host could not be read") })
+	for i, step := range []time.Duration{10 * time.Second, time.Second, time.Second} {
+		eventually(t, "both checks waiting", func() bool { return r.clk.pending() == 2 })
+		r.clk.advance(step)
+		eventually(t, fmt.Sprint("check ", i+2), func() bool { return r.h.checks("s2") == i+2 })
+	}
+	b.ended("unavailable") // at 12 s
+	r.opened(t, 1)
+	r.h.write(benchA, []byte("after"))
+	if got := a.read(5); string(got) != "after" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// A host that refuses to reopen the viewer's session there (the workspace
+// front's webserver.ErrRefused) ends that viewer signed_out at its check.
+func TestRefusedHostSessionSignsOut(t *testing.T) {
+	r := newRig(t)
+	a := r.open(t, "s1", "a")
+	a.expect("state")
+	r.opened(t, 1)
+	b := r.open(t, "s2", "a")
+	b.expect("state")
+	r.opened(t, 2)
+	eventually(t, "two checks waiting", func() bool { return r.clk.pending() == 2 })
+	r.h.set(func(h *host) { h.fail["s2"] = fmt.Errorf("webfront: %w: h1", webserver.ErrRefused) })
+	r.clk.advance(10 * time.Second)
+	b.ended("signed_out")
+	r.opened(t, 1)
+}
+
+// A poller whose session's call fails moves on to the next viewer's
+// session after a second, so the others keep streaming.
+func TestPollerRotatesPastAFailingSession(t *testing.T) {
+	r := newRig(t)
+	a := r.open(t, "s1", "a")
+	a.expect("state")
+	r.opened(t, 1)
+	b := r.open(t, "s2", "a")
+	b.expect("state")
+	r.opened(t, 2)
+	r.held(t)
+	r.h.set(func(h *host) { h.fail["s1"] = errors.New("door: the host could not be read") })
+	eventually(t, "the poller's retry", func() bool { return r.clk.pending() == 3 })
+	r.clk.advance(time.Second)
+	r.held(t)
+	r.h.write(benchA, []byte("data"))
+	if got := b.read(4); string(got) != "data" {
+		t.Fatalf("got %q", got)
+	}
+	if polls := r.h.polls(); polls[len(polls)-1] != "s2" {
+		t.Fatalf("long-polls %v", polls)
+	}
+}
+
+// An idle stream gets a keep-alive comment every 20 s; one that carried an
+// event in those 20 s (the first state, then an out) does not.
+func TestKeepAliveWhenIdle(t *testing.T) {
+	r := newRig(t)
+	v := r.open(t, "s1", "a")
+	v.expect("state")
+	r.opened(t, 1)
+	for range 2 {
+		eventually(t, "the keep-alive timer", func() bool { return r.clk.keepAlives() == 1 })
+		r.clk.advance(20 * time.Second)
+	}
+	v.expect("keep-alive")
+	r.h.write(benchA, []byte("z"))
+	v.expect("out")
+	eventually(t, "the next keep-alive timer", func() bool { return r.clk.keepAlives() == 1 })
+	r.clk.advance(20 * time.Second)
+	eventually(t, "the timer after a busy interval", func() bool { return r.clk.keepAlives() == 1 && r.clk.pending() == 1 })
+	r.h.write(benchA, []byte("w"))
+	if e := v.expect("out"); e.data != base64.StdEncoding.EncodeToString([]byte("w")) {
+		t.Fatalf("out %q", e.data)
+	}
+}
+
+// A host whose reply's data does not span start to cursor (the contract's
+// schema cannot say so) is answering off the contract: unavailable, and
+// nothing is sliced by it.
+func TestInconsistentReplyUnavailable(t *testing.T) {
+	r := newRig(t)
+	v := r.open(t, "s1", "a")
+	v.expect("state")
+	r.opened(t, 1)
+	r.held(t)
+	r.h.set(func(h *host) { h.skew = 1000 })
+	v.ended("unavailable")
 }
