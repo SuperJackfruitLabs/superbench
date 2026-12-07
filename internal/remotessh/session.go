@@ -13,6 +13,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/termmirror"
 )
 
 const (
@@ -24,6 +26,12 @@ const (
 	// ptyDrain is how long a PTY must stay quiet after its process exited
 	// before the server stops reading it.
 	ptyDrain = 100 * time.Millisecond
+	// AttachSubsystem is the watchers' read-only mirror of a bench's terminal.
+	AttachSubsystem = "superbench-attach"
+	// attachGrace is how long a dropped attach client has to take what was
+	// sent and the reason before its channel is closed.
+	attachGrace = 5 * time.Second
+	fellBehind  = "superbench: you fell behind; attach again\r\n"
 )
 
 // termPattern is the helper's own TERM rule (payloadwire).
@@ -60,6 +68,12 @@ type session struct {
 	pty     *ptyRequestMsg
 	master  *os.File
 	done    chan struct{} // closed when the started process was reaped
+	// attach marks an attach channel, which honours no further request. A
+	// writer's taps: its output, its input's mark, and its open mark's end.
+	attach bool
+	tap    io.Writer
+	input  func()
+	live   func()
 
 	in, out atomic.Uint64
 
@@ -70,6 +84,7 @@ type session struct {
 	proc    Process
 	exited  bool
 	files   []*os.File // the server's ends of the session's descriptors
+	sub     *termmirror.Sub
 }
 
 // serve answers the channel's requests until the client closes it or the
@@ -96,10 +111,14 @@ func (s *session) serve(reqs <-chan *ssh.Request) {
 	_ = s.ch.Close()
 }
 
-// handle answers one request. Only pty-req, window-change, shell, exec and the
-// sftp subsystem can succeed; env, x11-req, auth-agent-req@openssh.com,
-// signal and anything else is refused.
+// handle answers one request. Only pty-req, window-change, shell, exec, the
+// sftp subsystem and, for a watcher with a mirror, the attach subsystem can
+// succeed; env, x11-req, auth-agent-req@openssh.com, signal, anything else
+// and any request on an attach channel is refused.
 func (s *session) handle(req *ssh.Request) (bool, func()) {
+	if s.attach {
+		return false, nil
+	}
 	switch req.Type {
 	case "pty-req":
 		var m ptyRequestMsg
@@ -137,7 +156,13 @@ func (s *session) handle(req *ssh.Request) (bool, func()) {
 		return s.start(SessionSpec{Mode: "exec", Command: m.Command})
 	case "subsystem":
 		var m subsystemMsg
-		if ssh.Unmarshal(req.Payload, &m) != nil || m.Name != "sftp" {
+		if ssh.Unmarshal(req.Payload, &m) != nil {
+			return false, nil
+		}
+		if m.Name == AttachSubsystem && s.x.read && s.x.cfg.Mirror != nil {
+			return s.start(SessionSpec{Mode: "attach"})
+		}
+		if m.Name != "sftp" {
 			return false, nil
 		}
 		return s.start(SessionSpec{Mode: "sftp"})
@@ -188,6 +213,9 @@ func (s *session) start(spec SessionSpec) (bool, func()) {
 		s.end(reason)
 		return false, nil
 	}
+	if spec.Mode == "attach" {
+		return s.startAttach(a)
+	}
 	ours, theirs, err := s.plumb(spec)
 	if err != nil {
 		s.end("refused")
@@ -198,6 +226,14 @@ func (s *session) start(spec SessionSpec) (bool, func()) {
 		closeFiles(ours)
 		s.end("refused")
 		return false, nil
+	}
+	if m := c.Mirror; m != nil && !s.x.read && spec.Mode != "sftp" {
+		// R5: name the holder before its taps; an exec gets its header.
+		m.Lease(a.BenchID, a.Holder)
+		s.tap, s.input, s.live = m.Writer(a.BenchID), func() { m.Input(a.BenchID) }, m.Open(a.BenchID)
+		if spec.Mode == "exec" {
+			m.Header(a.BenchID, remoteschema.CommandName(spec.Command))
+		}
 	}
 	s.mu.Lock()
 	s.proc, s.files = proc, ours
@@ -246,16 +282,19 @@ func (s *session) plumb(spec SessionSpec) (ours, theirs []*os.File, err error) {
 // the end and closes the channel.
 func (s *session) run(proc Process, pty bool, ours []*os.File) {
 	defer close(s.done)
+	if s.live != nil {
+		defer s.live()
+	}
 	var outputs sync.WaitGroup
 	exited := make(chan struct{})
-	in := &countingReader{r: s.ch, n: &s.in}
+	in := &countingReader{r: s.ch, n: &s.in, mark: s.input}
 	if pty {
 		master := ours[0]
 		go s.x.guard(func() { _, _ = io.Copy(master, in) })
 		outputs.Add(1)
 		go s.x.guard(func() {
 			defer outputs.Done()
-			drainPTY(&countingWriter{w: s.ch, n: &s.out}, master, exited)
+			drainPTY(&countingWriter{w: s.ch, n: &s.out, tap: s.tap}, master, exited)
 		})
 	} else {
 		stdin, stdout, stderr := ours[0], ours[1], ours[2]
@@ -266,11 +305,11 @@ func (s *session) run(proc Process, pty bool, ours []*os.File) {
 		outputs.Add(2)
 		go s.x.guard(func() {
 			defer outputs.Done()
-			_, _ = io.Copy(&countingWriter{w: s.ch, n: &s.out}, stdout)
+			_, _ = io.Copy(&countingWriter{w: s.ch, n: &s.out, tap: s.tap}, stdout)
 		})
 		go s.x.guard(func() {
 			defer outputs.Done()
-			_, _ = io.Copy(&countingWriter{w: s.ch.Stderr(), n: &s.out}, stderr)
+			_, _ = io.Copy(&countingWriter{w: s.ch.Stderr(), n: &s.out, tap: s.tap}, stderr)
 		})
 	}
 	code, signal, err := proc.Wait()
@@ -334,8 +373,11 @@ func (s *session) end(reason string) {
 		return
 	}
 	s.reason = reason
-	audited, id, proc, exited, files := s.audited, s.auditID, s.proc, s.exited, s.files
+	audited, id, proc, exited, files, sub := s.audited, s.auditID, s.proc, s.exited, s.files, s.sub
 	s.mu.Unlock()
+	if sub != nil {
+		sub.Close()
+	}
 	if audited {
 		_ = s.x.cfg.Audit.SessionEnded(id, s.in.Load(), s.out.Load(), reason)
 	}
@@ -356,24 +398,92 @@ func closeFiles(files []*os.File) {
 	}
 }
 
+// countingReader counts what it reads and calls mark, when set, on each
+// read that returned bytes.
 type countingReader struct {
-	r io.Reader
-	n *atomic.Uint64
+	r    io.Reader
+	n    *atomic.Uint64
+	mark func()
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n.Add(uint64(max(n, 0)))
+	if n > 0 && c.mark != nil {
+		c.mark()
+	}
 	return n, err
 }
 
+// countingWriter counts what it writes and copies it, when set, to tap,
+// whose Write never blocks.
 type countingWriter struct {
-	w io.Writer
-	n *atomic.Uint64
+	w   io.Writer
+	n   *atomic.Uint64
+	tap io.Writer
 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n.Add(uint64(max(n, 0)))
+	if n > 0 && c.tap != nil {
+		_, _ = c.tap.Write(p[:n])
+	}
 	return n, err
+}
+
+// startAttach subscribes an admitted, audited watcher channel to its bench's
+// mirror. Nothing is launched: the channel has no input path.
+func (s *session) startAttach(a remotestate.Admission) (bool, func()) {
+	s.attach = true
+	sub, err := s.x.cfg.Mirror.Subscribe(a.BenchID, a.Claims.Principal)
+	if err != nil {
+		s.end("refused")
+		return false, nil
+	}
+	s.mu.Lock()
+	s.sub = sub
+	reason := s.reason
+	s.mu.Unlock()
+	if reason != "" {
+		sub.Close() // ended while starting
+	}
+	s.done = make(chan struct{})
+	s.failed = reason != ""
+	return reason == "", func() { s.runAttach(sub) }
+}
+
+// runAttach reads and discards the client's input and sends it the ring and
+// live output until the Sub ends: with the session (closed, revoked,
+// expired), or "dropped" for a client that fell MaxQueued behind, which is
+// told so on stderr. Bytes out are counted; input is not.
+func (s *session) runAttach(sub *termmirror.Sub) {
+	defer close(s.done)
+	defer sub.Close()
+	go s.x.guard(func() { _, _ = io.Copy(io.Discard, s.ch) })
+	copied := make(chan struct{})
+	go s.x.guard(func() {
+		defer close(copied)
+		out := &countingWriter{w: s.ch, n: &s.out}
+		for data := range sub.C {
+			if _, err := out.Write(data); err != nil {
+				sub.Close()
+			}
+		}
+	})
+	dropped := <-sub.Done == "dropped"
+	stuck := time.AfterFunc(attachGrace, func() { _ = s.ch.Close() })
+	defer stuck.Stop()
+	<-copied
+	if dropped {
+		_, _ = (&countingWriter{w: s.ch.Stderr(), n: &s.out}).Write([]byte(fellBehind))
+		_ = s.ch.CloseWrite()
+		_, _ = s.ch.SendRequest("exit-status", false, ssh.Marshal(exitStatusMsg{Status: 1}))
+	}
+	s.end("exit")
+	s.mu.Lock()
+	id, reason := s.auditID, s.reason
+	s.mu.Unlock()
+	_ = s.x.cfg.Audit.SessionEnded(id, s.in.Load(), s.out.Load(), reason)
+	_ = s.ch.Close()
 }

@@ -13,6 +13,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotelimit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/termmirror"
 )
 
 const (
@@ -82,6 +83,10 @@ type Config struct {
 	// Relay serves relay keys on the credential user; nil treats a relay
 	// key as any other key.
 	Relay Relay
+	// Mirror taps the writers' shell and exec sessions for the bench's
+	// watchers and serves them superbench-attach; nil taps nothing and
+	// refuses attach.
+	Mirror *termmirror.Hub
 	// Public marks the public listener: each accepted connection's source
 	// (TCP/IP only) passes Sources first, failed authentications count
 	// against it, and the Public* sub-caps apply. Sources is set iff Public.
