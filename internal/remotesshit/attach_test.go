@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteca"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/termmirror"
@@ -307,5 +308,42 @@ func TestAttachFellBehind(t *testing.T) {
 	_, _ = io.Copy(io.Discard, ch)
 	if got := string(<-stderr); got != "superbench: you fell behind; attach again\r\n" {
 		t.Fatalf("stderr %q", got)
+	}
+}
+
+// TestAttachStalledClientClosed: a dropped client that never reads again has
+// its channel closed by the server within the attach grace (5 s), and its
+// audit row ends.
+func TestAttachStalledClientClosed(t *testing.T) {
+	w, hub := watched(t)
+	c, _ := w.ConnectWatcher(t)
+	attach(t, c) // never read
+	waitWatchers(t, hub, 1)
+	out, chunk := hub.Writer(TestBench), bytes.Repeat([]byte("x"), 32<<10)
+	for i := 0; ; i++ {
+		if count, _ := hub.Watchers(TestBench); count == 0 {
+			break
+		}
+		if i > 1024 {
+			t.Fatal("a stalled attach was never dropped")
+		}
+		_, _ = out.Write(chunk)
+		time.Sleep(2 * time.Millisecond) // paced: the server fills the client's window before the Sub drops
+	}
+	dropped := time.Now()
+	// The row ends "exit" or, when the closed channel ends the request loop
+	// first, "closed": either way within the grace.
+	var rows []remoteschema.SessionRecord
+	for rows = w.Log.Snapshot(); len(rows) != 1 || rows[0].EndReason == ""; rows = w.Log.Snapshot() {
+		if time.Since(dropped) > 8*time.Second {
+			t.Fatalf("stalled attach still open 8 s after its drop: %+v", rows)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if took := time.Since(dropped); took < 4*time.Second || took > 7*time.Second {
+		t.Fatalf("stalled attach closed %v after its drop, want about 5 s", took)
+	}
+	if r := rows[0]; r.Kind != "attach" || r.EndReason != "exit" && r.EndReason != "closed" {
+		t.Fatalf("row %+v", r)
 	}
 }
