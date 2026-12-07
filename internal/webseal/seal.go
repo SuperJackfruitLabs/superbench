@@ -49,7 +49,7 @@ func (s Sealer) Open(purpose, text string) ([]byte, bool) {
 	if len(text) > MaxSealed {
 		return nil, false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(text)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(text)
 	n := s.aead.NonceSize()
 	if err != nil || len(raw) < n+s.aead.Overhead() {
 		return nil, false

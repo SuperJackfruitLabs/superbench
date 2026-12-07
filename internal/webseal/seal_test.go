@@ -14,6 +14,15 @@ func mustNew(t *testing.T) Sealer {
 	return s
 }
 
+func mustSeal(t *testing.T, s Sealer, purpose, plain string) string {
+	t.Helper()
+	text, err := s.Seal(purpose, []byte(plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 func TestSealOpenRoundTrip(t *testing.T) {
 	s := mustNew(t)
 	text, err := s.Seal("login", []byte("hello"))
@@ -28,7 +37,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 
 func TestPurposeBound(t *testing.T) {
 	s := mustNew(t)
-	text, _ := s.Seal("login", []byte("x"))
+	text := mustSeal(t, s, "login", "x")
 	if _, ok := s.Open("stream", text); ok {
 		t.Fatal("a value sealed for one purpose opened for another")
 	}
@@ -36,12 +45,14 @@ func TestPurposeBound(t *testing.T) {
 
 func TestTamperedRefused(t *testing.T) {
 	s := mustNew(t)
-	text, _ := s.Seal("login", []byte("x"))
+	text := mustSeal(t, s, "login", "x")
+	// A middle character carries six real bits; the last may carry padding.
+	mid := len(text) / 2
 	flip := byte('A')
-	if text[len(text)-1] == 'A' {
+	if text[mid] == 'A' {
 		flip = 'B'
 	}
-	for _, bad := range []string{text[:len(text)-1] + string(flip), text[:len(text)-4], "", "!!!"} {
+	for _, bad := range []string{text[:mid] + string(flip) + text[mid+1:], text[:len(text)-4], "", "!!!"} {
 		if _, ok := s.Open("login", bad); ok {
 			t.Fatalf("tampered %q opened", bad)
 		}
@@ -64,7 +75,7 @@ func TestOversizeRefused(t *testing.T) {
 
 func TestNewKeyEachStart(t *testing.T) {
 	a, b := mustNew(t), mustNew(t)
-	text, _ := a.Seal("login", []byte("x"))
+	text := mustSeal(t, a, "login", "x")
 	if _, ok := b.Open("login", text); ok {
 		t.Fatal("a value sealed by one New opened in another")
 	}
