@@ -120,7 +120,7 @@
     "valid": {
       "bytes after the first call": {
         "version": "superbench.web-stream.v1",
-        "cursor": 18,
+        "cursor": 17,
         "start": 0,
         "gap": false,
         "data": "JCBtYWtlIHRlc3QNCm9rDQo=",
@@ -134,7 +134,7 @@
       },
       "gap after the ring moved on": {
         "version": "superbench.web-stream.v1",
-        "cursor": 900000,
+        "cursor": 637873,
         "start": 637856,
         "gap": true,
         "data": "JCBtYWtlIHRlc3QNCm9rDQo=",
@@ -157,6 +157,46 @@
         "watchers": {
           "count": 0,
           "principals": []
+        }
+      },
+      "refusal invalid_request": {
+        "version": "superbench.web-stream.v1",
+        "ok": false,
+        "error": {
+          "code": "invalid_request",
+          "message": "Stream unavailable"
+        }
+      },
+      "refusal forbidden": {
+        "version": "superbench.web-stream.v1",
+        "ok": false,
+        "error": {
+          "code": "forbidden",
+          "message": "Stream unavailable"
+        }
+      },
+      "refusal not_found": {
+        "version": "superbench.web-stream.v1",
+        "ok": false,
+        "error": {
+          "code": "not_found",
+          "message": "Stream unavailable"
+        }
+      },
+      "refusal unavailable": {
+        "version": "superbench.web-stream.v1",
+        "ok": false,
+        "error": {
+          "code": "unavailable",
+          "message": "Stream unavailable"
+        }
+      },
+      "refusal busy": {
+        "version": "superbench.web-stream.v1",
+        "ok": false,
+        "error": {
+          "code": "busy",
+          "message": "Stream unavailable"
         }
       }
     },
@@ -341,6 +381,80 @@
             "principals": [],
             "x": 1
           }
+        }
+      },
+      {
+        "name": "refusal unknown code",
+        "why": "the code list is closed",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "ok": false,
+          "error": {
+            "code": "invalid_token",
+            "message": "Stream unavailable"
+          }
+        }
+      },
+      {
+        "name": "refusal error extra field",
+        "why": "the error is closed",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "ok": false,
+          "error": {
+            "code": "busy",
+            "message": "Stream unavailable",
+            "detail": "x"
+          }
+        }
+      },
+      {
+        "name": "refusal message too long",
+        "why": "a message is at most 256 characters",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "ok": false,
+          "error": {
+            "code": "busy",
+            "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      },
+      {
+        "name": "refusal empty message",
+        "why": "a message is at least 1 character",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "ok": false,
+          "error": {
+            "code": "busy",
+            "message": ""
+          }
+        }
+      },
+      {
+        "name": "ok true with error",
+        "why": "a refusal has ok false",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "ok": true,
+          "error": {
+            "code": "busy",
+            "message": "Stream unavailable"
+          }
+        }
+      },
+      {
+        "name": "refusal extra top field",
+        "why": "the refusal is closed",
+        "body": {
+          "version": "superbench.web-stream.v1",
+          "ok": false,
+          "error": {
+            "code": "busy",
+            "message": "Stream unavailable"
+          },
+          "operation": "stream"
         }
       }
     ]
