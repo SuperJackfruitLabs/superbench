@@ -181,7 +181,10 @@ Forge's ordinary job uses `python3 scripts/check-ci.py`. It copies only committe
 source into a private work directory and runs the suite as a non-root user. A
 root container drops to a separate account; an already-unprivileged runner keeps
 its current account and needs no mount or cgroup delegation. Each ordinary job
-uses two Go CPUs so two concurrent jobs fit the four-CPU runner.
+builds and tests with every core it has, never fewer than two. Its Go build and
+module caches live outside the checkout and carry over between runs: main pushes
+save them, pull requests and tags only restore them. A fixed `--fixture` path keeps
+Go's cached test results valid from one run to the next.
 
 The separate `privileged-identity` job selects only the `superbench-privileged`
 self-hosted runner label and invokes `--privileged-only`. It requires real root,
