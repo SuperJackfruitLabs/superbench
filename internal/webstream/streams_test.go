@@ -475,9 +475,8 @@ func TestKeepAliveWhenIdle(t *testing.T) {
 	}
 }
 
-// A host whose reply's data does not span start to cursor (the contract's
-// schema cannot say so) is answering off the contract: unavailable, and
-// nothing is sliced by it.
+// A host whose reply's data does not span start to cursor is answering off
+// the contract: unavailable, and nothing is sliced by it.
 func TestInconsistentReplyUnavailable(t *testing.T) {
 	r := newRig(t)
 	v := r.open(t, "s1", "a")

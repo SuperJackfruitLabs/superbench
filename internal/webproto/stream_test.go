@@ -29,6 +29,19 @@ func TestStreamCodecMatchesContract(t *testing.T) {
 			t.Fatal("no cases for", label, err)
 		}
 		for name, body := range cases.Valid {
+			if code, ok := strings.CutPrefix(name, "refusal "); ok && label == "response" {
+				// A listed refusal parses as that refusal under its status
+				// and re-encodes to the same document.
+				var refusal *APIError
+				if _, err := ParseStreamReply(body, StreamStatus(code)); !errors.As(err, &refusal) || refusal.Code != code {
+					t.Fatalf("%s: %v", name, err)
+				}
+				again, _, err := EncodeStreamRefusal(code)
+				if err != nil || !sameJSON(t, again, body) {
+					t.Fatalf("%s does not re-encode: %v %s", name, err, again)
+				}
+				continue
+			}
 			if err := parse(body); err != nil {
 				t.Fatalf("%s/%s refused: %v", label, name, err)
 			}
@@ -64,6 +77,16 @@ func TestStreamCodecMatchesContract(t *testing.T) {
 	over := strings.Replace(string(raw), `"data":"`, `"data":"////`, 1)
 	if _, err := ParseStreamReply([]byte(over), 200); err == nil {
 		t.Fatal("parsed data over 256 KiB")
+	}
+
+	// The byte count is the data: cursor - start == len(data), whatever the
+	// schema alone would admit.
+	for _, off := range []string{`"cursor":17,"start":0`, `"cursor":18,"start":0`, `"cursor":16,"start":0`, `"cursor":17,"start":1`} {
+		body := `{"version":"superbench.web-stream.v1",` + off + `,"gap":false,"data":"JCBtYWtlIHRlc3QNCm9rDQo=","live":true,"watchers":{"count":0,"principals":[]}}`
+		_, err := ParseStreamReply([]byte(body), 200)
+		if (off == `"cursor":17,"start":0`) != (err == nil) {
+			t.Fatal(off, err)
+		}
 	}
 
 	// A refusal: listed codes only, with their status.

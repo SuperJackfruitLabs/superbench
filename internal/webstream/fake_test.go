@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -118,7 +119,11 @@ func (h *host) Do(ctx context.Context, method, path, session string, body []byte
 	for i := range h.watchers {
 		principals = append(principals, "p"+string(rune('a'+i)))
 	}
-	raw, err := webproto.EncodeStream(webproto.Stream{Cursor: to + h.skew, Start: from, Data: all[from:to], Count: h.watchers, Principals: principals})
+	raw, err := webproto.EncodeStream(webproto.Stream{Cursor: to, Start: from, Data: all[from:to], Count: h.watchers, Principals: principals})
+	if err == nil && h.skew != 0 {
+		// Off the contract on purpose: the encoder would refuse it.
+		raw = []byte(strings.Replace(string(raw), `"cursor":`+strconv.FormatInt(to, 10)+`,`, `"cursor":`+strconv.FormatInt(to+h.skew, 10)+`,`, 1))
+	}
 	return 200, raw, err
 }
 

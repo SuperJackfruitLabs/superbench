@@ -138,9 +138,6 @@ func (s *Streams) call(ctx context.Context, who webserver.Viewer, key, bench str
 	got, err := webproto.ParseStreamReply(reply, status)
 	var refused *webproto.APIError
 	switch {
-	case err == nil && got.Cursor-got.Start != int64(len(got.Data)):
-		log.Printf("web: stream: the host's reply does not span start to cursor")
-		return webproto.Stream{}, EndUnavailable, false
 	case err == nil:
 		return got, "", false
 	case !errors.As(err, &refused):
