@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.13 — 2026-12-08
+
 - Added: a live terminal and a live Now panel in SuperBench web. A bench's Terminal tab shows the
   output of its writer's SSH sessions and of supervised runs, read-only, as it happens, with a
   header line for each exec, a line for each lease change, "Pause scrolling" and a line saying who
