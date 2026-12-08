@@ -12,11 +12,22 @@ import sys
 import tempfile
 
 
+def go_parallelism():
+    """Packages built and tested at once: every core this job may use, never fewer than 2."""
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cores = os.cpu_count() or 1
+    return max(2, cores)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--user', default='nobody')
     parser.add_argument('--gocache')
     parser.add_argument('--gomodcache')
+    parser.add_argument('--fixture', help='a fixed absolute path that must not exist yet; Go keys test '
+                        'results on the paths a test reads, so a fixed path keeps them cached between runs')
     parser.add_argument('--privileged-only', action='store_true',
                         help='run required root refusal and installed-identity fixtures on the dedicated runner')
     args = parser.parse_args()
@@ -45,7 +56,13 @@ def main():
                  'superbench-check-payload'):
         if os.path.lexists('/tmp/' + name):
             raise SystemExit('CI binary output already exists; use an isolated job tmp directory')
-    fixture = Path(tempfile.mkdtemp(prefix='superbench-ci-', dir='/var/tmp'))
+    if args.fixture is None:
+        fixture = Path(tempfile.mkdtemp(prefix='superbench-ci-', dir='/var/tmp'))
+    else:
+        fixture = Path(args.fixture)
+        if not fixture.is_absolute() or fixture.parent.resolve() != fixture.parent:
+            raise SystemExit('a fixed CI fixture must be an absolute path under a physical directory')
+        fixture.mkdir(mode=0o700)  # refuses an existing path, file or link
     # Physical-path inspectors open each ancestor; private children stay 0700.
     fixture.chmod(0o755)
     work, control = fixture / 'ordinary', fixture / 'control'
@@ -81,10 +98,12 @@ def main():
         os.setgid(account.pw_gid)
         os.setuid(account.pw_uid)
 
+    parallel = go_parallelism()
+    print('Go parallelism:', parallel, flush=True)
     env = {'PATH': str(Path(go).parent) + ':' + str(Path(node).parent) + ':/usr/local/bin:/usr/bin:/bin',
            'HOME': str(task_home), 'TMPDIR': str(task_tmp), 'GOCACHE': str(build_cache),
-           'GOMODCACHE': str(module_cache), 'GOTOOLCHAIN': 'local', 'GOFLAGS': '-p=2',
-           'GOMAXPROCS': '2', 'CI': 'true'}
+           'GOMODCACHE': str(module_cache), 'GOTOOLCHAIN': 'local',
+           'GOFLAGS': '-p=%d' % parallel, 'GOMAXPROCS': str(parallel), 'CI': 'true'}
     for name in ('GOPROXY', 'GOSUMDB', 'GOMEMLIMIT'):
         if name in os.environ:
             env[name] = os.environ[name]

@@ -33,13 +33,45 @@ jobs:
         if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
         with:
           go-version: '1.26.4'
+          # The suite runs with its own caches (below), not the toolchain's.
+          cache: false
       - uses: actions/setup-node@v4
         if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
         with:
           node-version-file: .node-version
+      # The Go build and module caches carry over between runs, outside the checkout (the
+      # architecture test reads the whole tree). Only main pushes save them; pull requests and
+      # tags restore them and never write. Go keys its build cache by content, so a stale entry
+      # is never used, only left unread. The runner keeps the newest save of this key. A fixed
+      # fixture path (each job starts in a fresh container) keeps test results cached too: Go
+      # keys them on the paths and environment a test reads.
+      - name: Restore the Go caches
+        if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /var/tmp/superbench-go/build
+            /var/tmp/superbench-go/modules
+          key: superbench-go-v1
+      - name: Hand the Go caches to the test user
+        if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
+        run: |
+          install -d -m 0755 /var/tmp/superbench-go
+          install -d /var/tmp/superbench-go/build /var/tmp/superbench-go/modules
+          chown -R nobody /var/tmp/superbench-go/build /var/tmp/superbench-go/modules
       - name: The suite
         if: github.event_name != 'pull_request' || steps.scope.outputs.go == 'true'
-        run: python3 scripts/check-ci.py
+        run: >-
+          python3 scripts/check-ci.py --fixture /var/tmp/superbench-ci
+          --gocache /var/tmp/superbench-go/build --gomodcache /var/tmp/superbench-go/modules
+      - name: Save the Go caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /var/tmp/superbench-go/build
+            /var/tmp/superbench-go/modules
+          key: superbench-go-v1
       - name: The suite (skipped; this pull request changes only Markdown or the sites)
         if: github.event_name == 'pull_request' && steps.scope.outputs.go != 'true'
         run: echo "skipped the Go suite; main's push run still runs it"

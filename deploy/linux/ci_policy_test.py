@@ -25,6 +25,12 @@ class CIPolicy(unittest.TestCase):
         self.assertIsNotNone(timeout)
         self.assertGreaterEqual(int(timeout.group(1)), 45)
 
+    def test_ordinary_suite_parallelism_follows_the_cores_with_a_floor_of_two(self):
+        parallelism = CONDUCTOR['go_parallelism']
+        for cores, expected in ((1, 2), (2, 2), (4, 4), (8, 8)):
+            with patch('os.sched_getaffinity', create=True, return_value=set(range(cores))):
+                self.assertEqual(parallelism(), expected)
+
     def test_actual_root_fixture_exec_preserves_cpu_budget_and_drops_ambient_env(self):
         def namespace(path):
             if path.endswith('/pid'):
