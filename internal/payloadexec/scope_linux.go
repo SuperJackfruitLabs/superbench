@@ -25,8 +25,17 @@ func VerifyScope(p Policy, r Request) (*os.File, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
+	return verifyScope(p, r.PolicyDigest, r.Scope.ID, r.Scope.HostID, r.Scope.BootID)
+}
+
+// verifyScope is VerifyScope for any validated frame that names a scope: the
+// helper's own process must be inside the daemon's recorded cgroup.
+func verifyScope(p Policy, policy, id, hostID, bootID string) (*os.File, error) {
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
 	digest, err := policyDigest(p)
-	if err != nil || r.PolicyDigest != digest {
+	if err != nil || policy != digest {
 		return nil, errors.Join(ErrScope, ErrPolicy)
 	}
 	root, err := openPhysicalDirectory(p.CgroupRoot, p.DaemonUID)
@@ -34,11 +43,11 @@ func VerifyScope(p Policy, r Request) (*os.File, error) {
 		return nil, errors.Join(ErrScope, err)
 	}
 	defer root.Close()
-	fd, err := syscall.Openat(int(root.Fd()), r.Scope.ID, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	fd, err := syscall.Openat(int(root.Fd()), id, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, errors.Join(ErrScope, err)
 	}
-	scope := os.NewFile(uintptr(fd), r.Scope.ID)
+	scope := os.NewFile(uintptr(fd), id)
 	fail := func(err error) (*os.File, error) {
 		_ = scope.Close()
 		return nil, errors.Join(ErrScope, err)
@@ -90,7 +99,7 @@ func VerifyScope(p Policy, r Request) (*os.File, error) {
 		return fail(err)
 	}
 	hostDigest := sha256.Sum256([]byte("superbench-host:" + strings.TrimSpace(string(machine))))
-	if strings.TrimSpace(string(machine)) == "" || hex.EncodeToString(hostDigest[:]) != r.Scope.HostID || strings.TrimSpace(string(boot)) != r.Scope.BootID {
+	if strings.TrimSpace(string(machine)) == "" || hex.EncodeToString(hostDigest[:]) != hostID || strings.TrimSpace(string(boot)) != bootID {
 		return fail(nil)
 	}
 	return scope, nil
@@ -98,7 +107,11 @@ func VerifyScope(p Policy, r Request) (*os.File, error) {
 
 // recheckScope reopens the recorded scope and requires the very same cgroup.
 func recheckScope(p Policy, r Request, scope *os.File) error {
-	current, err := VerifyScope(p, r)
+	return sameScope(scope, func() (*os.File, error) { return VerifyScope(p, r) })
+}
+
+func sameScope(scope *os.File, verify func() (*os.File, error)) error {
+	current, err := verify()
 	if err != nil {
 		return err
 	}

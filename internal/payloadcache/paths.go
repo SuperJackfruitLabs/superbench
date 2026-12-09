@@ -3,6 +3,7 @@ package payloadcache
 import (
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadpolicy"
@@ -66,10 +67,22 @@ func Paths(data string, selection Selection, m Modes) (cachepolicy.Paths, error)
 // Environment yields only cache overrides beneath a verified runtime home. The
 // helper merges them with its own bounded environment after verifying the
 // registered layout; deriving these strings alone never enables an execution.
-func Environment(home string, m Modes) ([]string, error) {
+// The pnpm and npm caches stay the bench's own: only a lockfile install's own
+// command reads the shared store, so a later install can still write its cache.
+// With Go shared and goProxy set (the helper verified the store), Go reads
+// modules from the store first and checks them against go.sum, extracting
+// them into the bench's own module cache.
+func Environment(home string, m Modes, goProxy string) ([]string, error) {
 	p, err := At(home, m)
 	if err != nil {
 		return nil, err
 	}
-	return []string{"npm_config_cache=" + p.Npm, "npm_config_store_dir=" + p.Pnpm, "npm_config_package_import_method=clone", "BUN_INSTALL_CACHE_DIR=" + p.Bun, "PLAYWRIGHT_BROWSERS_PATH=" + p.Playwright, "GOCACHE=" + p.GoBuild, "GOMODCACHE=" + p.GoMod}, nil
+	env := []string{"npm_config_cache=" + p.Npm, "npm_config_store_dir=" + p.Pnpm, "npm_config_package_import_method=clone", "BUN_INSTALL_CACHE_DIR=" + p.Bun, "PLAYWRIGHT_BROWSERS_PATH=" + p.Playwright, "GOCACHE=" + p.GoBuild, "GOMODCACHE=" + p.GoMod}
+	if m.Go && goProxy != "" {
+		if !strings.HasPrefix(goProxy, "file:///") || strings.ContainsAny(goProxy, " \t\n\x00") {
+			return nil, ErrModes
+		}
+		env = append(env, "GOPROXY="+goProxy, "GOFLAGS=-mod=readonly")
+	}
+	return env, nil
 }

@@ -81,11 +81,13 @@ func (r Request) Validate() error {
 // CacheEnvironment appends to a payload's environment the cache variables
 // derived from its typed modes and the runtime home the helper verified. A
 // request without modes leaves the environment unchanged. Nothing is created.
-func (r Request) CacheEnvironment(environment []string, home string) ([]string, error) {
+// GoProxy is the shared store's Go proxy chain when the helper verified the
+// store, or empty; it applies only when the modes keep Go shared.
+func (r Request) CacheEnvironment(environment []string, home, goProxy string) ([]string, error) {
 	if r.Caches == nil {
 		return environment, nil
 	}
-	caches, err := payloadcache.Environment(home, *r.Caches)
+	caches, err := payloadcache.Environment(home, *r.Caches, goProxy)
 	if err != nil || r.Kind != "payload" {
 		return nil, errors.Join(ErrRequest, err)
 	}

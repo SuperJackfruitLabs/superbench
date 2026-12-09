@@ -22,10 +22,18 @@ func TestPayloadConfinementAndLeafChecksStayWired(t *testing.T) {
 	// The one payload-uid transition installs the filter after the capability
 	// drop and before its final proof, which requires seccomp filter mode.
 	drop := read("internal/payloadexec/credentials_linux.go")
-	body := drop[strings.Index(drop, "func dropCredentials("):strings.Index(drop, "func verifyDropped(")]
-	install, capset, proof := strings.Index(body, "payloadconfine.Install()"), strings.Index(body, "SYS_CAPSET"), strings.Index(body, "return verifyDropped(p)")
+	// dropCredentials (the payload) and the store fetch (the cache account)
+	// share one drop, dropTo, which confines whichever account it becomes.
+	body := drop[strings.Index(drop, "func dropTo("):strings.Index(drop, "func verifyDropped(")]
+	install, capset, proof := strings.Index(body, "payloadconfine.Install()"), strings.Index(body, "SYS_CAPSET"), strings.Index(body, "return verifyDroppedTo(uid, gid)")
 	if install < 0 || capset < 0 || proof < 0 || !(capset < install && install < proof) {
-		t.Fatal("dropCredentials must install payload confinement after the capability drop and before its proof")
+		t.Fatal("dropTo must install payload confinement after the capability drop and before its proof")
+	}
+	if !strings.Contains(drop, "dropTo(p.PayloadUID, p.PayloadGID)") {
+		t.Fatal("dropCredentials must drop to the payload account through dropTo")
+	}
+	if n := strings.Count(read("internal/payloadexec/fetch_linux.go"), "dropTo("); n != 1 || !strings.Contains(read("internal/payloadexec/fetch_linux.go"), "dropTo(account.UID, account.GID)") {
+		t.Fatalf("the store fetch must reach the cache account only through dropTo, found %d calls", n)
 	}
 	if !strings.Contains(drop, `"Seccomp:": "2"`) {
 		t.Fatal("verifyDropped must require seccomp filter mode")

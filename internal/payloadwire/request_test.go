@@ -71,12 +71,12 @@ func TestRequestCarriesOnlyTypedPayloadCacheModes(t *testing.T) {
 func TestCacheEnvironmentDerivesVariablesFromTheVerifiedHome(t *testing.T) {
 	base := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/payload/home"}
 	r := payloadRequest()
-	if got, err := r.CacheEnvironment(base, "/payload/home"); err != nil || !reflect.DeepEqual(got, base) {
+	if got, err := r.CacheEnvironment(base, "/payload/home", ""); err != nil || !reflect.DeepEqual(got, base) {
 		t.Fatalf("a request without caches changed the payload environment: %q %v", got, err)
 	}
 	modes := payloadcache.FromSettings(cachepolicy.Settings{})
 	r.Caches = &modes
-	got, err := r.CacheEnvironment(base, "/payload/home")
+	got, err := r.CacheEnvironment(base, "/payload/home", "")
 	c := "/payload/home/.cache/superbench/"
 	want := append(append([]string(nil), base...), "npm_config_cache="+c+"npm", "npm_config_store_dir="+c+"pnpm", "npm_config_package_import_method=clone", "BUN_INSTALL_CACHE_DIR="+c+"bun", "PLAYWRIGHT_BROWSERS_PATH="+c+"playwright", "GOCACHE="+c+"go-build", "GOMODCACHE="+c+"go-mod")
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -89,7 +89,7 @@ func TestCacheEnvironmentDerivesVariablesFromTheVerifiedHome(t *testing.T) {
 	} {
 		candidate := r
 		home := bad(&candidate)
-		if got, err := candidate.CacheEnvironment(base, home); got != nil || !errors.Is(err, ErrRequest) {
+		if got, err := candidate.CacheEnvironment(base, home, ""); got != nil || !errors.Is(err, ErrRequest) {
 			t.Fatalf("invalid cache derivation accepted: %q %v", got, err)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/allocationledger"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/hostlayout"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/quotapolicy"
 	"os"
@@ -71,22 +72,11 @@ func (p Policy) applyRequested(kind, key string, requested uint64, reserve func(
 		}
 		inodes = p.BenchInodes
 	case "shared":
-		switch key {
-		case "store":
-			name = "store"
-			path = filepath.Join(p.Root, "store")
-			size = p.StoreBytes
-			inodes = p.StoreInodes
-			fixed = 100
-		case "mirrors":
-			name = "mirrors"
-			path = filepath.Join(p.Root, "mirrors")
-			size = p.MirrorBytes
-			inodes = p.MirrorInodes
-			fixed = 101
-		default:
-			return zero, errors.New("unknown shared resource")
+		shared, e := allocationledger.SharedAllocation(p.Root, key, p.binding())
+		if e != nil {
+			return zero, e
 		}
+		name, path, size, inodes, fixed = key, shared.Path, shared.Bytes, shared.Inodes, shared.ProjectID
 	default:
 		return zero, errors.New("expected bench or shared")
 	}
@@ -203,7 +193,7 @@ func (p Policy) applyLedger(l ledger, kind, key, name, path string, requested, s
 			return zero, err
 		}
 	}
-	reserved := p.StoreInodes + p.MirrorInodes + p.ReserveInodes
+	reserved := p.StoreInodes + p.MirrorInodes + p.ReserveInodes + p.PayloadStoreInodes
 	for key, assignment := range l.Assignments {
 		if strings.HasPrefix(key, "bench:") && assignment.Bytes != 0 {
 			if reserved > 1<<60-p.BenchInodes {
@@ -216,7 +206,7 @@ func (p Policy) applyLedger(l ledger, kind, key, name, path string, requested, s
 		reserved += inodes
 	}
 	if (!known || p.upgradingInodes) && reserved > fs.Files {
-		needed, err := quotapolicy.ReservationBytes(p.StoreBytes+p.MirrorBytes+p.ReserveBytes, l.Assignments, kind == "bench" && !known, size)
+		needed, err := quotapolicy.ReservationBytes(p.StoreBytes+p.MirrorBytes+p.ReserveBytes+p.PayloadStoreBytes, l.Assignments, kind == "bench" && !known, size)
 		if err != nil {
 			return zero, err
 		}
@@ -249,7 +239,7 @@ func (p Policy) applyLedger(l ledger, kind, key, name, path string, requested, s
 		}
 	} else {
 		// Reserve all shared caps even before those projects are first materialized.
-		used, err := quotapolicy.ReservationBytes(p.StoreBytes+p.MirrorBytes+p.ReserveBytes, l.Assignments, kind == "bench", size)
+		used, err := quotapolicy.ReservationBytes(p.StoreBytes+p.MirrorBytes+p.ReserveBytes+p.PayloadStoreBytes, l.Assignments, kind == "bench", size)
 		if err != nil {
 			return zero, err
 		}
@@ -344,6 +334,9 @@ func (p Policy) applyLedger(l ledger, kind, key, name, path string, requested, s
 		if e = initialize(a); e != nil {
 			return zero, e
 		}
+		return a, nil
+	}
+	if name == "payload-store" { // root's until the payload helper hands it to the store's account
 		return a, nil
 	}
 	if e = os.Chown(path, p.OwnerUID, p.OwnerGID); e != nil {

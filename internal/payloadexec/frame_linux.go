@@ -22,3 +22,6 @@ func readInvocation(input *os.File, timeout time.Duration) (*InspectionRequest, 
 func readAnyInvocation(input *os.File, timeout time.Duration) (*InspectionRequest, *registeredinspection.PreparationRequest, Request, error) {
 	return payloadwire.ReadAnyInvocation(input, timeout)
 }
+func readHelperInvocation(input *os.File, timeout time.Duration) (payloadwire.Invocation, error) {
+	return payloadwire.ReadHelperInvocation(input, timeout)
+}

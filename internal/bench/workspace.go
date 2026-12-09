@@ -3,7 +3,7 @@ package bench
 import (
 	"context"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
-
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadfetch"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/repository"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/statestore"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
@@ -51,7 +51,7 @@ func (s Store) workspaceGit(ctx context.Context, dir string, args ...string) (st
 func (s Store) workspacePreparation() workspaceprep.Manager {
 	return workspaceprep.Manager{State: s.State, Data: s.Data, CgroupRoot: s.CgroupRoot,
 		Update: s.transactionSQL, Read: s.read, Gate: s.executionGate, Git: s.workspaceGit,
-		Backend: s.backend(), Admit: s.admit, Quota: s.ensureBenchQuota, FreshQuota: s.workerStorage().VerifyFreshQuota, ReserveLog: s.reserveLog, Seal: s.sealRunLog}
+		Backend: s.backend(), Admit: s.admit, Quota: s.ensureBenchQuota, FreshQuota: s.workerStorage().VerifyFreshQuota, ReserveLog: s.reserveLog, Seal: s.sealRunLog, Store: payloadfetch.Planner{Data: s.Data, State: s.State}.Use}
 }
 func (s Store) workspaceLifecycle() workspace.Lifecycle {
 	return workspace.Lifecycle{State: s.State, Data: s.Data, Timeout: s.MirrorTimeout,

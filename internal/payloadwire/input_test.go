@@ -1,4 +1,4 @@
-package payloadexec
+package payloadwire
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestFinitePayloadInputEnvelopeRoundTrip(t *testing.T) {
-	raw, err := launchRequest().Bytes()
+	raw, err := payloadRequest().Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestFinitePayloadInputEnvelopeRoundTrip(t *testing.T) {
 }
 
 func TestPayloadInputPreservesDefaultAndRefusesWrongKindBoundsAndEncoding(t *testing.T) {
-	r := launchRequest()
+	r := payloadRequest()
 	raw, err := r.Bytes()
 	if err != nil {
 		t.Fatal(err)
@@ -51,14 +51,14 @@ func TestPayloadInputPreservesDefaultAndRefusesWrongKindBoundsAndEncoding(t *tes
 	if _, err := r.Bytes(); !errors.Is(err, ErrRequest) {
 		t.Fatalf("oversized input: %v", err)
 	}
-	r = launchRequest()
+	r = payloadRequest()
 	r.Kind = "git"
 	r.Arguments = []string{"git", "status"}
 	r.Input = []byte{1}
 	if _, err := r.Bytes(); !errors.Is(err, ErrRequest) {
 		t.Fatalf("Git input field accepted: %v", err)
 	}
-	original, err := launchRequest().Bytes()
+	original, err := payloadRequest().Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestPayloadInputPreservesDefaultAndRefusesWrongKindBoundsAndEncoding(t *tes
 			t.Fatalf("noncanonical input %s: %v", field, err)
 		}
 	}
-	r = launchRequest()
+	r = payloadRequest()
 	r.Input = []byte{1}
 	r.Arguments = []string{"sh", strings.Repeat("x", MaxRequest)}
 	if _, err := r.Bytes(); !errors.Is(err, ErrRequest) {

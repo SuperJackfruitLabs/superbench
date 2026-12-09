@@ -290,11 +290,10 @@ func (m Manager) member(ctx context.Context, key, token string, plan memberPlan,
 	}); err != nil || skip {
 		return err
 	}
-	return m.execute(ctx, key, token, plan, offline)
+	return m.execute(ctx, key, token, plan, m.Store.For(ctx, m.current, key, plan.member, plan.config), offline)
 }
 
-// environment is a legacy stage's cache environment, or for a Fresh stage no
-// daemon environment and the typed cache modes its helper derives them from.
+// environment is a legacy stage's cache environment, or a Fresh stage's typed modes for its helper.
 func (m Manager) environment(ctx context.Context, b *model.Bench, plan memberPlan) ([]string, *payloadcache.Modes, error) {
 	if fresh, err := freshtree.Selected(m.Fresh, m.State, b); err != nil || fresh {
 		caches, err := freshtree.Environment(plan.config, err)
@@ -337,7 +336,7 @@ func (m Manager) checkPrepared(ctx context.Context, b *model.Bench) error {
 			if c != nil && c.Hooks() {
 				return errors.New("configured workspace setup requires successful execution evidence")
 			}
-			_, err := freshtree.FrozenCommand(ctx, m.Fresh, m.State, b, member, c, filepath.Dir(filepath.Dir(b.Path)), false)
+			_, err := freshtree.FrozenCommand(ctx, m.Fresh, m.State, b, member, c, filepath.Dir(filepath.Dir(b.Path)), false, "")
 			if !errors.Is(err, setup.ErrNoLockfile) {
 				return errors.New("frozen workspace setup requires successful execution evidence")
 			}

@@ -46,6 +46,50 @@ type Binding struct {
 	OwnerUID, OwnerGID                                    int
 	BenchBytes, StoreBytes, MirrorBytes, ReserveBytes     uint64
 	BenchInodes, StoreInodes, MirrorInodes, ReserveInodes uint64
+	// The payload store's caps are optional policy, never pinned in the
+	// ledger's header: adding them to a running host's policy changes no
+	// binding or operation authority. Its own row pins them once allocated.
+	PayloadStoreBytes, PayloadStoreInodes uint64 `json:"-"`
+}
+
+// PayloadStoreProject is the payload store's fixed quota project.
+const PayloadStoreProject = 102
+
+// Shared is a fixed shared allocation's place and caps under a policy.
+type Shared struct {
+	Path          string
+	ProjectID     uint32
+	Bytes, Inodes uint64
+}
+
+// SharedAllocation is one of the fixed shared allocations: the daemon's
+// store (project 100), the mirrors (101) and, when the policy sets its
+// budget, the payload store (102).
+func SharedAllocation(root, name string, b Binding) (Shared, error) {
+	switch name {
+	case "store":
+		return Shared{filepath.Join(root, "store"), 100, b.StoreBytes, b.StoreInodes}, nil
+	case "mirrors":
+		return Shared{filepath.Join(root, "mirrors"), 101, b.MirrorBytes, b.MirrorInodes}, nil
+	case "payload-store":
+		if b.PayloadStoreBytes == 0 {
+			return Shared{}, errors.New("the host policy sets no payload store budget (PayloadStoreBytes, PayloadStoreInodes)")
+		}
+		return Shared{filepath.Join(root, "payload-store"), PayloadStoreProject, b.PayloadStoreBytes, b.PayloadStoreInodes}, nil
+	}
+	return Shared{}, errors.New("unknown shared resource")
+}
+
+// ValidPayloadStore checks the payload store's optional caps: both zero (no
+// store), or positive whole KiB at most 1 PiB and an inode count at most 2^40.
+func (b Binding) ValidPayloadStore() error {
+	if (b.PayloadStoreBytes == 0) != (b.PayloadStoreInodes == 0) {
+		return errors.New("the payload store needs both PayloadStoreBytes and PayloadStoreInodes, or neither")
+	}
+	if b.PayloadStoreBytes != 0 && (b.PayloadStoreBytes < 1024 || b.PayloadStoreBytes%1024 != 0 || b.PayloadStoreBytes > 1<<50 || b.PayloadStoreInodes > 1<<40) {
+		return errors.New("payload store budgets must be positive whole KiB, at most 1 PiB, and at most 2^40 inodes")
+	}
+	return nil
 }
 
 func (l Ledger) FreshBench(key string) bool {
@@ -77,6 +121,8 @@ func (l Ledger) Header(expected Binding, upgrading bool) error {
 			return errors.New("invalid quota ledger identity or policy binding")
 		}
 		actual, expected := *l.Binding, expected
+		actual.PayloadStoreBytes, actual.PayloadStoreInodes = 0, 0
+		expected.PayloadStoreBytes, expected.PayloadStoreInodes = 0, 0
 		if upgrading {
 			actual.BenchInodes, actual.StoreInodes, actual.MirrorInodes, actual.ReserveInodes = 0, 0, 0, 0
 			expected.BenchInodes, expected.StoreInodes, expected.MirrorInodes, expected.ReserveInodes = 0, 0, 0, 0
@@ -111,20 +157,12 @@ func (l Ledger) Validate(root string, p Binding, upgrading bool) error {
 		var path string
 		var bytes, inodes uint64
 		switch name {
-		case "store":
-			path = filepath.Join(root, "store")
-			bytes = p.StoreBytes
-			inodes = p.StoreInodes
-			if a.ProjectID != 100 {
-				return errors.New("invalid store project")
+		case "store", "mirrors", "payload-store":
+			shared, err := SharedAllocation(root, name, p)
+			if err != nil || a.ProjectID != shared.ProjectID {
+				return errors.New("invalid shared project, or a shared allocation the policy has no budget for")
 			}
-		case "mirrors":
-			path = filepath.Join(root, "mirrors")
-			bytes = p.MirrorBytes
-			inodes = p.MirrorInodes
-			if a.ProjectID != 101 {
-				return errors.New("invalid mirror project")
-			}
+			path, bytes, inodes = shared.Path, shared.Bytes, shared.Inodes
 		default:
 			if len(name) < 7 || name[:6] != "bench:" || !Key.MatchString(name[6:]) || a.ProjectID < 10000 || a.ProjectID >= l.Next {
 				return errors.New("invalid bench allocation")

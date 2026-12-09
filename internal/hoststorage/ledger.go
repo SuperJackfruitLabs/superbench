@@ -11,7 +11,7 @@ type policyBinding = allocationledger.Binding
 func (p Policy) AllocationBinding() allocationledger.Binding { return p.binding() }
 
 func (p Policy) binding() policyBinding {
-	return policyBinding{OperationJournal: p.OperationJournal, OwnerUID: p.OwnerUID, OwnerGID: p.OwnerGID, BenchBytes: p.BenchBytes, StoreBytes: p.StoreBytes, MirrorBytes: p.MirrorBytes, ReserveBytes: p.ReserveBytes, BenchInodes: p.BenchInodes, StoreInodes: p.StoreInodes, MirrorInodes: p.MirrorInodes, ReserveInodes: p.ReserveInodes}
+	return policyBinding{OperationJournal: p.OperationJournal, OwnerUID: p.OwnerUID, OwnerGID: p.OwnerGID, BenchBytes: p.BenchBytes, StoreBytes: p.StoreBytes, MirrorBytes: p.MirrorBytes, ReserveBytes: p.ReserveBytes, BenchInodes: p.BenchInodes, StoreInodes: p.StoreInodes, MirrorInodes: p.MirrorInodes, ReserveInodes: p.ReserveInodes, PayloadStoreBytes: p.PayloadStoreBytes, PayloadStoreInodes: p.PayloadStoreInodes}
 }
 
 func (p Policy) ledgerHeader(l ledger) error            { return l.Header(p.binding(), p.upgradingInodes) }

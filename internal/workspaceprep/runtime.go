@@ -15,6 +15,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/history"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadfetch"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/statepath"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/transferguard"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
@@ -43,6 +44,7 @@ type Manager struct {
 	Seal       func(string, *output.Capture, *int, bool) error
 	// Fresh selects the payload route for a Fresh tree; nil uses freshtree.Select.
 	Fresh freshtree.Selector
+	Store payloadfetch.StoreFunc // the shared package store for a Fresh member's stage; nil never uses it
 }
 
 func (m Manager) validate() error {

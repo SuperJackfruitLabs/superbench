@@ -2,6 +2,7 @@ package freshtree
 
 import (
 	"context"
+	"errors"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
@@ -31,7 +32,10 @@ func Inputs(ctx context.Context, s Selector, state string, b *model.Bench, membe
 }
 
 // FrozenCommand selects lockfile-driven setup for a member without hooks.
-func FrozenCommand(ctx context.Context, s Selector, state string, b *model.Bench, member model.WorkspaceMember, c *setup.Config, data string, offline bool) ([]string, error) {
+// Store, when set, is the data root whose shared package store the daemon
+// filled for this member's committed lockfile: the install then reads it
+// offline instead of the member's own cache.
+func FrozenCommand(ctx context.Context, s Selector, state string, b *model.Bench, member model.WorkspaceMember, c *setup.Config, data string, offline bool, store string) ([]string, error) {
 	tree, err := Resolve(s, state, b)
 	if err != nil {
 		return nil, err
@@ -47,7 +51,33 @@ func FrozenCommand(ctx context.Context, s Selector, state string, b *model.Bench
 	if err != nil {
 		return nil, err
 	}
+	if store != "" {
+		return FrozenFromStore(in, paths, store)
+	}
 	return Frozen(in, paths, offline)
+}
+
+// Manifests are the SHA-256 digests of a Fresh member's dependency files as
+// the helper observed them in the bench, by name; absent files are missing.
+func Manifests(ctx context.Context, s Selector, state string, b *model.Bench, member model.WorkspaceMember) (map[string]string, error) {
+	tree, err := Resolve(s, state, b)
+	if err != nil || tree == nil {
+		return nil, errors.Join(ErrUnavailable, err)
+	}
+	in, err := tree.Inputs(ctx, b, member.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err = in.Validate(); err != nil {
+		return nil, err
+	}
+	found := map[string]string{}
+	for _, f := range in.Manifests {
+		if f.Present {
+			found[f.Name] = f.SHA256
+		}
+	}
+	return found, nil
 }
 
 // StageTransport is nil for a legacy checkout, which the daemon runs directly.

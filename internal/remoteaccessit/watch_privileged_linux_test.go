@@ -70,6 +70,10 @@ func TestMain(m *testing.M) {
 		os.Exit(discardDaemon())
 	case os.Getenv(cachesDaemonMode) == "1":
 		os.Exit(cachesDaemon())
+	case os.Getenv(storeDaemonMode) == "1":
+		os.Exit(storeDaemon())
+	case os.Getenv(storeProbeMode) != "":
+		os.Exit(storeProbe())
 	}
 	os.Exit(m.Run())
 }

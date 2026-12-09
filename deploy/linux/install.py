@@ -8,6 +8,12 @@ from those accounts, --activation writes the all-false activation file, and
 --storage writes the indexed storage policy and initializes its empty ledger once.
 Starting or enabling the service is a separate operator action after configuration.
 
+A managed install also places the superbench-cache account, which owns the shared
+package store for Fresh workspaces and never runs repository code; --prepare and,
+on the live root, --upgrade create it. The store itself is optional host policy
+(PayloadStoreBytes and PayloadStoreInodes in the storage budgets); see
+docs/caches.md.
+
 A managed install also places bench-web, its superbench-web account and its unit;
 the unit is never enabled or started. On the live root, --prepare and --upgrade
 create that account and record its uid as BENCHD_WEB_RELAY_UID in benchd.env.
@@ -89,6 +95,10 @@ PAYLOAD_ACCOUNT = "superbench-payload"
 # benchd's web relay uid. It holds no grants of its own.
 WEB_ACCOUNT = "superbench-web"
 WEB_SYSUSERS = "/usr/lib/sysusers.d/superbench-web.conf"
+# The shared package store's account (internal/payloadstore.Account): no login, no
+# home, no sudo, its own group; the payload helper drops to it to fill the store.
+CACHE_ACCOUNT = "superbench-cache"
+CACHE_SYSUSERS = "/usr/lib/sysusers.d/superbench-cache.conf"
 DATA_ROOT = "/srv/superbench-data"
 STATE_ROOT = "/var/lib/superbench/state"
 # superbench-start passes the unit's delegated cgroup; this is its standard path.
@@ -109,6 +119,8 @@ QUOTA_PARENT = "/var/lib/superbench-quota"
 LEDGER = QUOTA_PARENT + "/ledger"
 BYTE_BUDGETS = ("BenchBytes", "StoreBytes", "MirrorBytes", "ReserveBytes")
 INODE_BUDGETS = ("BenchInodes", "StoreInodes", "MirrorInodes", "ReserveInodes")
+# The payload store's caps are optional: both, or neither (no store).
+STORE_BUDGETS = ("PayloadStoreBytes", "PayloadStoreInodes")
 LEGACY_STORAGE = ("in-place conversion of a legacy storage policy or ledger to the indexed "
                   "operation journal is not supported; see docs/pilot-installation.md")
 # Conservative path syntax: Go and Python encode these bytes identically in JSON.
@@ -161,14 +173,16 @@ def read_budgets(path):
     if not isinstance(document, tuple) or len(dict(document[1])) != len(document[1]):
         raise ValueError("storage budgets must be one JSON object without duplicate keys")
     budgets = dict(document[1])
-    if sorted(budgets) != sorted(BYTE_BUDGETS + INODE_BUDGETS):
-        raise ValueError("storage budgets need exactly: " + ", ".join(BYTE_BUDGETS + INODE_BUDGETS))
+    store = set(budgets) & set(STORE_BUDGETS)
+    if sorted(set(budgets) - store) != sorted(BYTE_BUDGETS + INODE_BUDGETS) or store and len(store) != 2:
+        raise ValueError("storage budgets need exactly: " + ", ".join(BYTE_BUDGETS + INODE_BUDGETS)
+                         + " (and optionally both " + " and ".join(STORE_BUDGETS) + ")")
     for name, value in budgets.items():
         if type(value) is not int:
             raise ValueError("storage budget must be an integer: " + name)
-        if name in BYTE_BUDGETS and not (1024 <= value <= 1 << 50 and value % 1024 == 0):
+        if name in BYTE_BUDGETS + STORE_BUDGETS[:1] and not (1024 <= value <= 1 << 50 and value % 1024 == 0):
             raise ValueError("byte budgets must be positive whole KiB, at most 1 PiB: " + name)
-        if name in INODE_BUDGETS and not 0 < value <= 1 << 40:
+        if name in INODE_BUDGETS + STORE_BUDGETS[1:] and not 0 < value <= 1 << 40:
             raise ValueError("inode budgets must be explicit positive counts, at most 2^40: " + name)
     return budgets
 
@@ -180,7 +194,7 @@ def storage_document(daemon, budgets):
     """
     policy = {"OperationJournal": "indexed-v2", "Root": DATA_ROOT, "Ledger": LEDGER,
               "OwnerUID": daemon[0], "OwnerGID": daemon[1]}
-    policy.update((name, budgets[name]) for name in BYTE_BUDGETS + INODE_BUDGETS)
+    policy.update((name, budgets[name]) for name in BYTE_BUDGETS + INODE_BUDGETS + STORE_BUDGETS if name in budgets)
     return {STORAGE_FILE: ((json.dumps(policy, indent=2) + "\n").encode(), 0o644)}
 
 
@@ -323,14 +337,14 @@ def account_ids(name, getpwnam=pwd.getpwnam, getgrnam=grp.getgrnam, getpwall=pwd
     if user.pw_gid != group.gr_gid or user.pw_uid == 0 or user.pw_shell not in NOLOGIN:
         raise ValueError("refusing a foreign account (expected a nologin system account "
                          "with its own group): " + name)
-    # Socket clients join the daemon's group; nobody may share the payload's,
-    # as a supplementary member or through another account's primary group.
-    if name == PAYLOAD_ACCOUNT:
+    # Socket clients join the daemon's group; nobody may share the payload's or
+    # the store account's, as a supplementary member or another's primary group.
+    if name in (PAYLOAD_ACCOUNT, CACHE_ACCOUNT):
         if group.gr_mem:
-            raise ValueError("the payload group must have no members: " + name)
+            raise ValueError("the " + name + " group must have no members")
         others = sorted(u.pw_name for u in getpwall() if u.pw_gid == group.gr_gid and u.pw_name != name)
         if others:
-            raise ValueError("the payload group must be no other account's primary group: " + ", ".join(others))
+            raise ValueError("the " + name + " group must be no other account's primary group: " + ", ".join(others))
     return user.pw_uid, user.pw_gid
 
 
@@ -418,6 +432,7 @@ def packaged(managed):
             (here / "superbench-payload.sysusers").read_bytes(), 0o644)
         result[WEB_UNIT_FILE] = ((here / "superbench-web.service").read_bytes(), 0o644)
         result[WEB_SYSUSERS[1:]] = ((here / "superbench-web.sysusers").read_bytes(), 0o644)
+        result[CACHE_SYSUSERS[1:]] = ((here / "superbench-cache.sysusers").read_bytes(), 0o644)
     return result
 
 
@@ -699,6 +714,40 @@ def web_account(root, run, lookup):
     publish(path, "".join(lines).encode("ascii"), stat.S_IMODE(st.st_mode), replace=True)
 
 
+NO_CACHE = ("warning: the %s account could not be created or is not ours (%s); Fresh workspaces keep their "
+            "own per-bench caches until it exists. Fix the account and rerun.")
+
+
+def cache_uid(lookup):
+    """superbench-cache's uid: its own no-login account, never the daemon's, payload's or web's."""
+    uid = lookup(CACHE_ACCOUNT)[0]
+    for other in (DAEMON_ACCOUNT, PAYLOAD_ACCOUNT, WEB_ACCOUNT):
+        try:
+            if lookup(other)[0] == uid:
+                raise ValueError("the %s uid must differ from the %s account's: %d" % (CACHE_ACCOUNT, other, uid))
+        except MissingAccount:
+            continue
+    return uid
+
+
+def preflight_cache(lookup):
+    """Before any effect: a foreign superbench-cache refuses; sysusers would keep it."""
+    try:
+        cache_uid(lookup)
+    except MissingAccount:
+        pass
+
+
+def cache_account(run, lookup):
+    """Create superbench-cache. Without it the payload helper refuses every store fetch and
+    Fresh workspaces keep their own caches; everything else is installed, with a warning."""
+    try:
+        run(["systemd-sysusers", CACHE_SYSUSERS], check=True)
+        cache_uid(lookup)
+    except (subprocess.CalledProcessError, ValueError) as error:
+        print(NO_CACHE % (CACHE_ACCOUNT, error), file=sys.stderr)
+
+
 # The only capability bench-web is ever given, and only for a port below 1024.
 WEB_DROPIN = "etc/systemd/system/superbench-web.service.d/bind-port.conf"
 WEB_DROPIN_BODY = (b"# Written by the SuperBench installer: web_acme is on or web_address's port is below 1024.\n"
@@ -871,6 +920,7 @@ def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount
     web = args.managed and (args.prepare or upgrade is not None and live)
     if web:
         preflight_web(args.root, lookup)
+        preflight_cache(lookup)
         low = web_low_port(args.root)
     # Validate the exact sudo policy before installing any live/staged files.
     if args.managed and platform.system() == "Linux":
@@ -883,6 +933,7 @@ def apply(args, run=subprocess.run, lookup=account_ids, mounted=check_data_mount
             sysusers.append("/usr/lib/sysusers.d/superbench-payload.conf")
         run(["systemd-sysusers", *sysusers], check=True)
     if web:
+        cache_account(run, lookup)
         # After the daemon's account: superbench-web joins its group.
         web_account(args.root, run, lookup)
         web_capability(args.root, low)

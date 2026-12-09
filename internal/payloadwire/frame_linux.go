@@ -5,6 +5,7 @@ package payloadwire
 import (
 	"encoding/binary"
 	"errors"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadstore"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/registeredinspection"
 	"io"
 	"os"
@@ -38,15 +39,39 @@ func ReadInvocation(input *os.File, timeout time.Duration) (*InspectionRequest, 
 	return inspection, request, err
 }
 func ReadAnyInvocation(input *os.File, timeout time.Duration) (inspection *InspectionRequest, preparation *registeredinspection.PreparationRequest, request Request, err error) {
-	err = readFramed(input, timeout, MaxRequest, func(raw []byte, reader *os.File) error {
+	invocation, err := ReadHelperInvocation(input, timeout)
+	if err == nil && invocation.Fetch != nil {
+		err = ErrFrame // only the helper's own dispatch takes a store fetch
+	}
+	if err != nil {
+		return nil, nil, Request{}, err
+	}
+	return invocation.Inspection, invocation.Preparation, invocation.Request, nil
+}
+
+// Invocation is exactly one helper frame: an inspection, a preparation
+// inspection, a store fetch or an execution request. Each parser accepts only
+// its own canonical form, so no frame is ever read as another kind.
+type Invocation struct {
+	Inspection  *InspectionRequest
+	Preparation *registeredinspection.PreparationRequest
+	Fetch       *payloadstore.Request
+	Request     Request
+}
+
+func ReadHelperInvocation(input *os.File, timeout time.Duration) (Invocation, error) {
+	var v Invocation
+	err := readFramed(input, timeout, MaxRequest, func(raw []byte, reader *os.File) error {
 		if candidate, parseErr := ParseInspectionRequest(raw); parseErr == nil {
-			inspection = &candidate
+			v.Inspection = &candidate
 		} else if candidate, parseErr := registeredinspection.ParsePreparationRequest(raw); parseErr == nil {
-			preparation = &candidate
-		} else if request, parseErr = ParseRequest(raw); parseErr != nil {
+			v.Preparation = &candidate
+		} else if candidate, parseErr := payloadstore.Parse(raw); parseErr == nil {
+			v.Fetch = &candidate
+		} else if v.Request, parseErr = ParseRequest(raw); parseErr != nil {
 			return errors.Join(ErrFrame, parseErr)
 		}
-		if inspection != nil || preparation != nil || request.Kind == "payload" {
+		if v.Inspection != nil || v.Preparation != nil || v.Fetch != nil || v.Request.Kind == "payload" {
 			var extra [1]byte
 			n, err := reader.Read(extra[:])
 			if n != 0 || err != io.EOF {
@@ -56,9 +81,9 @@ func ReadAnyInvocation(input *os.File, timeout time.Duration) (inspection *Inspe
 		return nil
 	})
 	if err != nil {
-		return nil, nil, Request{}, err
+		return Invocation{}, err
 	}
-	return inspection, preparation, request, nil
+	return v, nil
 }
 
 // ReadSessionFrame accepts only a session frame. It stops at the frame's last

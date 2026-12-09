@@ -105,7 +105,9 @@ func (p Policy) OperationAuthority(ctx context.Context) (string, error) {
 	if data != endData || ledgerRoot != endLedger || ledgerFS != endLedgerFS || mount != endMount || uuid != endUUID {
 		return "", errors.New("operation storage authority changed during inspection")
 	}
-	digest, err := storageproof.AuthorityDigest(p, storageproof.Root(data), storageproof.Root(ledgerRoot), ledgerFS, mount, uuid, header, storageDigest(anchor))
+	pinned := p // the payload store's optional caps are pinned by its own ledger row, not the authority
+	pinned.PayloadStoreBytes, pinned.PayloadStoreInodes = 0, 0
+	digest, err := storageproof.AuthorityDigest(pinned, storageproof.Root(data), storageproof.Root(ledgerRoot), ledgerFS, mount, uuid, header, storageDigest(anchor))
 	if err != nil {
 		return "", err
 	}

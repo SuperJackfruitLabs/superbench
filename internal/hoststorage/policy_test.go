@@ -10,7 +10,7 @@ func testPolicy() Policy {
 	return Policy{Root: "/bench", Ledger: "/var/lib/superbench-quota", OwnerUID: 1000, OwnerGID: 1000, BenchBytes: 8 << 20, StoreBytes: 16 << 20, MirrorBytes: 16 << 20, ReserveBytes: 64 << 20, BenchInodes: 128, StoreInodes: 256, MirrorInodes: 512, ReserveInodes: 256}
 }
 func TestPolicyRejectsUnsafePathsAndBudgets(t *testing.T) {
-	for _, name := range []string{"root", "relative", "metachar", "overlap", "reverse-overlap", "owner", "fraction", "huge", "journal"} {
+	for _, name := range []string{"root", "relative", "metachar", "overlap", "reverse-overlap", "owner", "fraction", "huge", "journal", "half-store"} {
 		t.Run(name, func(t *testing.T) {
 			p := testPolicy()
 			switch name {
@@ -32,6 +32,8 @@ func TestPolicyRejectsUnsafePathsAndBudgets(t *testing.T) {
 				p.BenchBytes = 1025
 			case "huge":
 				p.BenchBytes = 1 << 60
+			case "half-store":
+				p.PayloadStoreBytes = 1 << 30 // without its inode cap
 			}
 			if p.Validate() == nil {
 				t.Fatal("unsafe policy accepted")

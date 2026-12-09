@@ -82,6 +82,11 @@ TESTS = (
     ('remoteaccessit', 'TestInstalledFreshLockfileSetup', (
         'CACHES_FRESH_NPM_LOCKFILE_PREPARED', 'CACHES_FRESH_NPM_FALSE_PREPARED',
         'CACHES_IN_BENCH_RUNTIME_HOME_NOT_CHECKOUT', 'CACHES_HELPER_DERIVED_ENVIRONMENT')),
+    ('remoteaccessit', 'TestInstalledSharedPackageStore', (
+        'STORE_SECOND_BENCH_FETCHES_NOTHING', 'STORE_PAYLOAD_CANNOT_WRITE',
+        'STORE_CACHE_ACCOUNT_CANNOT_READ_BENCH', 'STORE_FALLBACK_FALSE_SETTING',
+        'STORE_FALLBACK_FAILED_FETCH', 'STORE_FALLBACK_FULL_STORE', 'STORE_GO_PROXY_FROM_HELPER',
+        'STORE_TAMPERED_ENTRY_FAILS_INSTALL')),
     ('remoteaccess', 'TestInstalledPublicListener', (
         'PUBLIC_TWO_LISTENERS', 'PUBLIC_BLOCK', 'PUBLIC_FLEET_UNAFFECTED', 'PUBLIC_OFF_ONE_PORT')),
 )
@@ -236,9 +241,9 @@ def inside(binary, selector):
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
                     'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions',
                     'TestInstalledOIDCSessions', 'TestInstalledWebContentReads', 'TestInstalledDiscard',
-                    'TestInstalledFreshLockfileSetup'):
+                    'TestInstalledFreshLockfileSetup', 'TestInstalledSharedPackageStore'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
-    if selector == 'TestInstalledFreshLockfileSetup':
+    if selector in ('TestInstalledFreshLockfileSetup', 'TestInstalledSharedPackageStore'):
         # The workflow's Node toolchain, which the fixture shows the payload account.
         environment['SUPERBENCH_FIXTURE_NODE'] = os.environ.get('SUPERBENCH_FIXTURE_NODE', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
@@ -349,7 +354,7 @@ def main():
                              'SUPERBENCH_EXECUTION_CGROUP_ROOT': str(cgroup),
                              'SUPERBENCH_IDENTITY_ORIGINAL_MNT': os.readlink('/proc/1/ns/mnt'),
                              'SUPERBENCH_IDENTITY_ORIGINAL_NET': os.readlink('/proc/1/ns/net')}
-            if selector == 'TestInstalledFreshLockfileSetup':
+            if selector in ('TestInstalledFreshLockfileSetup', 'TestInstalledSharedPackageStore'):
                 namespace_env['SUPERBENCH_FIXTURE_NODE'] = shutil.which('node') or ''
             log = run(['unshare', '--mount', '--net', '--propagation', 'private', sys.executable,
                        str(Path(__file__).resolve()), '--inside', str(binary), selector],
