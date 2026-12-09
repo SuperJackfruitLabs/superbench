@@ -6,6 +6,8 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.14 — 2026-12-09
+
 - Added: `discard` and `discard_admin` return a held workspace to its last confirmed checkpoint over
   the socket. In every member, uncommitted changes, untracked files and commits made since the
   checkpoint go; ignored files stay. What is removed is first kept under the state's
