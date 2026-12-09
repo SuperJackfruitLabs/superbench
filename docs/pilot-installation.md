@@ -337,7 +337,9 @@ root-owned file, for example `/root/superbench-budgets.json` (the eight fields o
 
 Every bench reserves its full `BenchBytes`, on top of the two shared caps and the
 reserve, so size the volume for the number of benches you expect: an allocation
-that would exceed the filesystem is refused. On a fresh host, with the data volume
+that would exceed the filesystem is refused. Two more budgets are optional, both or
+neither: `PayloadStoreBytes` and `PayloadStoreInodes` give Fresh workspaces their
+[shared package store](#shared-package-store), reserved like the shared caps. On a fresh host, with the data volume
 mounted, direct Linux root (a root login, not `sudo`) then runs:
 
 ```sh
@@ -1245,6 +1247,35 @@ socket with every switch off: while it runs, a connected AgentPod Node could hav
 a v1 `create` admitted, which `fresh_payload` normally refuses. If you use it,
 stop the Node first. Restart the service to apply any change. Turning a switch off later stops
 new work on that path; it does not erase obligations already recorded.
+
+### Shared package store
+
+A managed install (fresh with `--prepare`, or `--upgrade` on the live root) also places
+`/usr/lib/sysusers.d/superbench-cache.conf` and creates the `superbench-cache` account from
+it: a no-login system account with home `/nonexistent`, its own group with no members, and no sudo
+rule. It owns the shared read-only package store Fresh workspaces install from
+([caches](caches.md#the-shared-read-only-store)); the payload helper drops to it only to fetch a
+committed lockfile into the store, with scripts off. An existing `superbench-cache` that is not
+such an account, or that shares the daemon's, payload's or web's uid, refuses before anything is
+written. If the account cannot be created, the installer prints `warning: the superbench-cache
+account could not be created or is not ours …` and installs everything else; Fresh workspaces then
+keep their own caches. Fix the account and rerun the same command.
+
+The store itself is off until the storage policy gives it a budget. With the service running or
+not, as root:
+
+1. Add `"PayloadStoreBytes"` and `"PayloadStoreInodes"` (both; whole KiB and a positive count) to
+   `/etc/superbench/storage.json`, keeping its mode (0644) and owner (root). They are not part of
+   the ledger's pinned binding or the helper's storage authority, so no existing allocation or
+   operation record changes.
+2. Run `/usr/local/libexec/bench-quota apply shared payload-store`. It allocates
+   `/srv/superbench-data/payload-store` as XFS project 102 with those caps, root-owned and empty;
+   the first fetch hands it to `superbench-cache` (mode 2750, group `superbench-payload`).
+
+Without the budgets `apply shared payload-store` refuses and nothing changes. Once allocated, the
+store's ledger row pins its caps: changing them later is an explicit migration, as for the other
+shared caps. A rerun of `install.py --storage` compares the policy it would write, so give it the
+same budgets file, the store's included.
 
 ### SuperBench web
 

@@ -67,16 +67,27 @@ to the separate payload account. Setup there works as on this page, with one dif
 the caches live.
 
 - **Lockfile-driven setup.** A member with a `pnpm-lock.yaml` or `package-lock.json` and no
-  `[setup]` hooks runs the same frozen install, as the payload account.
-- **`[caches]`** is accepted. Every cache is the bench's own for now, in the member's runtime home
-  inside the bench: `.superbench-runtime/MEMBER/home/.cache/superbench/pnpm`, `npm`, `bun`,
-  `playwright`, `go-build` and `go-mod`. A `true` or unset key will mean the host's shared
-  read-only store once it exists; until then `true` and `false` both give the bench's own cache.
+  `[setup]` hooks runs a frozen install, as the payload account.
+- **The bench's own caches** are in the member's runtime home inside the bench:
+  `.superbench-runtime/MEMBER/home/.cache/superbench/pnpm`, `npm`, `bun`, `playwright`, `go-build`
+  and `go-mod`. They are outside every checkout, so they are never committed and need no
+  `.gitignore` entry, and they count against the bench's quota. SuperBench sets the variables in
+  the table above for the payload itself, from the runtime home it checked; a repository cannot
+  pass them.
+- **The host's shared read-only store**, when the host has one: `true` or an unset `pnpm`, `npm`
+  or `go` key fetches the member's committed lockfile (or `go.sum`) into the store once, and the
+  frozen install runs offline from it, so the next bench on the same lockfile downloads nothing.
+  Go modules are read from the store first by every payload. `false` keeps the bench's own cache,
+  online. `bun` and `playwright` have no store and are always the bench's own.
 
-These caches are outside every checkout, so they are never committed and need no `.gitignore`
-entry, and they count against the bench's quota. SuperBench sets the variables in the table above
-for the payload itself, from the runtime home it checked; a repository cannot pass them. Each
-workspace still downloads its dependencies itself on its first setup: plan disk and time for that.
+The store takes only registry packages pinned by integrity hashes: a lockfile with a Git, file or
+directory dependency, npm workspaces, or a lockfile or `package.json` the bench changed since its
+commit falls back to the bench's own cache, online, as does a failed fetch or a full store. Each
+member's setup log starts with one `superbench: caches:` line per manager saying which it used and
+why. After setup from the store, a pnpm member needs `pnpm install --config.confirmModulesPurge=false`
+once before `pnpm add`: pnpm notes the store its `node_modules` came from, and new packages go to
+the bench's own. Without a store each workspace downloads its dependencies itself on its first
+setup: plan disk and time for that.
 A member with no lockfile and no hooks is unchanged: setup runs nothing for it.
 
 ## `[quota]`

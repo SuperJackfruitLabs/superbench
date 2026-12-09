@@ -74,15 +74,100 @@ artifacts, not authoritative lease or setup-receipt state.
 ## On a Fresh workspace
 
 A Fresh workspace (created while `fresh_payload` is on) uses neither location
-above. Each member's caches live in its runtime home inside the bench,
+above. Each member's own caches live in its runtime home inside the bench,
 `.superbench-runtime/MEMBER/home/.cache/superbench/<name>`, outside the
 checkout, so they are never committed and count against the bench's quota. The
 settings travel to the payload helper as typed modes
 (`internal/payloadcache`, `superbench.payload-caches.v1`), never as paths or
-raw environment; the helper derives the same variables from the runtime home it
-verified, after dropping to the payload account. `true` or an unset key will
-select the host's shared read-only store once it exists; until then every
-setting is the bench's own cache.
+raw environment; the helper derives the variables from the runtime home it
+verified, after dropping to the payload account.
+
+### The shared read-only store
+
+A host can also keep one shared package store for every Fresh bench,
+`<data>/payload-store/`, with `pnpm/`, `npm/` and `go-mod/` beneath it. It is
+off until the operator gives it a budget (below). With it, `true` or an unset
+setting uses the store, and `false` keeps the bench's own cache.
+
+- **Who writes it.** Only `superbench-cache`, a system account the installer
+  creates: no login, no home, no sudo rule, its own group. The store is owned by
+  it, group `superbench-payload`, mode `2750`: the payload account reads it,
+  nobody else can list it, and nothing a bench runs can write it. The account
+  keeps its fetch records, locks and scratch directories in `.fetch/`, `0700`.
+- **What goes in.** Before a Fresh member's setup stage, `benchd` reads the
+  member's lockfile and `package.json` (or `go.mod` and `go.sum`) from its own
+  mirror at the workspace's commit, never from the bench, and asks the payload
+  helper to fetch them. The helper checks the daemon's scope, the account and
+  the store, drops to `superbench-cache` for good and runs, in a private scratch
+  directory holding only those files, with scripts off and the toolchains on the
+  fixed `PATH` `/usr/local/bin:/usr/bin:/bin`:
+
+  | Manager | Fetch, as `superbench-cache` | Install, as the payload, offline |
+  | --- | --- | --- |
+  | pnpm | `pnpm fetch --store-dir <store>/pnpm` | `pnpm install --frozen-lockfile --offline --store-dir <store>/pnpm --package-import-method clone-or-copy` |
+  | npm | `npm ci --ignore-scripts --cache <store>/npm`, then the scratch goes | `npm ci --offline --cache <store>/npm --logs-dir <own npm cache>/_logs` |
+  | Go | `go mod download` with `GOMODCACHE=<store>/go-mod`, the public proxy and checksum database only, no VCS, `GOTOOLCHAIN=local` | `GOPROXY=file://<store>/go-mod/cache/download,https://proxy.golang.org,direct`, `GOFLAGS=-mod=readonly`, the bench's own `GOMODCACHE` and `GOCACHE` |
+
+  Only lockfiles whose every package is a registry tarball pinned by an
+  integrity hash are fetched: a Git, `file:`, directory or Git-hosted
+  dependency, a workspace link in `package-lock.json`, npm workspaces, or a
+  `pnpm-lock.yaml` line that does not read plainly falls back. For pnpm only
+  `package.json`'s `packageManager` (a released `pnpm@x.y.z`) reaches the
+  scratch directory, so the fetch uses the pnpm the repository pins and the
+  store's layout matches the install's.
+- **Once per lockfile.** A fetch records the lockfile's digest; another bench
+  on the same lockfile fetches nothing. Fetches of one digest wait on each other.
+- **Checked on the way out.** pnpm and npm install from a store they cannot
+  write (proven on a real host: both read it as is), and every manager checks
+  what it reads against the lockfile's or `go.sum`'s hashes. A tampered entry
+  fails the install instead of reaching the bench.
+- **Only the setup install reads it for pnpm and npm.** Afterwards the bench's
+  pnpm and npm caches stay its own and writable, so `npm install` of a new
+  package works as before. pnpm records the store a `node_modules` was linked
+  from: to add a package to a pnpm member prepared from the store, reinstall it
+  against the bench's own store first, `pnpm install --config.confirmModulesPurge=false`.
+  Go reads the store first for every payload, so a new module still downloads,
+  into the bench's own module cache.
+
+### Falling back
+
+Each member's setup log opens with one line per manager saying which path it
+took and why, for example:
+
+```
+superbench: caches: npm: the host's shared package store (fetched for this lockfile, offline)
+superbench: caches: npm: this bench's own cache, online ([caches] npm = false)
+superbench: caches: go: this bench's own cache, online (the store's fetch failed: ...)
+```
+
+The bench's own cache, online, as without the store, is used when: the setting
+is `false`; the host has no store; the bench's lockfile or `package.json`
+differs from the commit; the store's policy refuses the lockfile; the fetch
+fails, the store's quota is full included; or the manager has no store (Bun,
+Playwright).
+
+### Turning the store on
+
+The store is its own XFS project (102) with its own caps, beside `store/` and
+`mirrors/`. Add both budgets to `/etc/superbench/storage.json` (or the
+installer's budgets file on a new host), then allocate it once as root:
+
+```json
+"PayloadStoreBytes": 21474836480,
+"PayloadStoreInodes": 2000000
+```
+
+```sh
+/usr/local/libexec/bench-quota apply shared payload-store
+```
+
+The budgets are reserved from the data volume like the other shared caps, so a
+host must have room for them. They are not part of the ledger's pinned
+binding: adding them changes no existing allocation. Once allocated, the store's
+row pins them, and changing them later needs the same explicit migration as any
+other cap. Without a budget, `apply shared payload-store` refuses and nothing
+changes. No collection of old store entries runs in this version; the quota
+bounds the store, and a full store only means fetches fail and benches fall back.
 
 These settings configure defaults for trusted commands. Explicit command flags
 can override tool configuration, and a process sharing the same uid can access

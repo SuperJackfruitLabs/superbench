@@ -40,25 +40,31 @@ own their package-manager flags. For custom hooks, `--offline` exports
 `BENCH_SETUP_OFFLINE=1` (otherwise `0`); it does not rewrite shell text or claim
 network isolation.
 
-**On a Fresh workspace, setup and `[caches]` work the same way, with the
-bench's own caches.** A Fresh workspace is one created while `fresh_payload` is
-on, and every host with remote access is such a host, because `remote_access`
-requires `fresh_payload`. Its tree belongs to the payload account
-(`internal/freshtree`). A member with a `pnpm-lock.yaml` or `package-lock.json`
-and no hooks runs the same frozen install, as the payload account, through the
-payload helper. Hooks run there too.
+**On a Fresh workspace, setup and `[caches]` work the same way.** A Fresh
+workspace is one created while `fresh_payload` is on, and every host with remote
+access is such a host, because `remote_access` requires `fresh_payload`. Its tree
+belongs to the payload account (`internal/freshtree`). A member with a
+`pnpm-lock.yaml` or `package-lock.json` and no hooks runs a frozen install, as
+the payload account, through the payload helper. Hooks run there too.
 
-The caches are the bench's own: they live in the member's runtime home,
+The bench's own caches live in the member's runtime home,
 `.superbench-runtime/MEMBER/home/.cache/superbench/` inside the bench (the
 aggregate root's in `.superbench-runtime/.root/home`), never in a checkout. So
 they are never committed, need no `.gitignore` entry, and count against the
-bench's quota. `[caches]` is accepted: `true` or an unset key will mean the
-host's shared read-only store once it exists; until then every setting, `true`
-or `false`, gives the bench's own cache. The daemon sends the helper only the
-typed selection (`superbench.payload-caches.v1`); the helper derives the cache
-variables from the runtime home it verified, after it drops to the payload
-account. A raw cache variable in a stage's environment is refused. Each
-workspace still downloads its dependencies itself on its first setup.
+bench's quota. The daemon sends the helper only the typed selection
+(`superbench.payload-caches.v1`); the helper derives the cache variables from
+the runtime home it verified, after it drops to the payload account. A raw cache
+variable in a stage's environment is refused.
+
+On a host with the shared read-only package store ([caches](caches.md#the-shared-read-only-store)),
+`true` or an unset setting fetches the member's committed lockfile into the store
+once, as the store's own account and with scripts off, and the frozen install
+then runs offline from the store: a second bench on the same lockfile downloads
+nothing. Go modules for a committed `go.sum` are fetched the same way and read
+from the store first. `false`, a host without the store, a bench whose lockfile
+differs from its commit, a lockfile with Git, file or directory dependencies, or
+a failed fetch give the bench's own cache, online. Each member's setup log opens
+with a `superbench: caches:` line per manager saying which path it took and why.
 
 ## Successful preparation and recovery
 

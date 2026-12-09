@@ -26,6 +26,7 @@ this before anything else on the site.
 | root | Installed binaries and configuration, the storage policy `/etc/superbench/storage.json`, the privileged quota ledger, and the parents of managed data | The staged unit runs `benchd` as the unprivileged `superbench` account; `benchd` itself does not refuse root (its default `--operator-uids` includes 0). Reap refuses root. |
 | The daemon account (`superbench` in the staged installer) | Private state (mode 0700) and runtime, the bench, cache and mirror directories it is assigned | A stable account, so lease and recovery ownership survive restarts. This is a trusted coding-agent account, not tenant isolation. |
 | The payload account (`superbench-payload` in the staged installer) | Every Fresh workspace's tree, mode 0700, and every process that runs in one: setup, runs, Git and remote sessions, each entered through the fixed payload helper | Used only with the default-off `fresh_payload` switch, and only by grouped workspaces. It is one account for every bench on the host, not one per bench: see [Two benches on one host](#two-benches-on-one-host). With the switch off, supervised commands run with the launching account's authority. |
+| The store account (`superbench-cache`) | The Fresh package store, `<data>/payload-store/`, mode 2750, group the payload's | No login, no home, no sudo rule, its own group. The payload helper drops to it only to fetch a committed lockfile into the store, with scripts off; it never runs repository code and cannot read any bench's tree. |
 
 Managed hosts get one sudo rule, `/etc/sudoers.d/superbench`. It permits only the fixed quota
 helper, which takes its logical allocation arguments and refuses `--policy` from sudo callers, and
@@ -137,6 +138,16 @@ grouped workspaces created while `fresh_payload` is on, which every host with re
   wherever it can reach it by path. It can also see the payload account's other processes, other
   benches' runs and live sessions included, through `/proc` and ptrace, as far as the kernel's
   ptrace settings allow.
+- **The Fresh package store is read-only to every bench.** On a host with the store
+  ([Quotas, mirrors and stores](/concepts/quotas-and-stores/#the-fresh-package-store)), only the
+  `superbench-cache` account writes it. The payload account reads it through its group and can
+  create, change, rename or remove nothing in it, so nothing one bench writes is read by another
+  through the store. What enters it is a committed lockfile `benchd` read from its own mirror,
+  never from a bench, fetched by the store account with scripts off, and only when every package
+  is a registry tarball pinned by an integrity hash. pnpm, npm and Go check what they read from it
+  against those hashes, so a changed entry fails the install. The store account cannot list or
+  read a bench's tree. The bench's own pnpm, npm, Bun, Playwright and Go caches stay in its own
+  tree.
 - **Writers and runs share the host network; only watchers are loopback-only.** A writer's remote
   session and every supervised run use the host's network namespace, so a service one of them
   listens on, on loopback or an abstract Unix socket, is reachable from the others. A watcher's
