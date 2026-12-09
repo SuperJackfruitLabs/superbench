@@ -65,15 +65,22 @@ var shapes = map[string]shape{
 	"checkpoint": {[]string{"key", "lease_token"}, nil}, "release": {[]string{"key", "lease_token"}, nil},
 	"stop": {[]string{"key", "lease_token"}, nil}, "stop_admin": {[]string{"key"}, nil}, "archive": {[]string{"key"}, nil},
 	"reclaim": {[]string{"key"}, nil},
+	"discard": {[]string{"key", "lease_token", "request_id"}, nil}, "discard_admin": {[]string{"key", "request_id"}, nil},
 }
 
 func Known(operation string) bool { _, ok := shapes[operation]; return ok }
 func Growth(operation string) bool {
 	switch operation {
-	case "create", "recover", "lease", "run", "setup":
+	case "create", "recover", "lease", "run", "setup", "discard", "discard_admin":
 		return true
 	}
 	return false
+}
+
+// Cancellable growth operations carry a cancellation intent. A discard does
+// not: it works under a fenced lease no intent can bind, so it is not canceled.
+func Cancellable(operation string) bool {
+	return Growth(operation) && operation != "discard" && operation != "discard_admin"
 }
 func ReadOnly(operation string) bool { return operation == "status" || operation == "host_status" }
 

@@ -33,13 +33,13 @@ func workspaceCLI(args []string, stdout, stderr io.Writer) error {
 
 func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: bench workspace <create|recover|lease|setup|run|checkpoint|release|stop|stop_admin|renew_admin|archive|reclaim|status|host_status|plan-reap|reap|inspect-history|reconcile-history|inspect-initialization|claim-initialization|continue-initialization|inspect-transfer|begin-transfer|continue-transfer|inspect-missing-transfer|begin-missing-transfer|continue-missing-transfer|inspect-root-removal|reconcile-root-removal|remote-credential|remote-status|remote-grant|remote-watch|remote-policy> [flags] [key]; flags precede key")
+		return errors.New("usage: bench workspace <create|recover|lease|setup|run|checkpoint|release|stop|stop_admin|discard|discard_admin|renew_admin|archive|reclaim|status|host_status|plan-reap|reap|inspect-history|reconcile-history|inspect-initialization|claim-initialization|continue-initialization|inspect-transfer|begin-transfer|continue-transfer|inspect-missing-transfer|begin-missing-transfer|continue-missing-transfer|inspect-root-removal|reconcile-root-removal|remote-credential|remote-status|remote-grant|remote-watch|remote-policy> [flags] [key]; flags precede key")
 	}
 	op := args[0]
 	if op == "host-status" {
 		op = "host_status"
 	}
-	if op == "stop-admin" || op == "renew-admin" {
+	if op == "stop-admin" || op == "renew-admin" || op == "discard-admin" {
 		op = op[:len(op)-6] + "_admin"
 	}
 	if len(op) >= 7 && op[:7] == "remote-" { // strings.HasPrefix without a new import line
@@ -217,7 +217,7 @@ func workspaceCLIContext(ctx context.Context, args []string, stdout, stderr io.W
 	if *member != "" {
 		fields["repository_name"] = *member
 	}
-	if *token != "" && (op == "run" || op == "setup" || op == "checkpoint" || op == "release" || op == "stop" || visited["token"]) {
+	if *token != "" && (op == "run" || op == "setup" || op == "checkpoint" || op == "release" || op == "stop" || op == "discard" || visited["token"]) {
 		fields["lease_token"] = *token
 	}
 	labels.Into(fields)

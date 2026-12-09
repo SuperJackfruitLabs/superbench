@@ -162,3 +162,14 @@ func (t helperTree) Export(ctx context.Context, b *model.Bench, member string, e
 	}
 	return raw, err
 }
+
+func (t helperTree) Discard(ctx context.Context, b *model.Bench, member, checkpoint string, args []string, input []byte, limit uint64) ([]byte, error) {
+	if err := t.current(b); err != nil {
+		return nil, err
+	}
+	route, err := payloadgit.Discard(t.authority, b, member, checkpoint)
+	if err != nil {
+		return nil, err
+	}
+	return route.Execute(ctx, t.runner(), args, input, uint64(len(input)), limit)
+}

@@ -19,3 +19,9 @@ func (l Lifecycle) initializationContext(ctx context.Context, tx *sql.Tx, b *mod
 	}
 	return l.initialization(b, token)
 }
+
+// Guard is the operation guard and stopped held-owner check that checkpoint
+// and release use, for a held operation outside this package (discard).
+func (l Lifecycle) Guard(ctx context.Context, tx *sql.Tx, b *model.Bench, token string) error {
+	return l.ownerContext(ctx, tx, b, token)
+}

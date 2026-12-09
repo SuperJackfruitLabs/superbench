@@ -118,6 +118,30 @@ type SetupOutcome struct {
 
 func (*SetupOutcome) responseResult() {}
 
+// DiscardMember is what one member returned to and what it removed: names
+// only, never file content. FirstPaths holds at most five of Paths.
+type DiscardMember struct {
+	Name          string   `json:"name"`
+	Checkpoint    string   `json:"checkpoint"`
+	DiscardedHead string   `json:"discarded_head"`
+	Paths         int      `json:"paths"`
+	FirstPaths    []string `json:"first_paths"`
+}
+type Discard struct {
+	ID       string          `json:"id"`
+	Retained string          `json:"retained"`
+	Members  []DiscardMember `json:"members"`
+}
+
+// DiscardOutcome is a discard's workspace and what it kept. A discard never
+// returns a grant or a root path: the lease stays with its holder.
+type DiscardOutcome struct {
+	Workspace Workspace `json:"workspace"`
+	Discard   Discard   `json:"discard"`
+}
+
+func (*DiscardOutcome) responseResult() {}
+
 type Member struct {
 	Name         string `json:"name"`
 	Branch       string `json:"branch"`

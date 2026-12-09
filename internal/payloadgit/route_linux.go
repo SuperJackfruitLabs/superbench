@@ -37,6 +37,7 @@ type Route struct {
 	input           payloadlaunch.GitInput
 	layout          *payloadexec.Layout
 	observe         bool
+	discard         string // the bound checkpoint; set only by Discard
 }
 
 // observations are the only argv an owner-free Observe route executes: fixed
@@ -113,7 +114,7 @@ func newRoute(authority serviceidentity.Authority, data string, b *model.Bench, 
 // Caller-specific author/config/credential environment is deliberately absent;
 // such commands must refuse at their adapter until explicitly supported.
 func (r Route) Execute(ctx context.Context, runner gitcontrol.Runner, args []string, input []byte, inputLimit, outputLimit uint64) ([]byte, error) {
-	if !gitpolicy.Subcommand(args) || r.observe && !observations[strings.Join(args, "\x00")] {
+	if !gitpolicy.Subcommand(args) || r.observe && !observations[strings.Join(args, "\x00")] || r.discard != "" && !r.discardAllowed(args, input) {
 		return nil, errors.Join(ErrRefused, gitpolicy.ErrPolicy)
 	}
 	if outputLimit == 0 || uint64(len(input)) > inputLimit {

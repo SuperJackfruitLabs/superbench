@@ -2,12 +2,14 @@
 package workspaceapi
 
 import (
+	"encoding/json"
 	"errors"
 	"unicode/utf8"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacediscard"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspaceops"
 )
 
@@ -105,6 +107,12 @@ func Operation(r protocolv2.Request, out *workspaceops.Result, operationErr erro
 	if (r.Operation == "create" || r.Operation == "recover") && !out.RootPath {
 		return nil, proof, workspaceops.ErrConflict
 	}
+	if r.Operation == "discard" || r.Operation == "discard_admin" {
+		if out.Discard == nil {
+			return nil, proof, nil
+		}
+		return discardV2(workspaceV2(b), out.Discard), proof, nil
+	}
 	m := protocolv2.Mutation{Workspace: workspaceV2(b)}
 	if out.GrantToken != "" {
 		if b.Lease == nil {
@@ -137,4 +145,26 @@ func Operation(r protocolv2.Request, out *workspaceops.Result, operationErr erro
 		setup.Preparation = append(setup.Preparation, protocolv2.Preparation{Name: p.Name, Status: p.Status})
 	}
 	return setup, proof, nil
+}
+
+// discardResponseBudget leaves the envelope room inside the growth limit.
+const discardResponseBudget = 48 << 10
+
+// discardV2 projects what a discard kept. Paths are names only; when the
+// named paths would not fit the growth response, fewer are named per member
+// (the counts and the retained record stay complete).
+func discardV2(w protocolv2.Workspace, d *workspacediscard.Result) *protocolv2.DiscardOutcome {
+	for named := model.MaxDirtyPaths; ; named-- {
+		out := &protocolv2.DiscardOutcome{Workspace: w, Discard: protocolv2.Discard{ID: d.ID, Retained: d.Retained, Members: make([]protocolv2.DiscardMember, 0, len(d.Members))}}
+		for _, m := range d.Members {
+			paths := m.FirstPaths
+			if len(paths) > named {
+				paths = paths[:named]
+			}
+			out.Discard.Members = append(out.Discard.Members, protocolv2.DiscardMember{Name: m.Name, Checkpoint: m.Checkpoint, DiscardedHead: m.Head, Paths: m.Paths, FirstPaths: append([]string{}, paths...)})
+		}
+		if raw, err := json.Marshal(out); named == 0 || err == nil && len(raw) <= discardResponseBudget {
+			return out
+		}
+	}
 }

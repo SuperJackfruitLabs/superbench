@@ -101,7 +101,7 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 		}
 		prior, found, lookupErr := s.receipts.Lookup(uid, request.RequestID, digest)
 		if found || lookupErr != nil {
-			s.replayV2(w, request, prior, lookupErr)
+			s.replayV2(w, request, uid, prior, lookupErr)
 			return
 		}
 		if request.Operation == "create" || request.Operation == "recover" {
@@ -120,7 +120,7 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 				// Another dispatch may have claimed the receipt after our initial lookup.
 				prior, found, lookupErr = s.receipts.Lookup(uid, request.RequestID, digest)
 				if found || lookupErr != nil {
-					s.replayV2(w, request, prior, lookupErr)
+					s.replayV2(w, request, uid, prior, lookupErr)
 					return
 				}
 				s.replyV2(w, request, nil, 409, "operation_in_doubt", "creation receipt missing; inspect retained workspace state")
@@ -132,7 +132,7 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 			// its changed owner. Recheck before reporting the mutable state conflict.
 			prior, found, lookupErr = s.receipts.Lookup(uid, request.RequestID, digest)
 			if found || lookupErr != nil {
-				s.replayV2(w, request, prior, lookupErr)
+				s.replayV2(w, request, uid, prior, lookupErr)
 				return
 			}
 			status, code, message := operationErrorV2(err)
@@ -148,7 +148,7 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 		}()
 		err = s.config.Store.WithWorkspace(request.Key, request.Operation == "create" || request.Operation == "recover", func() error {
 			var claimErr error
-			if s.proposedCancellation {
+			if s.proposedCancellation && protocolv2.Cancellable(request.Operation) {
 				intent, claimErr = newOperationIntent(request, uid, digest)
 				if claimErr != nil {
 					return claimErr
@@ -170,7 +170,7 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if cached != nil {
-			s.replayV2(w, request, cached, nil)
+			s.replayV2(w, request, uid, cached, nil)
 			return
 		}
 	}
@@ -207,7 +207,7 @@ func (s *Server) serveV2(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.proposedCancellation && protocolv2.Growth(request.Operation) {
+	if s.proposedCancellation && protocolv2.Cancellable(request.Operation) {
 		// The historical response commit is the cutoff, never HTTP delivery.
 		if err := s.finalizeOperation(intent); err != nil {
 			s.wakeCancellation()
@@ -286,9 +286,9 @@ func (s *Server) replyV2(w http.ResponseWriter, r protocolv2.Request, result pro
 	s.raw(w, status, encoded)
 }
 
-func (s *Server) replayV2(w http.ResponseWriter, request protocolv2.Request, cached *receipt, err error) {
+func (s *Server) replayV2(w http.ResponseWriter, request protocolv2.Request, uid uint32, cached *receipt, err error) {
 	if err != nil {
-		status, code, message := receiptErrorV2(err)
+		status, code, message := workspaceops.ReceiptAnswer(s.config.Store.State, request, uid)(receiptErrorV2(err))
 		s.replyV2(w, request, nil, status, code, message)
 		return
 	}

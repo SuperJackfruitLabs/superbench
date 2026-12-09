@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const canonicalRevision = "83e51d583a71f668eec8c2093394613e002c1678"
+const canonicalRevision = "2d2761be201c00c53f25b039a9703192983e5199"
 
 func TestMandatoryPinnedWorkspaceCorpus(t *testing.T) {
 	raw, err := os.ReadFile("testdata/workspace-operations.json")
@@ -33,7 +33,7 @@ func TestMandatoryPinnedWorkspaceCorpus(t *testing.T) {
 	if err = json.Unmarshal(raw, &corpus); err != nil {
 		t.Fatal(err)
 	}
-	if corpus.Version != "superbench.workspace-operations-fixtures.v1" || len(corpus.Valid)+len(corpus.Invalid)+len(corpus.Lexical) != 82 {
+	if corpus.Version != "superbench.workspace-operations-fixtures.v1" || len(corpus.Valid)+len(corpus.Invalid)+len(corpus.Lexical) != 105 {
 		t.Fatal("mandatory canonical corpus differs", corpus.Version, len(corpus.Valid), len(corpus.Invalid), len(corpus.Lexical))
 	}
 	for _, sample := range corpus.Valid {
@@ -85,8 +85,8 @@ func TestPinnedSourceHashes(t *testing.T) {
 	}
 	want := map[string]string{"schemas/superbench/operation.v2.json": "operation.v2.json", "fixtures/superbench-api/workspace-operations.json": "workspace-operations.json"}
 	hashes := map[string]string{
-		"operation.v2.json":         "22bab58e95060c86010063857e5495e990530279e3c528e8f43ec3d6ed7cc1fc",
-		"workspace-operations.json": "a591ed9ee5f621824cdc33129fb4542d0e2af44ea43ee74bf8fda767df0ad120",
+		"operation.v2.json":         "d6b01717bcc881057ea65f68cb3ffb77e7d91c258a75c982122b6750c20d99e2",
+		"workspace-operations.json": "fe53e30603780f54abef33ebb5795ef2cdd2f4a43d37a7905534ee1a925f9b86",
 	}
 	if len(source.Files) != len(want) {
 		t.Fatal("source file list differs")
