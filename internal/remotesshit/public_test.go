@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/netip"
@@ -146,6 +147,12 @@ func (c *countingConn) Read(p []byte) (int, error) {
 	c.read.Add(int64(n))
 	return n, err
 }
+
+// keptOpen ignores the SSH client's Close, so the caller can wait for the
+// server to close the connection; the caller closes it itself.
+type keptOpen struct{ countingConn }
+
+func (*keptOpen) Close() error { return nil }
 
 // waitBlocked waits until the table refuses a.
 func waitBlocked(t *testing.T, s *remotelimit.Sources, a netip.Addr) {
@@ -524,7 +531,10 @@ func TestPublicFailureCountedBeforeClose(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		counted := &countingConn{Conn: nc}
+		// The client closes its connection when its handshake fails; keep
+		// it open so the read below waits for the server's own close, which
+		// comes only after the server counted the failure.
+		counted := &keptOpen{countingConn{Conn: nc}}
 		if c, _, _, err := ssh.NewClientConn(counted, addr, h.ClientConfig(remoteca.Principal(TestBench), ssh.PublicKeys(foreignKeySigner(t, h.Issued)))); err == nil {
 			_ = c.Close()
 			t.Fatal("a mismatched certificate authenticated")
@@ -533,8 +543,8 @@ func TestPublicFailureCountedBeforeClose(t *testing.T) {
 			t.Fatalf("connection %d was gated before %d failures", i+1, remotelimit.MaxFailures)
 		}
 		_ = nc.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if _, err := nc.Read(make([]byte, 1)); errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Fatal("the server never closed a refused connection")
+		if _, err := io.Copy(io.Discard, nc); errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, net.ErrClosed) {
+			t.Fatalf("the server never closed refused connection %d: %v", i+1, err)
 		}
 		_ = nc.Close()
 	}
