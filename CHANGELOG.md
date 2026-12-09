@@ -6,6 +6,10 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: on the public remote-access listener, a client that reconnected the moment its tenth
+  failed authentication closed could get one more SSH handshake before the source was blocked.
+  The SSH library closed a failed handshake's connection before SuperBench counted the failure;
+  the failure is now counted first, then the connection closes.
 ## v0.0.14 — 2026-12-09
 
 - Added: `discard` and `discard_admin` return a held workspace to its last confirmed checkpoint over

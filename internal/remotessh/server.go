@@ -200,6 +200,20 @@ func serverConfig(c Config) *ssh.ServerConfig {
 	return cfg
 }
 
+// heldConn defers Close while hold is set, so HandleConn decides when a
+// failed handshake's connection closes. After the handshake it closes at once.
+type heldConn struct {
+	net.Conn
+	hold atomic.Bool
+}
+
+func (c *heldConn) Close() error {
+	if c.hold.Load() {
+		return nil
+	}
+	return c.Conn.Close()
+}
+
 // HandleConn serves one connection until it ends: on the public listener the
 // source gate, then the limits, the handshake under HandshakeTimeout, then
 // the authenticated connection. On the public listener a handshake that
@@ -226,7 +240,11 @@ func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
 	defer stop()
 	_ = nc.SetDeadline(time.Now().Add(HandshakeTimeout))
-	sc, chans, reqs, err := ssh.NewServerConn(nc, serverConfig(c))
+	// The SSH library closes a connection whose handshake fails before it
+	// returns; held keeps that close until the failure is counted below.
+	held := &heldConn{Conn: nc}
+	held.hold.Store(true)
+	sc, chans, reqs, err := ssh.NewServerConn(held, serverConfig(c))
 	if err != nil {
 		// Count the failure before closing, so a client that reconnects at
 		// once meets the block rather than slipping in one more handshake.
@@ -236,6 +254,7 @@ func HandleConn(ctx context.Context, nc net.Conn, c Config) {
 		_ = nc.Close()
 		return
 	}
+	held.hold.Store(false)
 	c.Registry.leaveHandshake(src)
 	handshaking = false
 	_ = nc.SetDeadline(time.Time{})
