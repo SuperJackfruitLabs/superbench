@@ -46,8 +46,11 @@ its old processes cannot still be running. Copying state between hosts is not a 
 This is the caveat that travels with every claim about supervised runs: **it is process-tree
 fencing, not a sandbox.** No per-bench uid, mount or network isolation is implemented. Commands
 have the launching user's authority, so a deliberate cgroup escape by that user is outside the
-boundary. Only trusted repositories are suitable. A payload run under a separate user is not done;
-see [Payload identity and the fixed helpers](/concepts/payload-identity/).
+boundary. Only trusted repositories are suitable. On a Fresh workspace (the default-off
+`fresh_payload` switch) a run executes as the separate payload account instead, but that is one
+payload account for every bench on the host, and the run gets no mount namespace of its own; see
+[Payload identity and the fixed helpers](/concepts/payload-identity/) and
+[Two benches on one host](/start/security-model/#two-benches-on-one-host).
 
 ## Setup hooks
 
@@ -59,7 +62,8 @@ once = "pnpm install --frozen-lockfile"
 each = "pnpm install --offline --frozen-lockfile"
 ```
 
-The hooks are trusted repository shell code, run as the account running `bench` or `benchd`, with
+The hooks are trusted repository shell code, run as the account running `bench` or `benchd` (the
+payload account on a Fresh workspace), with
 `/bin/sh -e`, each in
 its own subshell rooted at the checkout. `once` runs on the first successful preparation; later
 acquisitions skip it only when the exact configuration bytes match a successful receipt for that
@@ -70,6 +74,14 @@ transaction.
 With no hooks, setup uses a frozen install from exactly one supported pnpm or npm lockfile; a
 missing or ambiguous lockfile refuses. `--offline` selects offline frozen setup, and for custom
 hooks exports `BENCH_SETUP_OFFLINE=1`; it does not claim network isolation.
+
+**A Fresh workspace refuses lockfile-driven setup.** On a Fresh workspace (every workspace created
+while `fresh_payload` is on, which every host with remote access has) a member with a
+`pnpm-lock.yaml` or `package-lock.json` and no hooks is refused, and so is any `[caches]` setting:
+the payload account has no route to the shared stores. Commit explicit `[setup]` hooks
+(`once`, `each`) that install the dependencies instead, and leave `[caches]` out. Each workspace
+then downloads its dependencies itself. See
+[Repository settings](/reference/repository-settings/#on-a-fresh-workspace).
 
 Configured hooks also run before `run` and before a cooperative `lease` is returned, and
 `create` and `recover` prepare the checkout before reporting it ready. With hooks, `run` prepares in

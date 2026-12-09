@@ -1,8 +1,8 @@
 // Run after `astro build`: everything the site publishes may say only what is true today. Adapted
-// from landing/scripts/check-copy.mjs. SuperBench's latest release is v0.0.2, an experimental
-// single-host release, so every HTML page must carry the release-status line
-// (src/components/Banner.astro), naming the release these docs describe (DOCUMENTED in
-// scripts/releases.mjs) and linking to its release page, plus a link to the repository. Nothing
+// from landing/scripts/check-copy.mjs. Every SuperBench release is an experimental single-host
+// release, so every HTML page must carry the release-status line (src/components/Banner.astro),
+// naming the release these docs describe (DOCUMENTED in scripts/releases.mjs: the newest release
+// CHANGELOG.md has stamped) and linking to its release page, plus a link to the repository. Nothing
 // published (HTML, each page's .md route, llms.txt, llms-full.txt, llms-small.txt) may break an
 // honesty rule in scripts/honesty.mjs: a version number must be a released tag, and install
 // commands appear only on the install page. /llms-full.txt must exist and state the release and
@@ -14,7 +14,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mayInstall, problems as honesty } from './honesty.mjs';
-import { DOCUMENTED, REPO, documented, releaseUrl } from './releases.mjs';
+import { DOCUMENTED, REPO, releaseUrl, releases } from './releases.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 // The release-status line, as Banner.astro words it.
@@ -33,7 +33,7 @@ const entities = (s) => s.replace(/&#39;|&#x27;|&apos;/g, "'").replace(/&quot;/g
 
 let failed = false;
 const problem = (msg) => { failed = true; console.error(msg); };
-if (!documented()) problem(`check-copy: ${DOCUMENTED} (scripts/releases.mjs) is not a release CHANGELOG.md has stamped`);
+if (releases()[0]?.tag !== DOCUMENTED) problem(`check-copy: ${DOCUMENTED} is not the newest release CHANGELOG.md has stamped`);
 
 let html = 0;
 for (const file of files) {

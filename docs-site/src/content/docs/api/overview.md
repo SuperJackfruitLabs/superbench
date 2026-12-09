@@ -6,8 +6,9 @@ status: wet paint
 
 `benchd` owns one host-local Unix socket and one private state store, and serves the same
 operations as the `bench` CLI over HTTP on that socket. The `bench` CLI is its only implemented
-client: pass `--socket` to any operation. There is no TCP listener (read from the source; no test
-asserts it, see the [Security model](/start/security-model/)). Never expose the socket through a
+client: pass `--socket` to any operation. The local API has no TCP listener (read from the source;
+see the [Security model](/start/security-model/)); [remote access](/concepts/remote-access/), off
+by default, is a separate SSH listener with its own operations. Never expose the socket through a
 TCP proxy.
 
 The request and response shapes are **proposed** contract data, pinned from the suite's contract

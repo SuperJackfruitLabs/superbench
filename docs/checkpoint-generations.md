@@ -1,9 +1,13 @@
 # Multi-repository checkpoint foundation
 
 `internal/checkpointset` implements the portable manifest and remote publication
-foundation for multi-repository benches. It is not wired into create, lease,
-run, release, archive or the local service API. Those operations still operate
-on single-repository benches. The complete group lifecycle remains Phase 1 work.
+foundation for multi-repository benches. When this foundation landed it was not
+wired into create, lease, run, release, archive or the local service API. It
+has been since: grouped v2 workspaces of 1 to 32 members checkpoint, release and
+recover through it (`internal/workspace`, `internal/workspacepolicy`), through
+the v2 API and `bench workspace`; see [workspace API verification](workspace-api.md).
+What Phase 1 still lists for the multi-repository lifecycle is in
+[implementation](implementation.md#phase-1-acceptance-still-to-prove).
 
 ## Authority and selected contract
 

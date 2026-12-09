@@ -1,6 +1,6 @@
 ---
 title: Payload identity and the fixed helpers
-description: The two fixed-policy privileged helpers, bench-quota and bench-payload, and the separate payload user that main does not yet install and activate end to end.
+description: The two fixed-policy privileged helpers, bench-quota and bench-payload, and the separate payload account that Fresh workspaces run as, behind the default-off fresh_payload switch.
 status: wet paint
 ---
 
@@ -38,19 +38,29 @@ a dedicated helper, never a daemon:
   small allowlist of locale and CI variables. Daemon credentials, loader hooks, shell startup
   programs and sudo metadata do not pass through.
 
-## What is and is not active on `main`
+## When the payload account is used
 
-This is the caveat that travels with the payload identity: **`main` installs the trusted
-service-account execution model; it does not yet install and activate the complete separate
-payload-user path.** The helper, the private payload policy and service registry it requires, the
-fresh registered layout, and the routing of run, setup and git through it must all land and be
-verified together before that boundary can be claimed. The packaging checks alone do not prove
-payload isolation.
+This is the caveat that travels with the payload identity: **the payload account is off by
+default, and when it is on it is one account for every bench on the host.** The managed installer
+creates the `superbench-payload` account and, with `--identity`, writes the payload policy and
+service registry the helper verifies. Nothing uses them until an operator sets `fresh_payload` in
+`/etc/superbench/activation.json` (`internal/activation`). With it on:
 
-Until then, supervised commands run with the launching account's authority, inside a fenced
-cgroup. That is the boundary described in [Supervised runs and setup](/concepts/supervised-runs/) and
-the [Security model](/start/security-model/): lifecycle fencing for trusted commands, with no uid,
-mount or network isolation per bench.
+- Every grouped workspace created from then on is a **Fresh** workspace: its tree belongs to the
+  payload account, mode 0700, and benchd never reads it itself. Initialization, setup, runs, Git,
+  checkpoint and release reach it only through `bench-payload`, as the payload account.
+- A workspace created before the switch keeps its own layout and its old execution model, and a
+  new single-repository `bench create` is refused.
+- Some steps refuse a Fresh workspace before touching it: archive, reap, transfer, cross-host
+  export, and setup from a lockfile or with `[caches]` (see
+  [Repository settings](/reference/repository-settings/#on-a-fresh-workspace)).
+
+With the switch off, supervised commands run with the launching account's authority, inside a
+fenced cgroup. That is the boundary described in [Supervised runs and setup](/concepts/supervised-runs/):
+lifecycle fencing for trusted commands. With it on, the boundary is the payload account, shared by
+every bench, plus the cgroup; [Two benches on one host](/start/security-model/#two-benches-on-one-host)
+says what does and does not keep two benches apart. Neither is per-bench uid, mount or network
+isolation for supervised runs.
 
 ## Session mode and bench-sftp
 
@@ -58,8 +68,8 @@ When [remote access](/concepts/remote-access/) is on, the payload helper also ha
 that starts a remote SSH session as the payload user, in a private mount namespace that shows only
 its bench, with its own PID, IPC and temporary directories. `bench-sftp`, installed as
 `/usr/local/libexec/bench-sftp`, serves SFTP for those sessions and is confined to the bench's
-workspace root. Both are part of remote access, which is off by default; neither changes what the
-paragraph above says about the payload-user path on `main`.
+workspace root. Both are part of remote access, which is off by default and requires `fresh_payload`. A session
+gets the private namespaces; a supervised run does not.
 
 The session request frame is version 2 and carries one more fixed field, `access`, set only by
 `benchd` and never an argument or an environment variable: `write` for a lease holder, `read` for a

@@ -1,24 +1,19 @@
 ---
 title: Status
-description: What SuperBench v0.0.2, an experimental single-host release, does, what is partial and what is not built, from the repository's changelog and implementation plan.
+description: What SuperBench's latest release, an experimental single-host release, does, what is partial and what is not built, from the repository's changelog and implementation plan.
 status: wet paint
 ---
 
-SuperBench v0.0.2, tagged on 2026-11-23, is the second release, after v0.0.1. It is an
-experimental single-host release, not production software, and the changelog calls it a
-prototype: nothing in it has been proven beyond what the repository's docs describe. The
-[GitHub release](https://github.com/SuperJackfruitLabs/superbench/releases/tag/v0.0.2) carries one
-archive for Linux amd64 holding `bench`, `benchd`, `bench-quota` and `bench-payload`, with
-`SHA256SUMS` and a build-provenance attestation; [Install v0.0.2](/start/install/) shows how to
-verify and stage it. There is no build for macOS or arm64, no package, no promise of
-compatibility between releases and no support commitment.
-
-Over v0.0.1, v0.0.2 adds two things. A checkpoint or release refused for a dirty tree now names up
-to five of the paths to clean, relative to the workspace root, with a count of the rest; the
-`409 conflict` code and status are unchanged. And the docs explain
-[repositories chosen per card](/concepts/benches-and-workspaces/#repositories-chosen-per-card):
-SuperBench creates a workspace with the members it is given and never changes an existing
-workspace to another set. Neither changes a limit on this page.
+The release these docs describe is named in the banner at the top of every page: SuperBench's
+latest release, the newest one stamped in the repository's
+[CHANGELOG.md](https://github.com/SuperJackfruitLabs/superbench/blob/main/CHANGELOG.md), which
+lists what each release changed. Every release is an experimental single-host release, not
+production software, and the changelog calls the product a prototype: nothing in it has been
+proven beyond what the repository's docs describe. The latest GitHub release carries one archive
+for Linux amd64 holding `bench`, `benchd`, `bench-quota`, `bench-payload`, `bench-sftp` and
+`bench-web`, with the installer, `SHA256SUMS` and a build-provenance attestation;
+[Install](/start/install/) shows how to verify and stage it. There is no build for macOS or arm64,
+no package, no promise of compatibility between releases and no support commitment.
 
 This page follows the phase table in the repository's
 [`docs/implementation.md`](https://github.com/SuperJackfruitLabs/superbench/blob/main/docs/implementation.md),
@@ -35,9 +30,9 @@ host anyone relies on. Passing single-host drills are not evidence that a whole 
 | 0 | Host disk alert, a reviewed cleanup dry-run, branch and checkpoint rules for code stages | Partial. A host collector and capacity warning were checked; notification delivery and recovery, real handoff enforcement and an operator-reviewed cleanup remain unverified. |
 | 1 | Standalone CLI and host service; durable state and leases; checkpoints and recovery; quotas, shared mirrors and stores; verified archive and reap | In progress. Most of the single-host core is built and tested (below). The acceptance still to prove is listed under [Phase 1 acceptance still to prove](#phase-1-acceptance-still-to-prove). |
 | 2 | Suite adapters, a card panel, locality scoring, witness events; a read-only web view, terminal attach and MCP | Partial. A read-only web view with a [live terminal](/concepts/live-terminal/) and `bench attach` are built; suite adapters, the card panel, locality scoring, witness events and MCP are not. Contracts come before consumers. |
-| 3 | Remote editor launch or browser IDE; a second-host recovery drill; per-bench isolation (none yet); Salaam layout and execution-host integration | Not built. |
+| 3 | Remote editor launch or browser IDE; a second-host recovery drill; per-bench isolation (none yet); Salaam layout and execution-host integration | Not built. [Remote access](/concepts/remote-access/) gives a lease holder an SSH session in its bench, which is a step toward it, not the phase. |
 
-## Works in v0.0.2, with tests or recorded drills
+## Works in the latest release, with tests or recorded drills
 
 - **Create, lease, checkpoint and release a bench**, with cooperative leases and remote-confirmed
   checkpoints. See [Leases](/concepts/leases/) and
@@ -58,21 +53,35 @@ host anyone relies on. Passing single-host drills are not evidence that a whole 
   [Archive and reap](/concepts/archive-and-reap/).
 - **Reviewed log and history collection**, and an automatic log retention policy that stays off
   until an operator approves it.
-- **A staged Linux service installer**, checked with a disposable systemd unit. v0.0.2 publishes
-  the four executables it installs. It is not a supported installation: use it on a disposable or
-  staging host.
+- **A staged Linux service installer**, checked with a disposable systemd unit. Each release
+  publishes the executables it installs, and releases since v0.0.12 carry the installer and
+  `upgrade.sh` in the same archive. It is not a
+  supported installation: use it on a disposable or staging host.
+- **Grouped workspaces under a separate payload account**, behind the default-off `fresh_payload`
+  switch. A workspace's tree then belongs to the payload account, and benchd reaches it only
+  through the fixed payload helper: setup, runs, Git, checkpoint and release. Released benches are
+  reclaimed by `bench workspace reclaim` or the idle sweep. See
+  [Payload identity and the fixed helpers](/concepts/payload-identity/).
+- **Remote access**, off by default: a certificate-only SSH door for a lease holder, read-only
+  watchers, operator keys and OIDC issuers. See [Remote access](/concepts/remote-access/).
+- **A read-only web view**, `bench-web`, off by default: signed-in pages for the bench list, a
+  bench's changes, timeline, files and logs, and a [live terminal](/concepts/live-terminal/).
 
 ## Partial
 
 - **Recovery.** Recovering a bench from its remote-confirmed task branch into a separate, empty
   state and data pair works. Recovery into existing state, missing-checkout and cross-host
   original-ref recovery are not complete, and a second-host recovery drill is Phase 3 work.
-- **Payload identity.** The separate payload user and its fixed helper exist in source, but `main`
-  does not install and activate the complete separate payload-user path. See
-  [Payload identity and the fixed helpers](/concepts/payload-identity/).
-- **Fresh allocations.** Fresh payload materialization stays disabled. Inspection and retirement of
-  an absent Fresh allocation exist as direct-root maintenance; cleanup of nonempty allocations does
-  not. See [Fresh allocations and recovery](/concepts/fresh-allocations/).
+- **Payload identity.** The installer creates the separate payload account, and the
+  `fresh_payload` switch routes every grouped workspace created while it is on through it, but the switch is off by
+  default and every bench on a host shares that one account. What keeps two benches apart is in
+  the [Security model](/start/security-model/#two-benches-on-one-host). Benches made by the older
+  single-repository `bench create` never use it, and with the switch on a new one is refused.
+- **Fresh workspaces.** A Fresh workspace refuses archive, reap, transfer and cross-host export,
+  and refuses lockfile-driven setup and `[caches]`, so each one downloads its own dependencies (see
+  [Repository settings](/reference/repository-settings/#on-a-fresh-workspace)). A failed Fresh
+  bootstrap is recovered by direct-root maintenance. See
+  [Fresh allocations and recovery](/concepts/fresh-allocations/).
 - **Laptop preparation.** Supervised setup needs Linux. A cooperative path for macOS and Linux
   exists, but it does not fence processes.
 - **Moving a bench between hosts.** A reviewed administrative handoff exists. It is unsigned, adds
@@ -96,8 +105,9 @@ single-host drills alone is not evidence that they are done.
 
 - A supported installation: packages, builds for other platforms, an upgrade promise or support.
 - Automatic lease expiry. By design, time alone never ends a lease.
-- Suite integrations.
-- No payload isolation under a separate user yet, enforced end to end.
+- Suite integrations: adapters, a card panel, locality scoring, witness events and MCP.
+- A uid of its own for each bench. Every bench on a host runs as the same payload account, so
+  nothing per bench is isolated by uid.
 - More than one host working together.
 - Collection of shared caches, mirrors and request receipts.
 - The suite pilot on an opt-in board.

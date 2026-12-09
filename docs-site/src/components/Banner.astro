@@ -1,9 +1,9 @@
 ---
 // The release-status line, on every page. It replaces Starlight's Banner, which shows only when a
 // page sets `banner:` in its frontmatter; here no page can leave it out. scripts/check-copy.mjs
-// fails the build when a built page lacks it, or when the release it names is not one
-// CHANGELOG.md has stamped. Refresh it with the rest of the docs at the next release, by changing
-// DOCUMENTED in scripts/releases.mjs and this wording together.
+// fails the build when a built page lacks it. The release it names is DOCUMENTED in
+// scripts/releases.mjs, the newest release CHANGELOG.md has stamped, so the release-prep PR that
+// stamps the changelog moves this line with it.
 import { DOCUMENTED, releaseUrl } from '../../scripts/releases.mjs';
 ---
 

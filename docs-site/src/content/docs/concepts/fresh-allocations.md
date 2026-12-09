@@ -1,17 +1,23 @@
 ---
 title: Fresh allocations and recovery
-description: Fresh payload materialization is disabled. What exists today is direct-root inspection of retained bootstrap evidence and retirement of an absent Fresh allocation.
+description: Fresh payload materialization is off by default, behind the fresh_payload switch. A failed Fresh bootstrap is recovered by direct-root inspection of retained evidence and retirement of an absent allocation.
 status: wet paint
 ---
 
-A **Fresh allocation** is the storage a future payload-user bench would be bootstrapped into, using
-a fresh registered layout rather than the shared service-account one. **Fresh payload
-materialization remains disabled.** It stays disabled until interrupted or cancelled Fresh
-allocations have an operator release or reconciliation path, because a failed one-shot bootstrap
-can leave an allocation behind without a committed project ID.
+A **Fresh allocation** is the storage a Fresh workspace is bootstrapped into: a fresh registered
+layout owned by the separate payload account, rather than the shared service-account one. **Fresh
+payload materialization is off by default.** It is the `fresh_payload` switch in
+`/etc/superbench/activation.json`, which an operator turns on, and which remote access requires.
+With it on, every grouped workspace created from then on is bootstrapped into a Fresh allocation;
+see [Payload identity and the fixed helpers](/concepts/payload-identity/).
 
-What exists today is maintenance for that case, run by a **direct root operator** on Linux, through
-the quota helper. None of it is reachable through sudo, the daemon or the API.
+A released Fresh bench gives its allocation back through `bench workspace reclaim`, or through
+benchd's idle sweep after `fresh_reclaim_idle_hours` (24 by default; `0` turns it off), which
+deletes its tree as the payload account and retires its quota project. A one-shot bootstrap that
+was interrupted or cancelled can leave an allocation behind without a committed project ID. This
+page is about that case: maintenance run by a **direct root operator** on Linux, through the quota
+helper. None of it is reachable through sudo, the daemon or the API. The repository's
+`docs/fresh-bootstrap-recovery.md` has the full procedure.
 
 ## Inspecting retained bootstrap evidence
 
@@ -51,7 +57,8 @@ is saved, so an error does not mean no effects occurred: keep the plan and retry
 
 ## Not built
 
-- Cleanup of nonempty Fresh allocations.
+- Cleanup of nonempty Fresh allocations left by a failed bootstrap. (A released bench's tree is
+  removed by `reclaim`, above.)
 - Recovery when the original evidence is missing, and never-initialized projects with no quota
   report.
 - The installed maintenance command lifecycle on a booted host. The privileged fixture tests cover

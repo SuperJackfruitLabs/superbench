@@ -8,7 +8,7 @@
 // must name one. Nothing may be worded as production-ready, multi-host or isolating untrusted
 // code, and nothing may still say SuperBench is unreleased. Install commands belong on the install
 // page alone (INSTALL_PAGES). Do not loosen a rule to let a page through.
-import { releasedVersions } from './releases.mjs';
+import { DOCUMENTED, releasedVersions } from './releases.mjs';
 
 const RELEASED = releasedVersions();
 
@@ -77,6 +77,13 @@ export const NEGATED_ONLY = [
   [/\bisolat(?:ed|ion|es|ing|e)\b/gi, 'the words "isolated" or "isolation"'],
 ];
 
+/**
+ * "The latest release" (or newest, current) is DOCUMENTED, the newest release CHANGELOG.md has
+ * stamped. A sentence that calls a release that may name no other version, so a page cannot keep
+ * calling an old release the latest after the next one is stamped.
+ */
+export const LATEST_CLAIM = /\b(?:latest|newest|current)\s+release\b/gi;
+
 /** A release claim must name a released tag in the same sentence: "v0.0.1 is released". */
 export const RELEASE_CLAIM = /\b(?:is|are|was|been|now|already)\s+released\b/gi;
 const NEGATION = /\b(?:not|no|nor|never|nothing|none|isn't|aren't|without|neither)\b/i;
@@ -96,11 +103,17 @@ export const CAVEATS = [
   ['concepts/archive-and-reap.md', 'only on managed Linux hosts', 'SB-05: quota retirement is managed-only'],
   ['concepts/supervised-runs.md', 'Linux only', 'SB-07: Linux only'],
   ['concepts/supervised-runs.md', 'not a sandbox', 'SB-07: fencing, not isolation'],
-  ['concepts/supervised-runs.md', 'payload run under a separate user is not done', 'SB-07: no separate payload user'],
+  ['concepts/supervised-runs.md', 'one payload account for every bench', 'SB-07: the payload account is shared, not per bench'],
+  ['concepts/supervised-runs.md', 'no mount namespace of its own', 'SB-07: a run gets no mount namespace'],
   ['start/security-model.md', 'no TCP listener unless remote access is enabled', 'SB-08: off by default, read from source'],
   ['start/security-model.md', 'trusted repositories', 'the threat model: trusted repositories'],
-  ['concepts/payload-identity.md', 'does not yet install and activate', 'the payload user is not active on main'],
-  ['concepts/fresh-allocations.md', 'Fresh payload materialization remains disabled', 'Fresh materialization is disabled'],
+  ['start/security-model.md', 'one payload account for every bench', 'what separates two benches: one shared payload account'],
+  ['start/security-model.md', 'no mount namespace', 'what separates two benches: a run has no mount namespace'],
+  ['concepts/supervised-runs.md', 'refuses lockfile-driven setup', 'a Fresh workspace refuses lockfile setup'],
+  ['reference/repository-settings.md', 'downloads its dependencies itself', 'a Fresh workspace has no shared cache'],
+  ['concepts/payload-identity.md', 'the payload account is off by default', 'the payload account is a default-off switch'],
+  ['concepts/payload-identity.md', 'one account for every bench on the host', 'the payload account is shared, not per bench'],
+  ['concepts/fresh-allocations.md', 'Fresh payload materialization is off by default', 'Fresh materialization is a default-off switch'],
   ['start/status.md', 'experimental single-host release', 'the status page says what the release is'],
   ['start/status.md', 'not a supported installation', 'the status page says the installer is unsupported'],
   ['start/install.md', 'experimental single-host release', 'the install page says what the release is'],
@@ -134,6 +147,11 @@ export function problems(text, { install = false } = {}) {
   for (const m of text.matchAll(RELEASE_CLAIM)) {
     const names = [...sentence(text, m.index).matchAll(VERSION)].some((v) => RELEASED.has(v[0]));
     if (!names) found.push(`a claim that it is released, naming no released tag: "${ctx(m)}"`);
+  }
+  for (const m of text.matchAll(LATEST_CLAIM)) {
+    for (const v of sentence(text, m.index).matchAll(VERSION)) {
+      if (v[0] !== DOCUMENTED && v[0] !== DOCUMENTED.slice(1)) found.push(`calls ${v[0]} the latest release, and the latest is ${DOCUMENTED}: "${ctx(m)}"`);
+    }
   }
   for (const [re, what] of NEGATED_ONLY) {
     for (const m of text.matchAll(re)) {

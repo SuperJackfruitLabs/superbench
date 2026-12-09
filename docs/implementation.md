@@ -49,7 +49,7 @@ A core checkpoint does not constitute completion of a phase or the product.
 |---|---|---|
 | 0 | Host disk alert, reviewed cleanup dry-run, code-stage branch/checkpoint rules | Pilot host collector and capacity warning verified live; Developer Experience checkpoint rules merged in Estate PR #162; seven further code-stage settings applied and read back exactly after Estate PR #164. Notification delivery/recovery, real handoff enforcement and operator-reviewed cleanup remain unverified |
 | 1 | Standalone CLI and host service; durable state/leases; checkpoints/recovery; quotas, shared mirrors/stores; verified archive/reap | CLI, journals, SQLite, fenced Linux execution and host storage tested; installer, archive/reap, reviewed log/history collection and approved automatic log retention verified; explicit/automatic setup and creation/recovery warm-up verified on Linux; aggregate lifecycle exposed through v2 API and CLI and reviewed stopped-initialization repair verified on Linux; same-host original task-ref transfer with present or missing checkouts verified; missing-source archive/reap verified separately; laptop preparation, cross-host transfer, broader collection and integration pending |
-| 2 | Suite adapters, card panel, locality scoring, witness events; read-only web, file/diff/log/timeline views, terminal attach and MCP | Pending; charter/treaty contracts precede consumers; visual mockups before UI |
+| 2 | Suite adapters, card panel, locality scoring, witness events; read-only web, file/diff/log/timeline views, terminal attach and MCP | Partial: read-only web (`bench-web`) with changes, timeline, files, logs and a live terminal, and `bench attach`, are released; suite adapters, card panel, locality scoring, witness events and MCP pending; charter/treaty contracts precede consumers |
 | 3 | Remote editor launch/browser IDE; second-host recovery drill; per-bench isolation; Salaam layout and execution-host integration | Pending |
 
 For each checkpoint: run required checks, commit in this repository, verify remote
@@ -145,8 +145,9 @@ PRs describe their publication history.
 - Multi-repository checkpoint foundation: a pinned complete-vector manifest,
   durable generation journal, member tag pins and a final remote metadata seal
   preserve recovery selection across partial pushes. Group creation, execution,
-  lease, release and archive integration remain pending; see
-  [checkpoint generations](checkpoint-generations.md).
+  lease, release and archive integration were pending at this checkpoint and
+  have landed since: grouped v2 operations and `bench workspace` take 1 to 32
+  members (item 5 above); see [checkpoint generations](checkpoint-generations.md).
 
 - Git control handoff: managed Git commands use durable cgroup identities and
   recovery before new ownership. Command-local policy suppresses client hooks
@@ -180,8 +181,9 @@ PRs describe their publication history.
   completed members when a later checkout fails. Retrying uses the original
   commits even if remote tips have moved. It refuses dirty, conflicting,
   symlinked or unfamiliar paths and bounds the operation's control context.
-  The gate still needs the durable aggregate lifecycle adapter: these internal
-  components do not yet expose a multi-repository CLI or service operation.
+  The gate still needed the durable aggregate lifecycle adapter: at this
+  checkpoint these internal components exposed no multi-repository CLI or service
+  operation. Grouped v2 operations and `bench workspace` expose them now.
   macOS and Linux required checks and all eight live Git control/cgroup
   regression groups passed. Independent review confirmed branch namespace and
   occupied-worktree conflicts refuse before the first checkout; see
