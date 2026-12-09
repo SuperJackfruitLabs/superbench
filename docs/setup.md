@@ -29,9 +29,9 @@ Configuration is selected inside the lease-acquisition transaction. It must be
 UTF-8, at most 64 KiB, in a physical `.bench` directory with a regular, nonlinked
 `config.toml`; each command is bounded to 16 KiB without NUL. A pinned TOML parser
 rejects duplicate keys, invalid types and unknown fields. Parser errors do not
-echo shell text. `[caches]` selects fixed shared or checkout-local paths.
-The proposed `[quota]` and `[archive]` repository settings remain unsupported and
-are rejected rather than silently ignored.
+echo shell text. `[caches]` selects fixed shared or checkout-local paths;
+`[quota]` requests a smaller byte cap and `[archive]` selects automatic archive
+(see the repository-settings reference on the docs site).
 
 With no configured hooks, setup retains its frozen-lockfile behavior: exactly
 one supported pnpm/npm lockfile, clone imports for pnpm, and the selected
@@ -39,6 +39,27 @@ store/cache paths (shared by default). Missing or ambiguous lockfiles refuse set
 own their package-manager flags. For custom hooks, `--offline` exports
 `BENCH_SETUP_OFFLINE=1` (otherwise `0`); it does not rewrite shell text or claim
 network isolation.
+
+**A Fresh workspace refuses lockfile-driven setup and `[caches]`.** A Fresh
+workspace is one created while `fresh_payload` is on, and every host with remote
+access is such a host, because `remote_access` requires `fresh_payload`. Its tree
+belongs to the payload account, which has no route to the daemon's shared stores
+(`internal/freshtree`). So a member with a `pnpm-lock.yaml` or `package-lock.json`
+and no hooks is refused, and so is any `[caches]` setting, `true` or `false`,
+with `422 operation_failed` and the message `fresh workspace setup has no payload
+cache transport: remove [caches] from .bench/config.toml and write explicit
+[setup] hooks (once, each) that install dependencies`. Commit explicit hooks
+instead, and no `[caches]` table:
+
+```toml
+[setup]
+once = "pnpm install --frozen-lockfile"
+each = "pnpm install --frozen-lockfile"
+```
+
+The hooks run as the payload account, with its own home and temporary directory
+inside the workspace's tree. No package manager is pointed at a shared store, so
+each workspace downloads its dependencies itself on its first setup.
 
 ## Successful preparation and recovery
 

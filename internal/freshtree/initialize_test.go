@@ -582,8 +582,8 @@ func TestConfigAndFrozenMatchLegacyInputs(t *testing.T) {
 		t.Fatalf("a member without a lockfile needs no frozen setup: %v", err)
 	}
 	in.Manifests[2] = registeredinspection.InputFile{Name: "package-lock.json", Present: true, Bytes: 2, SHA256: strings.Repeat("a", 64)}
-	if err = freshtree.Frozen(in); !errors.Is(err, freshtree.ErrCache) {
-		t.Fatalf("lockfile setup was not refused without a cache transport: %v", err)
+	if err = freshtree.Frozen(in); !errors.Is(err, freshtree.ErrCache) || !errors.Is(err, model.ErrFreshCache) || !strings.Contains(err.Error(), "[setup] hooks (once, each)") {
+		t.Fatalf("lockfile setup was not refused with the settings to write instead: %v", err)
 	}
 	if _, err = freshtree.Environment(nil, nil); err != nil {
 		t.Fatal(err)

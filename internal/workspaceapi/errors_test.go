@@ -3,6 +3,7 @@ package workspaceapi_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
@@ -56,5 +57,33 @@ func TestDirtyWorkspaceNamesOffendingPaths(t *testing.T) {
 	response, status, err := workspaceapi.Envelope(r, nil, protocolv2.Authority{}, err)
 	if err != nil || status != 409 || response.Error == nil || response.Error.Code != "conflict" || response.Error.Message != want {
 		t.Fatalf("checkpoint envelope = %d %+v %v", status, response.Error, err)
+	}
+}
+
+// A Fresh workspace refuses lockfile-driven setup and [caches]. The refusal is
+// the one operation failure a repository fixes in its own settings, so it is
+// returned as is and names the keys to write instead; wrapped private causes
+// never leak into it.
+func TestFreshCacheRefusalNamesTheSettingsToWrite(t *testing.T) {
+	err := errors.Join(fmt.Errorf("private /data/benches/card/api: %w", model.ErrFreshCache), errors.New("private detail"))
+	status, code, message := workspaceapi.ErrorStatus(err)
+	if status != 422 || code != "operation_failed" || message != model.ErrFreshCache.Error() || len(message) > 256 {
+		t.Fatalf("fresh cache projection = %d %s %q", status, code, message)
+	}
+	for _, want := range []string{".bench/config.toml", "[setup]", "once", "each", "[caches]"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("fresh cache refusal %q does not name %s", message, want)
+		}
+	}
+	if strings.Contains(message, "private") {
+		t.Fatalf("fresh cache refusal leaked a private cause: %q", message)
+	}
+	r := protocolv2.Request{Version: protocolv2.Version, Operation: "lease", Key: "card", Holder: "agent", RequestID: "lease-example"}
+	response, status, err := workspaceapi.Envelope(r, nil, protocolv2.Authority{}, err)
+	if err != nil || status != 422 || response.Error == nil || response.Error.Code != "operation_failed" || response.Error.Message != model.ErrFreshCache.Error() {
+		t.Fatalf("lease envelope = %d %+v %v", status, response.Error, err)
+	}
+	if _, _, message := workspaceapi.ErrorStatus(errors.New("private failure")); message != "operation failed; inspect retained workspace state and local logs" {
+		t.Fatalf("generic operation failure changed: %q", message)
 	}
 }
