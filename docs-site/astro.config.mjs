@@ -87,6 +87,7 @@ export default defineConfig({
           items: [
             { label: 'The local API', slug: 'api/overview' },
             { label: 'v2 operations', slug: 'api/operations' },
+            { label: 'Discard', slug: 'api/discard' },
             { label: 'Errors', slug: 'api/errors' },
           ],
         },

@@ -6,6 +6,17 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Added: `discard` and `discard_admin` return a held workspace to its last confirmed checkpoint over
+  the socket. In every member, uncommitted changes, untracked files and commits made since the
+  checkpoint go; ignored files stay. What is removed is first kept under the state's
+  `workspace-discards/KEY/ID/` (a Git bundle per changed member, the full path list and a record),
+  at most 64 MiB per discard and 8 discards per workspace; changes too large to keep are refused
+  and nothing changes. The lease, its token and holder stay as they were, so `checkpoint` and
+  `release` then work as usual. The holder sends its token (`bench workspace discard`); an operator
+  uses `discard_admin` on a lease already fenced by `stop` or `stop_admin`, so a dirty stopped
+  lease no longer needs root on the host. Both have durable receipts. Fresh workspaces go through
+  a new payload-helper route that runs only the discard's fixed Git commands. Contract: treaty's
+  `operation.v2` and `response.v2`, pinned here.
 - Changed: on a Fresh workspace (one created while `fresh_payload` is on, as on every host with
   remote access, since `remote_access` requires `fresh_payload`), lockfile-driven setup and
   `[caches]` are still refused, and the refusal now says what to write instead and reaches the

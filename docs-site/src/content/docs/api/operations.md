@@ -35,11 +35,13 @@ Besides `version` and `operation`:
 | `release` | `key`, `lease_token` | (none) | Release the workspace after a complete checkpoint. |
 | `stop` | `key`, `lease_token` | (none) | Fence the holder's supervised execution. |
 | `stop_admin` | `key` | (none) | Operator stop without the holder's token; returns the retained capability only after fencing succeeds. |
+| `discard` | `key`, `lease_token`, `request_id` | (none) | Return the held workspace to its last confirmed checkpoint: in every member, uncommitted changes, untracked files and commits made since go; ignored files stay. What it removes is kept first, under the host's state; if it cannot be kept, nothing is removed. The lease stays with its holder. |
+| `discard_admin` | `key`, `request_id` | (none) | `discard` for an operator, only on a lease already fenced by `stop` or `stop_admin`; the token and holder stay as they were. |
 | `archive` | `key` | (none) | Freeze the whole workspace read-only. Never approves deletion. |
 | `reclaim` | `key` | (none) | Delete a released Fresh workspace's tree and retire its quota, ending at phase `reclaimed`. A legacy workspace is refused. With `fresh_payload` on, the daemon also reclaims a Fresh workspace idle past `fresh_reclaim_idle_hours` (default 24) by itself. |
 
-`create`, `recover`, `lease`, `run` and `setup` are growth operations: they need a `request_id`
-and get durable receipts. `status` and `host_status` are open to readers; everything else needs an
+`create`, `recover`, `lease`, `run`, `setup`, `discard` and `discard_admin` are growth operations:
+they need a `request_id` and get durable receipts. `status` and `host_status` are open to readers; everything else needs an
 operator. See [The local API](/api/overview/).
 
 ## Fields
@@ -88,6 +90,10 @@ bytes; see [Errors](/api/errors/). Results are closed shapes:
 - **Run outcome**: a mutation plus the `execution` (ID and a phase of `starting`, `running` or
   `stopped`), `exit_code` and `log_truncated`.
 - **Setup outcome**: a run outcome plus a `preparation` status for each member.
+- **Discard outcome**: the `workspace`, unchanged, and a `discard`: its `id`, the `retained`
+  directory on the host, and for every member in name order the `checkpoint` it returned to, the
+  `discarded_head`, the number of `paths` it removed and up to five of them (`first_paths`). No
+  grant and no root path. See [Discard](/api/discard/).
 
 Responses omit repository URLs, private member paths, command arguments and environment, raw
 manifests, continuation secrets and history. Status never discloses lease tokens. An outgoing
