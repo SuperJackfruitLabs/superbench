@@ -77,8 +77,9 @@ host anyone relies on. Passing single-host drills are not evidence that a whole 
   default and every bench on a host shares that one account. What keeps two benches apart is in
   the [Security model](/start/security-model/#two-benches-on-one-host). Benches made by the older
   single-repository `bench create` never use it, and with the switch on a new one is refused.
-- **Fresh workspaces.** A Fresh workspace refuses archive, reap, transfer and cross-host export,
-  and refuses lockfile-driven setup and `[caches]`, so each one downloads its own dependencies (see
+- **Fresh workspaces.** A Fresh workspace refuses archive, reap, transfer and cross-host export.
+  Its setup keeps its caches in the bench itself, with no shared store yet, so each one downloads
+  its own dependencies (see
   [Repository settings](/reference/repository-settings/#on-a-fresh-workspace)). A failed Fresh
   bootstrap is recovered by direct-root maintenance. See
   [Fresh allocations and recovery](/concepts/fresh-allocations/).
