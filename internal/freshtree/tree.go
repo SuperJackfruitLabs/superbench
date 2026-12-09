@@ -53,6 +53,14 @@ type Tree interface {
 	Export(ctx context.Context, b *model.Bench, member string, exclude []string) ([]byte, error)
 }
 
+// Discarder is a Fresh tree's discard route: the fixed capture and reset
+// vectors of payloadgit.Discard in one member, bound to that member's
+// checkpoint commit, accepted under a lease fenced by stop or stop_admin.
+// Output past limit fails with io.ErrShortBuffer.
+type Discarder interface {
+	Discard(ctx context.Context, b *model.Bench, member, checkpoint string, args []string, input []byte, limit uint64) ([]byte, error)
+}
+
 // Selector chooses the tree for a workspace record; nil uses Select.
 type Selector func(*model.Bench) (Tree, error)
 

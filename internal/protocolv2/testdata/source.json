@@ -1,15 +1,15 @@
 {
   "repository": "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty",
-  "revision": "83e51d583a71f668eec8c2093394613e002c1678",
+  "revision": "2d2761be201c00c53f25b039a9703192983e5199",
   "status": "proposed workspace request contract; no lifecycle deployment implied",
   "files": {
     "schemas/superbench/operation.v2.json": {
       "local": "operation.v2.json",
-      "sha256": "22bab58e95060c86010063857e5495e990530279e3c528e8f43ec3d6ed7cc1fc"
+      "sha256": "d6b01717bcc881057ea65f68cb3ffb77e7d91c258a75c982122b6750c20d99e2"
     },
     "fixtures/superbench-api/workspace-operations.json": {
       "local": "workspace-operations.json",
-      "sha256": "a591ed9ee5f621824cdc33129fb4542d0e2af44ea43ee74bf8fda767df0ad120"
+      "sha256": "fe53e30603780f54abef33ebb5795ef2cdd2f4a43d37a7905534ee1a925f9b86"
     }
   }
 }

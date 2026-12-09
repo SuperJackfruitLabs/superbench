@@ -24,7 +24,9 @@
         "archive",
         "reclaim",
         "status",
-        "host_status"
+        "host_status",
+        "discard",
+        "discard_admin"
       ]
     },
     "request_id": {
@@ -58,7 +60,15 @@
         "required": ["operation"],
         "properties": {
           "operation": {
-            "enum": ["create", "recover", "lease", "run", "setup"]
+            "enum": [
+              "create",
+              "recover",
+              "lease",
+              "run",
+              "setup",
+              "discard",
+              "discard_admin"
+            ]
           }
         }
       },
@@ -172,6 +182,40 @@
         },
         "result": {
           "$ref": "#/$defs/setup"
+        }
+      }
+    },
+    {
+      "required": ["operation", "ok", "result"],
+      "properties": {
+        "operation": {
+          "enum": ["discard", "discard_admin"]
+        },
+        "request_id": {
+          "$ref": "#/$defs/key"
+        },
+        "ok": {
+          "const": true
+        },
+        "result": {
+          "$ref": "#/$defs/discarded"
+        }
+      }
+    },
+    {
+      "required": ["operation", "ok", "error"],
+      "properties": {
+        "operation": {
+          "enum": ["discard", "discard_admin"]
+        },
+        "request_id": {
+          "$ref": "#/$defs/key"
+        },
+        "ok": {
+          "const": false
+        },
+        "result": {
+          "$ref": "#/$defs/discarded"
         }
       }
     },
@@ -1053,6 +1097,79 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        }
+      }
+    },
+    "discarded_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "A path the discard removed, relative to the member checkout, as `git status` names it; quoted when not printable and shortened past 256 UTF-8 bytes. Names only, never file content."
+    },
+    "discard_member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "checkpoint",
+        "discarded_head",
+        "paths",
+        "first_paths"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/member_name"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/oid"
+        },
+        "discarded_head": {
+          "$ref": "#/$defs/oid"
+        },
+        "paths": {
+          "$ref": "#/$defs/count"
+        },
+        "first_paths": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/discarded_path"
+          }
+        }
+      }
+    },
+    "discard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "retained", "members"],
+      "description": "What a discard removed and where it kept it. `retained` is the host directory holding one Git bundle per changed member, the status list and a record; nothing is removed that is not kept there. Every member of the workspace is listed, in name order; a member with no changes has `paths` 0 and `discarded_head` equal to `checkpoint`.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "retained": {
+          "$ref": "#/$defs/root_path"
+        },
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/discard_member"
+          }
+        }
+      }
+    },
+    "discarded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace", "discard"],
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/workspace"
+        },
+        "discard": {
+          "$ref": "#/$defs/discard"
         }
       }
     }

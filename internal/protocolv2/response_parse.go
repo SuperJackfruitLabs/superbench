@@ -70,6 +70,8 @@ func ParseResponse(raw []byte, httpStatus int, request Request) (Response, error
 			result = &RunOutcome{}
 		case "setup":
 			result = &SetupOutcome{}
+		case "discard", "discard_admin":
+			result = &DiscardOutcome{}
 		default:
 			result = &Mutation{}
 		}

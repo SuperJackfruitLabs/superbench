@@ -7,6 +7,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/bench"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacediscard"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspaceops"
 )
 
@@ -14,9 +15,15 @@ import (
 // private backend diagnostics stay in
 // local evidence instead of becoming an API error or a printed capability.
 func ErrorStatus(err error) (int, string, string) {
+	var doubt *workspacediscard.InDoubt
+	var refusal *workspacediscard.Refusal
 	switch {
 	case err == nil:
 		return 200, "", ""
+	case errors.As(err, &doubt):
+		return 503, "operation_in_doubt", doubt.Message()
+	case errors.As(err, &refusal):
+		return 409, "conflict", refusal.Message
 	case errors.Is(err, workspaceops.ErrInvalid):
 		return 400, "invalid_request", "invalid workspace operation"
 	case errors.Is(err, workspaceops.ErrUnavailable), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

@@ -20,12 +20,12 @@ func TestPinnedWorkspaceResponseSource(t *testing.T) {
 	if err := json.Unmarshal(raw, &source); err != nil {
 		t.Fatal(err)
 	}
-	if source.Repository != "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty" || source.Revision != "83e51d583a71f668eec8c2093394613e002c1678" {
+	if source.Repository != "https://forge.superjackfruit.com/SuperJackfruitLabs/treaty" || source.Revision != "2d2761be201c00c53f25b039a9703192983e5199" {
 		t.Fatal("canonical response source differs")
 	}
 	want := map[string]struct{ local, hash string }{
-		"schemas/superbench/response.v2.json":              {"response.v2.json", "64e72583a3e75da94534e28985d01ab9ac12b5bfbc25c37487f975e93a8a0053"},
-		"fixtures/superbench-api/workspace-responses.json": {"workspace-responses.json", "1c82207d680f420b49b66741374be29b512093cfe70d5106f108f2c6ebad06f6"},
+		"schemas/superbench/response.v2.json":              {"response.v2.json", "464850352d577cbfffcaa8c9e28dbc7e9ebeec289da7c15ba28edc9a53e2c43a"},
+		"fixtures/superbench-api/workspace-responses.json": {"workspace-responses.json", "ce9c408f2d2c934e4a3f56ae2ca06180056d268a776d3ec79165a1319af0fa58"},
 		"fixtures/superbench-api/reclaim.json":             {"reclaim.json", "f18828e44ea42cbae7875906f5472633a8c291feff062e87e58dd526b7371084"},
 		"fixtures/superbench-api/reclaim-lifecycle.json":   {"reclaim-lifecycle.json", "19fd90285c4e465b95e0e455ff4d4071b022baf5b1ef066858923d7fab064a52"},
 		"fixtures/superbench-api/workspace-lifecycle.json": {"workspace-lifecycle.json", "0d0dca060902df3706bf3d0c1322c1ea1fbfb22ac5cb50a3243e761906848255"},

@@ -131,9 +131,10 @@ func TestArchitecture(t *testing.T) {
 				"internal/maintenance":                 {"internal/retention", "internal/reap"},
 				"internal/workspacereclaim":            {"internal/benchstate", "internal/freshtree", "internal/hoststorage", "internal/initrepair", "internal/model", "internal/operationcontrol", "internal/payloadbootstrap", "internal/quotahelper", "internal/serviceidentity", "internal/workspace", "internal/workspacepolicy"},
 				"internal/workspaceidle":               {"internal/benchstate", "internal/freshtree", "internal/model", "internal/workspace", "internal/workspacepolicy"},
-				"internal/workspaceops":                {"internal/benchstate", "internal/remotestate", "internal/workspaceidle", "internal/workspacereclaim", "internal/finiteio", "internal/payloadstage", "internal/workspaceprep", "internal/bench", "internal/execution", "internal/model", "internal/protocolv2", "internal/workspace", "internal/archivepolicy"},
-				"internal/workspaceapi":                {"internal/bench", "internal/model", "internal/protocolv2", "internal/workspaceops"},
-				"internal/workspacerenew":              {"internal/bench", "internal/benchstate", "internal/model", "internal/operationcontrol", "internal/workspace", "internal/workspaceprep"}, // Root's successor owner for a stopped workspace.
+				"internal/workspaceops":                {"internal/workspacediscard", "internal/benchstate", "internal/remotestate", "internal/workspaceidle", "internal/workspacereclaim", "internal/finiteio", "internal/payloadstage", "internal/workspaceprep", "internal/bench", "internal/execution", "internal/model", "internal/protocolv2", "internal/workspace", "internal/archivepolicy"},
+				"internal/workspaceapi":                {"internal/bench", "internal/model", "internal/protocolv2", "internal/workspacediscard", "internal/workspaceops"},
+				"internal/workspacediscard":            {"internal/benchstate", "internal/freshtree", "internal/memberinspect", "internal/model", "internal/repository", "internal/statepath", "internal/workspace"}, // Discard: keep what a reset to the checkpoint removes, then reset.
+				"internal/workspacerenew":              {"internal/bench", "internal/benchstate", "internal/model", "internal/operationcontrol", "internal/workspace", "internal/workspaceprep"},                     // Root's successor owner for a stopped workspace.
 				"internal/operationreceipts":           {"internal/operationcontrol", "internal/finiteio"},
 				"internal/operationbody":               {"internal/protocolv2"},                                                         // Body bound and profile classification only.
 				"internal/receiptlookup":               {"internal/operationbody", "internal/operationreceipts", "internal/protocolv2"}, // Read-only historical evidence.
@@ -157,6 +158,7 @@ func TestArchitecture(t *testing.T) {
 				"internal/remoteca":                {"internal/benchlabels"}, // benchd's SSH CA and host key; with remotessh and remoterelay, the only x/crypto/ssh users.
 				"internal/remotestate":             {"internal/bench", "internal/benchstate", "internal/execution", "internal/model", "internal/operationcontrol", "internal/payloadpolicy", "internal/remoteca", "internal/remotegrant", "internal/remotepolicy", "internal/remoteschema", "internal/workspaceprep"},
 				"internal/remotestateit":           {},                                                                   // Test-only: remotestate black-box tests.
+				"internal/workspacediscardit":      {},                                                                   // Test-only: discard through the socket.
 				"internal/remotelimit":             {},                                                                   // Per-source failed-authentication limits; pure, no authority.
 				"internal/remotesftp":              {},                                                                   // SFTP confined to one os.Root; no other authority.
 				"internal/remotepolicy":            {"internal/activation", "internal/benchlabels", "internal/remoteca"}, // Coordinator ceilings; InCeiling is the one ceiling check.

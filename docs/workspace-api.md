@@ -6,9 +6,10 @@ accepted host-local boundary remains in Charter; the grouped request and respons
 extensions are proposed treaty data. Existing scalar v1 callers remain supported.
 
 The response schema, client/producer corpus and runtime obligation list are pinned
-to treaty `83e51d583a71f668eec8c2093394613e002c1678`, extending the original
+to treaty `2d2761be201c00c53f25b039a9703192983e5199`, extending the original
 response proposal merged through [treaty #34](https://forge.superjackfruit.com/SuperJackfruitLabs/treaty/pulls/34)
-with the reclaim vectors and phases of [treaty #49](https://forge.superjackfruit.com/SuperJackfruitLabs/treaty/pulls/49).
+with the reclaim vectors and phases of [treaty #49](https://forge.superjackfruit.com/SuperJackfruitLabs/treaty/pulls/49),
+the workspace labels, and the `discard` and `discard_admin` operations.
 `scripts/sync-workspace-responses.py` reads committed Git objects; tests verify
 the exact revision and five file hashes, and run the reclaim corpus. Request and scalar-v1 pins remain
 independent. Merging a proposed contract does not establish consumer acceptance.
@@ -107,10 +108,64 @@ included. In a Fresh workspace the payload helper reports only that the root
 holds an unregistered entry, so a stray root entry there keeps the message
 without paths. The code and status are the ones clients already match.
 
-A stopped ready owner whose tree holds files the checkpoint refuses can still
-checkpoint and release once they are gone, but it can never launch the run that
-removes them. `bench workspace renew_admin KEY` is root's local answer; it is
-not a socket operation. It requires real and effective UID 0, a ready workspace
+## Discard
+
+`discard` (`key`, `lease_token`, `request_id`) returns a held workspace to its last
+confirmed checkpoint; `discard_admin` (`key`, `request_id`) does the same for an operator, only on
+a lease already fenced by `stop` or `stop_admin`. Both are growth operations with durable receipts,
+and neither is cancellable.
+
+Preconditions, each a `409 conflict` that changes nothing: the workspace is ready, not archived, not
+in transfer, with no initialization repair and no pending checkpoint; it holds a lease; the recorded
+checkpoint is confirmed (the seal recovers and every member's remote task branch names the recorded
+commit), or the refusal is "workspace has no confirmed checkpoint to return to"; the execution is
+stopped with an empty scope (the gate checkpoint uses); the root holds no entry outside the members;
+no member has unmerged paths; something differs from the checkpoint. It takes the same host lock and
+operation guard as checkpoint and release, and fences remote writer sessions first.
+
+For each member, against its checkpoint commit `C`, it captures without moving HEAD or changing a
+file: the full `status --porcelain=v1 -z --untracked-files=all` list, the index as a tree, and the
+working tree as a tree (`add -A`, which respects the ignore rules, then the index's own tree is read
+back). The daemon writes two commits in a private quarantine that borrows the member's mirror
+objects: the index commit (parent HEAD) and the discarded-state commit (parents HEAD and the index
+commit, like `git stash`), and bundles that branch, `discarded`, `--not C`. A Fresh member's new
+objects reach the quarantine as one pack from the payload helper. At most 64 MiB of bundles per
+discard (the export cap); over that the discard refuses with "the changes are too large to keep;
+remove them yourself or ask an administrator" and nothing changes. Everything is written under
+`<state>/workspace-discards/<key>/.staging-<id>/`, synced, and renamed to `<id>/` (mode 0700): one
+`MEMBER.bundle` per changed member, `paths.txt` and `discard.json`. Only then, under a second owner
+check, does it run `reset --hard C` and `clean -fd` (never `-x`) in every member, and re-inspect: the
+tree must be clean with HEAD at `C` in every member, or the answer is `503 operation_in_doubt` with
+the result and the retained id. A workspace keeps its 8 newest discards; `reclaim` removes them all.
+
+Legacy members run these through the daemon's own Git. Fresh members run them through the payload
+helper's discard route (`payloadgit.Discard`): it accepts a fenced lease, unlike the owner route
+export uses, and runs exactly the capture vectors, `read-tree` of one object ID, `pack-objects
+--revs --stdout` over object IDs `--not C`, `reset --hard C` with `C` bound from the checkpoint, and
+`clean -fd`; any other argument vector is a policy refusal.
+
+The workspace row does not change: the lease, its token and holder, the checkpoint, the execution and
+the retained runs stay as they were. The result is the workspace and a `discard` object: `id`,
+`retained` (the directory), and for every member in name order `name`, `checkpoint`,
+`discarded_head`, `paths` (the count) and `first_paths` (up to five, as the dirty refusal names
+them; fewer when they would not fit the growth response). A retry of an interrupted discard with
+the same request id answers `409 operation_in_doubt` naming the retained discard, or saying nothing
+was kept and no file was removed.
+
+The operator path for a dirty stopped lease is now over the socket:
+
+```sh
+bench workspace stop_admin --socket SOCKET KEY
+bench workspace discard_admin --socket SOCKET KEY
+BENCH_LEASE_TOKEN=TOKEN bench workspace release --socket SOCKET KEY
+bench workspace reclaim --socket SOCKET KEY                     # optional
+```
+
+A stopped ready owner whose tree holds files the checkpoint refuses, and that must keep them in a
+commit rather than discard them (or whose root holds a stray entry, which discard does not remove),
+still has root's local renewal: a stopped owner can checkpoint and release once the files are gone,
+but it can never launch the run that commits or removes them. `bench workspace renew_admin KEY` is
+root's local answer; it is not a socket operation. It requires real and effective UID 0, a ready workspace
 without archive, transfer, initialization repair or pending checkpoint, an owner
 stopped with its continuation revoked, a stopped and empty execution scope, and
 no active daemon operation on the key. It then retires the stopped token and
@@ -118,7 +173,7 @@ saves a successor lease for the same holder with a new token and a fresh
 continuation, carrying the stopped execution and retained runs over unchanged.
 The state transition admits exactly that change and still never clears a stop on
 the same token. The successor's `grant_token` and `root_path` go to stdout only.
-The operator path for a dirty stopped lease:
+That path:
 
 ```sh
 bench workspace stop_admin --socket SOCKET KEY

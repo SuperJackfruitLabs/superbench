@@ -76,6 +76,9 @@ TESTS = (
     ('remoteaccessit', 'TestInstalledWebContentReads', (
         'WEB_CONTENT_READS_THROUGH_HELPER', 'WEB_CONTENT_HIDDEN_SYMLINK_HOSTILE',
         'WEB_CONTENT_SCOPE_READ_ONLY')),
+    ('remoteaccessit', 'TestInstalledDiscard', (
+        'DISCARD_ROUTE_REFUSES_OTHER_VECTORS', 'DISCARD_FRESH_INSTALLED_HELPER_TREE_AT_CHECKPOINT',
+        'DISCARD_FRESH_CHECKPOINT_AND_RELEASE_AFTER', 'DISCARD_FRESH_BUNDLE_RESTORES_EXACT_STATE')),
     ('remoteaccess', 'TestInstalledPublicListener', (
         'PUBLIC_TWO_LISTENERS', 'PUBLIC_BLOCK', 'PUBLIC_FLEET_UNAFFECTED', 'PUBLIC_OFF_ONE_PORT')),
 )
@@ -229,7 +232,7 @@ def inside(binary, selector):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
                     'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions',
-                    'TestInstalledOIDCSessions', 'TestInstalledWebContentReads'):
+                    'TestInstalledOIDCSessions', 'TestInstalledWebContentReads', 'TestInstalledDiscard'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):

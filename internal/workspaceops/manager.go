@@ -23,6 +23,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/protocolv2"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacediscard"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspaceidle"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspaceprep"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspacereclaim"
@@ -44,6 +45,7 @@ type Result struct {
 	LogTruncated *bool
 	IO           *finiteio.Output
 	Preparation  []Preparation
+	Discard      *workspacediscard.Result
 }
 type Manager struct {
 	Store bench.Store
@@ -146,6 +148,9 @@ func (m Manager) Preflight(r protocolv2.Request) error {
 	}
 	if r.LeaseToken != "" {
 		return m.Store.CheckWorkspaceOwner(r.Key, r.LeaseToken, r.Holder)
+	}
+	if r.Operation == "discard_admin" && (b.Lease == nil || !b.Lease.StopRequested) {
+		return workspacediscard.ErrNotFenced // an administrator never discards under a live holder
 	}
 	if r.Operation == "lease" || r.Operation == "run" || r.Operation == "setup" {
 		if b.Lease != nil {
@@ -258,6 +263,8 @@ func (m Manager) Execute(ctx context.Context, r protocolv2.Request, uid uint32) 
 		return result(b, "", false), err
 	case "reclaim":
 		return m.reclaim(ctx, r.Key, nil)
+	case "discard", "discard_admin":
+		return m.discard(ctx, r, uid)
 	}
 	return nil, ErrInvalid
 }
@@ -285,6 +292,11 @@ func (m Manager) reclaim(ctx context.Context, key string, eligible func(*model.B
 	}
 	b, err := reclaimWith(workspacereclaim.Manager{State: admin.State, Data: admin.Data, Timeout: admin.Timeout, Within: admin.Within, Git: admin.Git, Eligible: eligible}, ctx, key)
 	m.refenceWatchers("reclaim", key)
+	if err == nil {
+		if forgetErr := workspacediscard.Forget(admin.State, key); forgetErr != nil {
+			warn("reclaim %s: retained discards not removed: %v", key, forgetErr)
+		}
+	}
 	if errors.Is(err, workspacereclaim.ErrConflict) || errors.Is(err, workspacereclaim.ErrLegacy) {
 		err = errors.Join(ErrConflict, err)
 	}

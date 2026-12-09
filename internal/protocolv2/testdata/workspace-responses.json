@@ -1940,6 +1940,304 @@
         }
       },
       "validation": "wire"
+    },
+    {
+      "name": "discard-retained",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "validation": "wire"
+    },
+    {
+      "name": "discard-admin-retained",
+      "status": 200,
+      "expected": {
+        "operation": "discard_admin",
+        "key": "card",
+        "request_id": "discard-2"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard_admin",
+        "ok": true,
+        "request_id": "discard-2",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": true,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "validation": "wire"
+    },
+    {
+      "name": "discard-reset-in-doubt",
+      "status": 503,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": false,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        },
+        "error": {
+          "code": "operation_in_doubt",
+          "message": "Discard did not finish; the changes are retained as 44444444444444444444444444444444. Inspect the workspace."
+        }
+      },
+      "validation": "wire"
+    },
+    {
+      "name": "discard-receipt-in-doubt",
+      "status": 409,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": false,
+        "request_id": "discard-1",
+        "error": {
+          "code": "operation_in_doubt",
+          "message": "Discard did not finish; the changes are retained as 44444444444444444444444444444444. Inspect the workspace before using another request id."
+        }
+      },
+      "validation": "wire"
+    },
+    {
+      "name": "discard-no-checkpoint",
+      "status": 409,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": false,
+        "request_id": "discard-1",
+        "error": {
+          "code": "conflict",
+          "message": "workspace has no confirmed checkpoint to return to"
+        }
+      },
+      "validation": "wire"
+    },
+    {
+      "name": "discard-too-large",
+      "status": 409,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": false,
+        "request_id": "discard-1",
+        "error": {
+          "code": "conflict",
+          "message": "the changes are too large to keep; remove them yourself or ask an administrator"
+        }
+      },
+      "validation": "wire"
     }
   ],
   "invalid": [
@@ -5402,6 +5700,921 @@
       },
       "validation": "wire",
       "reason": "schema"
+    },
+    {
+      "name": "discard-success-names-what-it-kept",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          }
+        }
+      },
+      "reason": "schema",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-admin-never-grants",
+      "status": 200,
+      "expected": {
+        "operation": "discard_admin",
+        "key": "card",
+        "request_id": "discard-2"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard_admin",
+        "ok": true,
+        "request_id": "discard-2",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": true,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          },
+          "grant": {
+            "lease_token": "66666666666666666666666666666666"
+          }
+        }
+      },
+      "reason": "schema",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-returns-no-root",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          },
+          "root_path": "/bounded/benches/card"
+        }
+      },
+      "reason": "schema",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-without-request-id",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "reason": "schema",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-lists-at-most-five-paths",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\"",
+                  "sixth"
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "reason": "schema",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-keeps-the-lease",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": true,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "reason": "discard_completion",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-members-in-name-order",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              },
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "reason": "discard_vector",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-member-checkpoint-is-the-workspace-checkpoint",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "ffffffffffffffffffffffffffffffffffffffff",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "reason": "discard_vector",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-lists-every-member",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "reason": "discard_vector",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-names-no-more-paths-than-it-counts",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": [
+                  "ghost"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "reason": "discard_vector",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-path-exceeds-utf8-byte-bound",
+      "status": 200,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": true,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        }
+      },
+      "reason": "discard_vector",
+      "validation": "wire"
+    },
+    {
+      "name": "discard-receipt-in-doubt-carries-no-result",
+      "status": 409,
+      "expected": {
+        "operation": "discard",
+        "key": "card",
+        "request_id": "discard-1"
+      },
+      "body": {
+        "version": "superbench.v2",
+        "operation": "discard",
+        "ok": false,
+        "request_id": "discard-1",
+        "result": {
+          "workspace": {
+            "key": "card",
+            "bench_id": "11111111111111111111111111111111",
+            "phase": "ready",
+            "member_count": 2,
+            "checkpoint_repository": "a",
+            "ready_for_acquisition": false,
+            "quota_bytes": 33554432,
+            "quota_inodes": 1000,
+            "checkpoint": {
+              "generation_id": "22222222222222222222222222222222",
+              "seal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "members": [
+                {
+                  "name": "a",
+                  "commit": "cccccccccccccccccccccccccccccccccccccccc"
+                },
+                {
+                  "name": "b",
+                  "commit": "dddddddddddddddddddddddddddddddddddddddd"
+                }
+              ]
+            },
+            "lease": {
+              "holder": "run:one",
+              "mode": "supervised",
+              "stop_requested": false,
+              "execution": {
+                "id": "33333333333333333333333333333333",
+                "phase": "stopped"
+              }
+            }
+          },
+          "discard": {
+            "id": "44444444444444444444444444444444",
+            "retained": "/bounded/state/workspace-discards/card/44444444444444444444444444444444",
+            "members": [
+              {
+                "name": "a",
+                "checkpoint": "cccccccccccccccccccccccccccccccccccccccc",
+                "discarded_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "paths": 7,
+                "first_paths": [
+                  "notes.txt",
+                  "src/app.go",
+                  "build/out.bin",
+                  "scratch/",
+                  "\"tab\\there\""
+                ]
+              },
+              {
+                "name": "b",
+                "checkpoint": "dddddddddddddddddddddddddddddddddddddddd",
+                "discarded_head": "dddddddddddddddddddddddddddddddddddddddd",
+                "paths": 0,
+                "first_paths": []
+              }
+            ]
+          }
+        },
+        "error": {
+          "code": "operation_in_doubt",
+          "message": "Inspect retained workspace state."
+        }
+      },
+      "reason": "failure_result",
+      "validation": "wire"
     }
   ],
   "lexical": [

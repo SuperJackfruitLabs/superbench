@@ -179,7 +179,7 @@ daemon; without it, the command uses local state. The client never retries on it
 to v1.
 
 Operations: `create`, `recover`, `lease`, `setup`, `run`, `checkpoint`, `release`, `stop`,
-`stop_admin`, `archive`, `reclaim`, `status`, `host_status`, `plan-reap`, `reap`, the local root-only
+`stop_admin`, `discard`, `discard_admin`, `archive`, `reclaim`, `status`, `host_status`, `plan-reap`, `reap`, the local root-only
 `renew_admin`, and the reviewed local procedures `inspect-history`, `reconcile-history`, `inspect-initialization`,
 `claim-initialization`, `continue-initialization`, `inspect-transfer`, `begin-transfer`,
 `continue-transfer`, `inspect-missing-transfer`, `begin-missing-transfer`,
@@ -269,11 +269,24 @@ never change; a label grant can then cover every workspace that carries one.
 
 ### A stopped lease that cannot release
 
-A run can stop with files the checkpoint refuses, such as stray untracked files at the tree root.
+A run can stop with files the checkpoint refuses, such as untracked files in a member.
 `release` then returns `409 conflict` ("workspace has uncommitted or untracked files; commit or
 remove them before checkpoint or release: PATH, PATH and N more", naming up to five offending paths
 relative to the workspace root), and the stopped owner cannot run again: a stop revokes its launch
-authority for good. As root on the host:
+authority for good. Over the socket, no root needed:
+
+```sh
+bench workspace stop_admin --socket SOCKET KEY      # fences the run; the lease stays held and stopped
+bench workspace discard_admin --socket SOCKET KEY   # back to the last checkpoint; the changes are kept
+BENCH_LEASE_TOKEN=TOKEN bench workspace release --socket SOCKET KEY
+```
+
+`discard_admin` keeps what it removes under the state's `workspace-discards/KEY/ID/` and prints its
+`id`; see [Discard](/api/discard/). The holder can do the same with its own token:
+`BENCH_LEASE_TOKEN=TOKEN bench workspace discard --socket SOCKET KEY`.
+
+A stray entry at the workspace root, outside every member, is not discarded. For that, and for work
+that must be committed rather than thrown away, root's local `renew_admin` remains:
 
 ```sh
 bench workspace stop_admin --socket SOCKET KEY   # fences the run; the lease stays held and stopped
