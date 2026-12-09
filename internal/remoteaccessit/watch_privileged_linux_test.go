@@ -68,6 +68,8 @@ func TestMain(m *testing.M) {
 		os.Exit(webDaemon())
 	case os.Getenv(discardDaemonMode) == "1":
 		os.Exit(discardDaemon())
+	case os.Getenv(cachesDaemonMode) == "1":
+		os.Exit(cachesDaemon())
 	}
 	os.Exit(m.Run())
 }

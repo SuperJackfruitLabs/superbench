@@ -15,6 +15,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/history"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/workspace"
 )
@@ -292,22 +293,25 @@ func (m Manager) member(ctx context.Context, key, token string, plan memberPlan,
 	return m.execute(ctx, key, token, plan, offline)
 }
 
-func (m Manager) environment(ctx context.Context, b *model.Bench, plan memberPlan) ([]string, error) {
+// environment is a legacy stage's cache environment, or for a Fresh stage no
+// daemon environment and the typed cache modes its helper derives them from.
+func (m Manager) environment(ctx context.Context, b *model.Bench, plan memberPlan) ([]string, *payloadcache.Modes, error) {
 	if fresh, err := freshtree.Selected(m.Fresh, m.State, b); err != nil || fresh {
-		return freshtree.Environment(plan.config, err)
+		caches, err := freshtree.Environment(plan.config, err)
+		return nil, caches, err
 	}
 	settings := plan.config.CacheSettings()
 	if settings.Private() {
 		tracked, err := m.Git(ctx, plan.member.Path, "ls-files", "--", ".bench/cache")
 		if err != nil || tracked != "" {
-			return nil, errors.New("checkout-local cache namespace must be untracked and Git-readable")
+			return nil, nil, errors.New("checkout-local cache namespace must be untracked and Git-readable")
 		}
 	}
 	paths, err := operationcontrol.Value(ctx, func() (cachepolicy.Paths, error) { return cachepolicy.Prepare(m.Data, plan.member.Path, settings) })
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return execution.EnvironmentFor(paths, os.Environ()), nil
+	return execution.EnvironmentFor(paths, os.Environ()), nil, nil
 }
 
 // CheckPrepared is a read-only proof check inside the final lifecycle session.

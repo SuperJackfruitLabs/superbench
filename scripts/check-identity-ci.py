@@ -79,6 +79,9 @@ TESTS = (
     ('remoteaccessit', 'TestInstalledDiscard', (
         'DISCARD_ROUTE_REFUSES_OTHER_VECTORS', 'DISCARD_FRESH_INSTALLED_HELPER_TREE_AT_CHECKPOINT',
         'DISCARD_FRESH_CHECKPOINT_AND_RELEASE_AFTER', 'DISCARD_FRESH_BUNDLE_RESTORES_EXACT_STATE')),
+    ('remoteaccessit', 'TestInstalledFreshLockfileSetup', (
+        'CACHES_FRESH_NPM_LOCKFILE_PREPARED', 'CACHES_FRESH_NPM_FALSE_PREPARED',
+        'CACHES_IN_BENCH_RUNTIME_HOME_NOT_CHECKOUT', 'CACHES_HELPER_DERIVED_ENVIRONMENT')),
     ('remoteaccess', 'TestInstalledPublicListener', (
         'PUBLIC_TWO_LISTENERS', 'PUBLIC_BLOCK', 'PUBLIC_FLEET_UNAFFECTED', 'PUBLIC_OFF_ONE_PORT')),
 )
@@ -232,8 +235,12 @@ def inside(binary, selector):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
                     'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions',
-                    'TestInstalledOIDCSessions', 'TestInstalledWebContentReads', 'TestInstalledDiscard'):
+                    'TestInstalledOIDCSessions', 'TestInstalledWebContentReads', 'TestInstalledDiscard',
+                    'TestInstalledFreshLockfileSetup'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
+    if selector == 'TestInstalledFreshLockfileSetup':
+        # The workflow's Node toolchain, which the fixture shows the payload account.
+        environment['SUPERBENCH_FIXTURE_NODE'] = os.environ.get('SUPERBENCH_FIXTURE_NODE', '')
     if selector in ('TestInstalledIndexedPolicyRefusesMissingHistory',
                     'TestInstalledIndexedPolicyDescriptorContinuity'):
         environment['SUPERBENCH_INDEXED_POLICY_FIXTURE'] = '1'
@@ -342,6 +349,8 @@ def main():
                              'SUPERBENCH_EXECUTION_CGROUP_ROOT': str(cgroup),
                              'SUPERBENCH_IDENTITY_ORIGINAL_MNT': os.readlink('/proc/1/ns/mnt'),
                              'SUPERBENCH_IDENTITY_ORIGINAL_NET': os.readlink('/proc/1/ns/net')}
+            if selector == 'TestInstalledFreshLockfileSetup':
+                namespace_env['SUPERBENCH_FIXTURE_NODE'] = shutil.which('node') or ''
             log = run(['unshare', '--mount', '--net', '--propagation', 'private', sys.executable,
                        str(Path(__file__).resolve()), '--inside', str(binary), selector],
                       phase + '-root', namespace_env)

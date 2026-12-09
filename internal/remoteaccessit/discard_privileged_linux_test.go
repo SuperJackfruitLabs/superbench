@@ -103,41 +103,7 @@ func discardDaemon() int {
 		return fail("configuration", errors.New("none"))
 	}
 	ctx := context.Background()
-	within := func(fn func(workspace.Update) error) error {
-		return statestore.Within(c.State, nil, func(s *statestore.Session) error {
-			return fn(func(change workspace.Change) error {
-				return s.Update(func(tx *sql.Tx) error {
-					if err := benchstate.Migrate(tx, c.State, func(*model.Bench) error { return nil }); err != nil {
-						return err
-					}
-					rows, err := benchstate.Load(tx)
-					if err != nil {
-						return err
-					}
-					before := benchstate.Capture(rows)
-					if err = change(rows, tx); err != nil {
-						return err
-					}
-					if err = benchstate.Validate(rows); err != nil {
-						return err
-					}
-					if err = benchstate.ValidateTransition(before, rows); err != nil {
-						return err
-					}
-					for k, b := range rows {
-						raw, err := json.Marshal(b)
-						if err != nil {
-							return err
-						}
-						if _, err = tx.Exec("INSERT INTO benches VALUES (?,?) ON CONFLICT(key) DO UPDATE SET record=excluded.record", k, string(raw)); err != nil {
-							return err
-						}
-					}
-					return nil
-				})
-			})
-		})
-	}
+	within := fixtureWithin(c.State)
 	freshQuota := func(b *model.Bench) error {
 		if b.ProjectID != 10000 || b.QuotaBytes != 1<<30 || b.QuotaInodes != 1000 {
 			return errors.New("another allocation")
@@ -245,6 +211,46 @@ func discardDaemon() int {
 		return fail("result", err)
 	}
 	return 0
+}
+
+// fixtureWithin is benchd's state transaction for a fixture daemon: each
+// change is validated as a transition and written back.
+func fixtureWithin(state string) func(func(workspace.Update) error) error {
+	return func(fn func(workspace.Update) error) error {
+		return statestore.Within(state, nil, func(s *statestore.Session) error {
+			return fn(func(change workspace.Change) error {
+				return s.Update(func(tx *sql.Tx) error {
+					if err := benchstate.Migrate(tx, state, func(*model.Bench) error { return nil }); err != nil {
+						return err
+					}
+					rows, err := benchstate.Load(tx)
+					if err != nil {
+						return err
+					}
+					before := benchstate.Capture(rows)
+					if err = change(rows, tx); err != nil {
+						return err
+					}
+					if err = benchstate.Validate(rows); err != nil {
+						return err
+					}
+					if err = benchstate.ValidateTransition(before, rows); err != nil {
+						return err
+					}
+					for k, b := range rows {
+						raw, err := json.Marshal(b)
+						if err != nil {
+							return err
+						}
+						if _, err = tx.Exec("INSERT INTO benches VALUES (?,?) ON CONFLICT(key) DO UPDATE SET record=excluded.record", k, string(raw)); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+			})
+		})
+	}
 }
 
 // runAs runs one command as uid:gid in dir with a fixed environment.

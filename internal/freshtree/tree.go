@@ -14,6 +14,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/registeredinspection"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
@@ -22,11 +23,6 @@ import (
 // ErrUnavailable refuses a daemon operation that would need to read or change
 // a payload-private tree and has no payload-side route yet. It touches nothing.
 var ErrUnavailable = errors.New("fresh workspace tree is private to the payload account; this operation has no payload-side route")
-
-// ErrCache refuses cache selection the payload helper cannot carry: it has no
-// typed cache envelope, and the daemon's shared caches are not payload-writable.
-// It is model.ErrFreshCache, whose message the v2 API returns as is.
-var ErrCache = model.ErrFreshCache
 
 // MaxExport bounds one member's exported checkpoint bundle held in memory.
 const MaxExport = 64 << 20
@@ -46,8 +42,9 @@ type Tree interface {
 	// Inputs returns the member's fixed preparation inputs as the helper read them.
 	Inputs(ctx context.Context, b *model.Bench, member string) (registeredinspection.Inputs, error)
 	// Transport launches b's held starting execution in a member, or in the
-	// aggregate root for an empty member, through the payload helper.
-	Transport(b *model.Bench, member string) (stageexec.PrepareTransport, error)
+	// aggregate root for an empty member, through the payload helper. Caches,
+	// when set, is the typed selection the helper derives cache variables from.
+	Transport(b *model.Bench, member string, caches *payloadcache.Modes) (stageexec.PrepareTransport, error)
 	// Export returns a Git bundle of the member's HEAD without the excluded
 	// commits, bounded by MaxExport. It requires b's held owner.
 	Export(ctx context.Context, b *model.Bench, member string, exclude []string) ([]byte, error)
@@ -143,27 +140,47 @@ func Config(in registeredinspection.Inputs) (*setup.Config, string, error) {
 	return c, digest, nil
 }
 
-// Frozen selects lockfile-driven setup for a Fresh member. The legacy command
-// names the daemon's shared caches, so a supported lockfile refuses rather
-// than silently dropping them; no lockfile is setup.ErrNoLockfile, as before.
-func Frozen(in registeredinspection.Inputs) error {
-	for _, f := range in.Manifests {
-		if f.Present && (f.Name == "pnpm-lock.yaml" || f.Name == "package-lock.json") {
-			return ErrCache
+// Frozen selects lockfile-driven setup for a Fresh member from the lockfiles
+// the helper observed: the legacy command, with the member's own caches. No
+// lockfile is setup.ErrNoLockfile, as before.
+func Frozen(in registeredinspection.Inputs, paths cachepolicy.Paths, offline bool) ([]string, error) {
+	return setup.FrozenCommandFrom(func(lock string) (bool, error) {
+		for _, f := range in.Manifests {
+			if f.Name == lock {
+				return f.Present, nil
+			}
 		}
+		return false, nil
+	}, paths, offline)
+}
+
+// Caches is a Fresh member's cache selection as the typed modes the helper
+// carries. Every selection is the bench's own until the shared store exists.
+func Caches(c *setup.Config) *payloadcache.Modes {
+	m := payloadcache.FromSettings(c.CacheSettings())
+	return &m
+}
+
+// CachePaths are the member's cache locations, as the helper derives them from
+// the registered home it verifies: inside the bench, outside every checkout.
+func CachePaths(b *model.Bench, member string, c *setup.Config) (cachepolicy.Paths, error) {
+	if b == nil {
+		return cachepolicy.Paths{}, ErrUnavailable
 	}
-	return setup.ErrNoLockfile
+	data := filepath.Dir(filepath.Dir(b.Path))
+	if b.Path != filepath.Join(data, "benches", b.Key) {
+		return cachepolicy.Paths{}, ErrUnavailable
+	}
+	return payloadcache.Paths(data, payloadcache.Selection{Key: b.Key, Member: member, Root: member == ""}, *Caches(c))
 }
 
 // Environment is the daemon-supplied environment of a Fresh stage: none. The
-// helper builds the payload's own fixed environment and home. Explicit cache
-// settings refuse instead of being discarded. A selection error passes through.
-func Environment(c *setup.Config, selection error) ([]string, error) {
+// helper builds the payload's own fixed environment and home, and derives the
+// cache variables from the returned typed modes. A selection error passes
+// through.
+func Environment(c *setup.Config, selection error) (*payloadcache.Modes, error) {
 	if selection != nil {
 		return nil, selection
 	}
-	if c.CacheSettings() != (cachepolicy.Settings{}) {
-		return nil, ErrCache
-	}
-	return nil, nil
+	return Caches(c), nil
 }

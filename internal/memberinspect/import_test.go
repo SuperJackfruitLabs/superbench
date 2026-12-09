@@ -16,6 +16,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/freshtree"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/registeredinspection"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
 )
@@ -54,7 +55,7 @@ func (e *exporter) Git(context.Context, *model.Bench, string, ...string) (string
 func (e *exporter) Inputs(context.Context, *model.Bench, string) (registeredinspection.Inputs, error) {
 	return registeredinspection.Inputs{}, errors.New("unused")
 }
-func (e *exporter) Transport(*model.Bench, string) (stageexec.PrepareTransport, error) {
+func (e *exporter) Transport(*model.Bench, string, *payloadcache.Modes) (stageexec.PrepareTransport, error) {
 	return nil, errors.New("unused")
 }
 func (e *exporter) Export(context.Context, *model.Bench, string, []string) ([]byte, error) {

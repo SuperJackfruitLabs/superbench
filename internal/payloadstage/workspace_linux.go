@@ -7,6 +7,7 @@ import (
 	"errors"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadexec"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadlaunch"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/serviceidentity"
@@ -14,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 )
 
 type transport struct {
@@ -39,7 +39,7 @@ func (t *transport) Drain(ctx context.Context, backend interface {
 	return t.Bridge.Drain(ctx, backend)
 }
 
-func workspace(authority serviceidentity.Authority, b *model.Bench, member string, root bool, input []byte, finite bool) stageexec.PrepareTransport {
+func workspace(authority serviceidentity.Authority, b *model.Bench, member string, root bool, input []byte, finite bool, caches *payloadcache.Modes) stageexec.PrepareTransport {
 	return func(cmd *exec.Cmd, e *execution.Execution) (stageexec.Transport, error) {
 		policy, err := authority.Policy()
 		if err != nil {
@@ -69,13 +69,8 @@ func workspace(authority serviceidentity.Authority, b *model.Bench, member strin
 		if cmd.Dir != expectedDir {
 			return nil, ErrRegistration
 		}
-		// Existing callers carry explicit cache selection. The helper has no typed
-		// cache-mode envelope yet; never silently discard these product settings.
-		for _, line := range cmd.Env {
-			key, _, _ := strings.Cut(line, "=")
-			if strings.HasPrefix(strings.ToLower(key), "npm_config_") || key == "BUN_INSTALL_CACHE_DIR" || key == "PLAYWRIGHT_BROWSERS_PATH" || key == "GOCACHE" || key == "GOMODCACHE" {
-				return nil, ErrCache
-			}
+		if err := rawCache(cmd.Env); err != nil {
+			return nil, err
 		}
 		request := payloadexec.Request{Version: payloadexec.Version, Key: b.Key, LayoutID: layoutID, Member: member, Root: root, Kind: "payload", Scope: payloadexec.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Arguments: append([]string(nil), cmd.Args...)}
 		registry, err := serviceidentity.ForPolicy(policy)
@@ -107,7 +102,7 @@ func workspace(authority serviceidentity.Authority, b *model.Bench, member strin
 		if !found {
 			return nil, ErrRegistration
 		}
-		target := payloadlaunch.Target{Key: request.Key, LayoutID: request.LayoutID, Member: member, Root: root, PolicyDigest: request.PolicyDigest, Kind: "payload"}
+		target := payloadlaunch.Target{Key: request.Key, LayoutID: request.LayoutID, Member: member, Root: root, PolicyDigest: request.PolicyDigest, Kind: "payload", Caches: caches}
 		var bridge *payloadlaunch.Bridge
 		if finite {
 			// Copied bytes reach the helper frame only; it seals them in a memfd

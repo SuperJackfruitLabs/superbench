@@ -102,7 +102,7 @@ func (f *Installed) Transport(b *model.Bench, selector string) (stageexec.Prepar
 	if err := f.Check(); err != nil {
 		return nil, err
 	}
-	return workspaceTransport(f.authority, b, selector, selector == "", f.bytes, true)
+	return workspaceTransport(f.authority, b, selector, selector == "", f.bytes, true, nil)
 }
 func (f *Installed) Observe(stdout []byte) (finiteio.Output, error) {
 	payload, err := helperStdout(stdout)

@@ -18,45 +18,56 @@ type Selection struct {
 	Scalar, Root bool
 }
 
-func (s Selection) checkout(data string) (string, error) {
+// Home is the selection's registered runtime home beneath its bench root, the
+// directory the helper sets as HOME after the credential drop.
+func (s Selection) Home(data string) (string, error) {
 	if !payloadpolicy.Directory(data) || !logical.MatchString(s.Key) || s.Member != "" && !logical.MatchString(s.Member) || s.Scalar && (s.Member != "" || s.Root) || !s.Scalar && s.Root != (s.Member == "") {
 		return "", ErrModes
 	}
-	root := filepath.Join(data, "benches", s.Key)
-	if s.Scalar {
-		return filepath.Join(root, "worktree"), nil
+	runtime := filepath.Join(data, "benches", s.Key, ".superbench-runtime")
+	switch {
+	case s.Scalar:
+		return filepath.Join(runtime, "worktree", "home"), nil
+	case s.Root:
+		return filepath.Join(runtime, ".root", "home"), nil
 	}
-	if s.Root {
-		return root, nil
-	}
-	return filepath.Join(root, s.Member), nil
+	return filepath.Join(runtime, s.Member, "home"), nil
 }
 
-// Paths derives fixed new payload-store siblings and existing checkout-local
-// cache locations. It never creates, inspects, adopts or changes permissions.
-// An old daemon store is never selected by this separate-identity path.
+// Dir is the fixed per-bench cache directory beneath a runtime home. It is
+// inside the bench's own tree, so its bytes and inodes count against the
+// bench's quota, and outside every member checkout, so it is never committed.
+const Dir = ".cache/superbench"
+
+// At derives the cache locations beneath a verified runtime home. A true mode
+// asks for the shared read-only store; until that store exists every cache is
+// per-bench, so a true, unset or false selection all resolve here. It never
+// creates, inspects, adopts or changes permissions: the payload account makes
+// the directories itself when a manager first writes them.
+func At(home string, m Modes) (cachepolicy.Paths, error) {
+	if !payloadpolicy.Directory(home) || m.Validate() != nil {
+		return cachepolicy.Paths{}, ErrModes
+	}
+	path := func(name string) string { return filepath.Join(home, Dir, name) }
+	return cachepolicy.Paths{Pnpm: path("pnpm"), Npm: path("npm"), Bun: path("bun"), Playwright: path("playwright"), GoBuild: path("go-build"), GoMod: path("go-mod")}, nil
+}
+
+// Paths derives a selection's cache locations from the data root, as the
+// helper derives them from the home it verified. An old daemon store is never
+// selected by this separate-identity path.
 func Paths(data string, selection Selection, m Modes) (cachepolicy.Paths, error) {
-	checkout, err := selection.checkout(data)
-	if err != nil || m.Validate() != nil {
-		return cachepolicy.Paths{}, ErrModes
+	home, err := selection.Home(data)
+	if err != nil {
+		return cachepolicy.Paths{}, err
 	}
-	if selection.Root && (!m.Pnpm || !m.Npm || !m.Bun || !m.Playwright || !m.Go) {
-		return cachepolicy.Paths{}, ErrModes
-	}
-	path := func(name string, shared bool) string {
-		if shared {
-			return filepath.Join(data, "payload-store", name)
-		}
-		return filepath.Join(checkout, ".bench", "cache", name)
-	}
-	return cachepolicy.Paths{Pnpm: path("pnpm", m.Pnpm), Npm: path("npm", m.Npm), Bun: path("bun", m.Bun), Playwright: path("playwright", m.Playwright), GoBuild: path("go-build", m.Go), GoMod: path("go-mod", m.Go)}, nil
+	return At(home, m)
 }
 
-// Environment yields only cache overrides. The helper merges them with its
-// existing bounded environment after verifying physical registration and quota;
-// deriving these strings alone must never enable an execution.
-func Environment(data string, selection Selection, m Modes) ([]string, error) {
-	p, err := Paths(data, selection, m)
+// Environment yields only cache overrides beneath a verified runtime home. The
+// helper merges them with its own bounded environment after verifying the
+// registered layout; deriving these strings alone never enables an execution.
+func Environment(home string, m Modes) ([]string, error) {
+	p, err := At(home, m)
 	if err != nil {
 		return nil, err
 	}

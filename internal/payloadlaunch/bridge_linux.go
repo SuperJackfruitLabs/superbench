@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadexec"
 )
 
@@ -30,6 +31,9 @@ const Helper = "/usr/local/libexec/bench-payload"
 type Target struct {
 	Key, LayoutID, Member, PolicyDigest, Kind string
 	Root                                      bool
+	// Caches is the payload's typed cache selection; nil keeps the helper's
+	// unchanged environment. It names no path: the helper derives them.
+	Caches *payloadcache.Modes
 }
 
 // GitInput is finite owned input, never an arbitrary potentially infinite reader.
@@ -97,6 +101,10 @@ func prepare(cmd *exec.Cmd, t Target, e *execution.Execution, input GitInput, pa
 		return nil, ErrTransport
 	}
 	r := payloadexec.Request{Version: payloadexec.Version, Key: t.Key, LayoutID: t.LayoutID, Member: t.Member, PolicyDigest: t.PolicyDigest, Kind: t.Kind, Root: t.Root, Scope: payloadexec.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Arguments: append([]string(nil), cmd.Args...), Input: payload, ReportExec: report}
+	if t.Caches != nil {
+		caches := *t.Caches
+		r.Caches = &caches
+	}
 	raw, err := r.Bytes()
 	if err != nil {
 		return nil, errors.Join(ErrTransport, err)

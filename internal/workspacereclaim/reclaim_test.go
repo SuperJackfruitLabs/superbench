@@ -16,6 +16,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadbootstrap"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/registeredinspection"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/repository"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
@@ -88,7 +89,9 @@ func (tree) Git(context.Context, *model.Bench, string, ...string) (string, error
 func (tree) Inputs(context.Context, *model.Bench, string) (registeredinspection.Inputs, error) {
 	return registeredinspection.Inputs{}, nil
 }
-func (tree) Transport(*model.Bench, string) (stageexec.PrepareTransport, error) { return nil, nil }
+func (tree) Transport(*model.Bench, string, *payloadcache.Modes) (stageexec.PrepareTransport, error) {
+	return nil, nil
+}
 func (tree) Export(context.Context, *model.Bench, string, []string) ([]byte, error) {
 	return nil, nil
 }

@@ -15,11 +15,13 @@ import (
 	"testing"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/benchstate"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/freshtree"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/registeredinspection"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/repository"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
@@ -125,7 +127,7 @@ func (p *payload) Inputs(_ context.Context, b *model.Bench, member string) (in r
 	return in, err
 }
 
-func (p *payload) Transport(*model.Bench, string) (stageexec.PrepareTransport, error) {
+func (p *payload) Transport(*model.Bench, string, *payloadcache.Modes) (stageexec.PrepareTransport, error) {
 	return nil, errors.New("this fixture has no setup stage")
 }
 
@@ -449,24 +451,88 @@ func (f *fixture) configure(member int, config string) {
 	}
 }
 
-func TestFreshSetupRoutesThroughPayloadTransportOnly(t *testing.T) {
-	f := newFixture(t)
+func (f *fixture) write(member int, name, data string) {
+	f.t.Helper()
+	if err := f.payload.as("work", func() error {
+		return os.WriteFile(filepath.Join(f.staged.Workspace.Members[member].Path, name), []byte(data), 0600)
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// stage prepares the staged workspace through a routed transport and returns
+// what the daemon handed the payload helper for the first member.
+func (f *fixture) stage() *routed {
+	f.t.Helper()
 	transport := errors.New("payload transport selected")
 	tree := &routed{payload: f.payload, transport: transport}
 	sel := func(*model.Bench) (freshtree.Tree, error) { return tree, nil }
-	f.configure(0, "[setup]\nonce = 'echo once > out'\n")
-	_, err := f.manager(sel).PrepareAcquired(context.Background(), f.staged, "", false)
-	if !errors.Is(err, transport) || tree.environment != nil {
-		t.Fatalf("setup did not use only the payload transport: %v (daemon environment entries: %d)", err, len(tree.environment))
+	if _, err := f.manager(sel).PrepareAcquired(context.Background(), f.staged, "", false); !errors.Is(err, transport) {
+		f.t.Fatalf("setup did not reach the payload transport: %v", err)
 	}
+	if tree.environment != nil {
+		f.t.Fatalf("the daemon supplied a Fresh stage environment: %q", tree.environment)
+	}
+	return tree
+}
+
+func TestFreshSetupRoutesThroughPayloadTransportOnly(t *testing.T) {
+	f := newFixture(t)
+	f.configure(0, "[setup]\nonce = 'echo once > out'\n")
+	tree := f.stage()
 	if f.verified != 1 {
 		t.Fatalf("fresh setup verified its allocation %d times, want 1 read-only check", f.verified)
 	}
+	if want := payloadcache.FromSettings(cachepolicy.Settings{}); tree.caches == nil || *tree.caches != want || tree.member != "a" {
+		t.Fatalf("hook setup carried caches %+v for %q, want %+v", tree.caches, tree.member, want)
+	}
+}
 
-	f = newFixture(t)
-	f.configure(0, "[caches]\nnpm = false\n[setup]\nonce = 'true'\n")
-	if _, err = f.manager(f.selector).PrepareAcquired(context.Background(), f.staged, "", false); !errors.Is(err, freshtree.ErrCache) {
-		t.Fatalf("explicit cache settings were not refused: %v", err)
+// A Fresh member with a supported lockfile prepares with the legacy frozen
+// command; its caches are the bench's own, in the member's runtime home, and
+// travel to the helper only as typed modes. [caches] is honoured, not refused.
+func TestFreshLockfileSetupUsesTheBenchsOwnCaches(t *testing.T) {
+	no := false
+	for name, c := range map[string]struct {
+		lock, config string
+		settings     cachepolicy.Settings
+		want         func(cachepolicy.Paths) []string
+	}{
+		"pnpm": {lock: "pnpm-lock.yaml", want: func(p cachepolicy.Paths) []string {
+			return []string{"pnpm", "install", "--frozen-lockfile", "--store-dir", p.Pnpm, "--package-import-method", "clone"}
+		}},
+		"npm": {lock: "package-lock.json", want: func(p cachepolicy.Paths) []string {
+			return []string{"npm", "ci", "--cache", p.Npm, "--no-audit", "--no-fund"}
+		}},
+		"npm, caches npm = false": {lock: "package-lock.json", config: "[caches]\nnpm = false\n", settings: cachepolicy.Settings{Npm: &no}, want: func(p cachepolicy.Paths) []string {
+			return []string{"npm", "ci", "--cache", p.Npm, "--no-audit", "--no-fund"}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.write(0, c.lock, "{}\n")
+			if c.config != "" {
+				f.configure(0, c.config)
+			}
+			tree := f.stage()
+			modes := payloadcache.FromSettings(c.settings)
+			if tree.caches == nil || *tree.caches != modes {
+				t.Fatalf("typed cache modes = %+v, want %+v", tree.caches, modes)
+			}
+			home := filepath.Join(f.payload.root, ".superbench-runtime", "a", "home")
+			paths, err := payloadcache.At(home, modes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := c.want(paths); strings.Join(tree.args, "\x00") != strings.Join(want, "\x00") {
+				t.Fatalf("frozen command = %q, want %q", tree.args, want)
+			}
+			for _, arg := range tree.args {
+				if strings.HasPrefix(arg, "/") && (!strings.HasPrefix(arg, home+"/.cache/superbench/") || strings.HasPrefix(arg, f.staged.Workspace.Members[0].Path+"/")) {
+					t.Fatalf("cache %s is outside the bench's runtime home or inside a checkout", arg)
+				}
+			}
+		})
 	}
 }
 
@@ -482,29 +548,36 @@ func TestFreshRunVerifiesQuotaReadOnlyBeforeLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport := errors.New("payload transport selected")
-	sel := func(*model.Bench) (freshtree.Tree, error) {
-		return &routed{payload: f.payload, transport: transport}, nil
-	}
+	tree := &routed{payload: f.payload, transport: transport}
+	sel := func(*model.Bench) (freshtree.Tree, error) { return tree, nil }
 	f.verified = 0
 	_, err = f.manager(sel).Run(context.Background(), "card", held.Lease.Token, "", []string{"true"}, false, nil)
 	if !errors.Is(err, transport) {
 		t.Fatalf("fresh run did not reach its payload launch: %v", err)
+	}
+	// The aggregate root's payload gets no daemon environment, and its own caches.
+	if tree.environment != nil || tree.member != "" || tree.caches == nil || *tree.caches != payloadcache.FromSettings(cachepolicy.Settings{}) {
+		t.Fatalf("root run stage: env %q member %q caches %+v", tree.environment, tree.member, tree.caches)
 	}
 	if f.verified != 1 {
 		t.Fatalf("fresh run verified its allocation %d times, want 1 read-only check", f.verified)
 	}
 }
 
-// routed records the stage environment the daemon would have supplied.
+// routed records the stage the daemon handed the payload helper: its
+// environment, arguments, member and typed cache selection.
 type routed struct {
 	*payload
 	transport   error
 	environment []string
+	args        []string
+	member      string
+	caches      *payloadcache.Modes
 }
 
-func (r *routed) Transport(*model.Bench, string) (stageexec.PrepareTransport, error) {
+func (r *routed) Transport(_ *model.Bench, member string, caches *payloadcache.Modes) (stageexec.PrepareTransport, error) {
 	return func(cmd *exec.Cmd, _ *execution.Execution) (stageexec.Transport, error) {
-		r.environment = cmd.Env
+		r.environment, r.args, r.member, r.caches = cmd.Env, cmd.Args, member, caches
 		return nil, r.transport
 	}, nil
 }
@@ -578,14 +651,41 @@ func TestConfigAndFrozenMatchLegacyInputs(t *testing.T) {
 	if err != nil || legacyDigest != digest || legacy.Digest != c.Digest {
 		t.Fatalf("fresh digest %s differs from legacy %s: %v", digest, legacyDigest, err)
 	}
-	if err = freshtree.Frozen(in); !errors.Is(err, setup.ErrNoLockfile) {
+	paths := cachepolicy.Paths{Pnpm: "/cache/pnpm", Npm: "/cache/npm"}
+	if _, err = freshtree.Frozen(in, paths, false); !errors.Is(err, setup.ErrNoLockfile) {
 		t.Fatalf("a member without a lockfile needs no frozen setup: %v", err)
 	}
-	in.Manifests[2] = registeredinspection.InputFile{Name: "package-lock.json", Present: true, Bytes: 2, SHA256: strings.Repeat("a", 64)}
-	if err = freshtree.Frozen(in); !errors.Is(err, freshtree.ErrCache) || !errors.Is(err, model.ErrFreshCache) || !strings.Contains(err.Error(), "[setup] hooks (once, each)") {
-		t.Fatalf("lockfile setup was not refused with the settings to write instead: %v", err)
+	for _, lock := range setup.Lockfiles {
+		in.Manifests = in.Manifests[:1]
+		for _, name := range []string{"pnpm-lock.yaml", "package-lock.json"} {
+			in.Manifests = append(in.Manifests, registeredinspection.InputFile{Name: name, Present: name == lock, Bytes: 2, SHA256: strings.Repeat("a", 64)})
+		}
+		if err := os.WriteFile(filepath.Join(dir, lock), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, offline := range []bool{false, true} {
+			fresh, err := freshtree.Frozen(in, paths, offline)
+			legacy, legacyErr := setup.FrozenCommandFor(dir, paths, offline)
+			if err != nil || legacyErr != nil || strings.Join(fresh, " ") != strings.Join(legacy, " ") {
+				t.Fatalf("%s: fresh frozen command %q differs from legacy %q: %v %v", lock, fresh, legacy, err, legacyErr)
+			}
+		}
+		if err := os.Remove(filepath.Join(dir, lock)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err = freshtree.Environment(nil, nil); err != nil {
-		t.Fatal(err)
+	in.Manifests[1].Present, in.Manifests[2].Present = true, true
+	if _, err = freshtree.Frozen(in, paths, false); err == nil || errors.Is(err, setup.ErrNoLockfile) {
+		t.Fatalf("two lockfiles were not refused as on a legacy checkout: %v", err)
+	}
+	for _, c := range []*setup.Config{nil, {}} {
+		modes, err := freshtree.Environment(c, nil)
+		if err != nil || modes == nil || *modes != payloadcache.FromSettings(cachepolicy.Settings{}) {
+			t.Fatalf("default cache selection = %+v %v", modes, err)
+		}
+	}
+	selection := errors.New("selection failed")
+	if modes, err := freshtree.Environment(nil, selection); modes != nil || !errors.Is(err, selection) {
+		t.Fatalf("a selection error did not pass through: %+v %v", modes, err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadstage"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
 )
@@ -65,29 +66,30 @@ func (m Manager) inspectPayload(ctx context.Context, b *model.Bench) error {
 	_, err := m.lifecycle().Inspect(ctx, b, false)
 	return err
 }
-func (m Manager) payloadEnvironment(ctx context.Context, b *model.Bench, selector string) ([]string, error) {
+func (m Manager) payloadEnvironment(ctx context.Context, b *model.Bench, selector string) ([]string, *payloadcache.Modes, error) {
 	if selector != "" {
 		for _, member := range b.Workspace.Members {
 			if member.Name == selector {
 				c, digest, err := freshtree.Inputs(ctx, m.Fresh, m.State, b, member)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				return m.environment(ctx, b, memberPlan{member: member, config: c, digest: digest})
 			}
 		}
-		return nil, errors.New("workspace member selector is not registered")
+		return nil, nil, errors.New("workspace member selector is not registered")
 	}
 	// Omitted repository_name means the aggregate root. No member implicitly
-	// supplies the root's configuration; its caches use the fixed shared policy.
+	// supplies the root's configuration; its caches use the fixed default.
 	if fresh, err := freshtree.Selected(m.Fresh, m.State, b); err != nil || fresh {
-		return nil, err // a Fresh root's payload gets only the helper's environment
+		caches, err := freshtree.Environment(nil, err) // only the helper's environment, and the root's own caches
+		return nil, caches, err
 	}
 	paths, err := operationcontrol.Value(ctx, func() (cachepolicy.Paths, error) { return cachepolicy.Prepare(m.Data, b.Path, cachepolicy.Settings{}) })
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return execution.EnvironmentFor(paths, os.Environ()), nil
+	return execution.EnvironmentFor(paths, os.Environ()), nil, nil
 }
 
 // Run prepares all current members before a payload under the same ready lease.
@@ -141,6 +143,7 @@ func (m Manager) Run(ctx context.Context, key, token, selector string, args []st
 	var stage *execution.Execution
 	var prepare stageexec.PrepareTransport
 	var env []string
+	var caches *payloadcache.Modes
 	var dir, continuation string
 	created := false
 	err = m.Gate(key, func() error {
@@ -185,7 +188,7 @@ func (m Manager) Run(ctx context.Context, key, token, selector string, args []st
 				return err
 			}
 			if finite == nil { // The finite helper builds its own fixed environment.
-				if env, err = m.payloadEnvironment(ctx, b, selector); err != nil {
+				if env, caches, err = m.payloadEnvironment(ctx, b, selector); err != nil {
 					return err
 				}
 			}
@@ -207,7 +210,7 @@ func (m Manager) Run(ctx context.Context, key, token, selector string, args []st
 			b.Lease.Execution = stage
 			b.Workspace.Stage = nil
 			if prepare, err = payloadstage.Transport(finite, b, selector); err == nil && prepare == nil {
-				prepare, err = freshtree.StageTransport(m.Fresh, m.State, b, selector)
+				prepare, err = freshtree.StageTransport(m.Fresh, m.State, b, selector, caches)
 			}
 			if err != nil {
 				return err

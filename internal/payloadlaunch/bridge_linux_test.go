@@ -19,7 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadexec"
 )
 
@@ -349,6 +351,48 @@ func TestRejectedInputAndStartFailurePreserveCallerResources(t *testing.T) {
 	}
 	if _, err := sink.WriteString("caller still owns sink"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Cache selection reaches the helper frame only as typed modes, copied at
+// preparation; a Git target cannot carry it.
+func TestPayloadFrameCarriesTypedCacheModesOnly(t *testing.T) {
+	no := false
+	modes := payloadcache.FromSettings(cachepolicy.Settings{Npm: &no})
+	want := modes
+	if _, err := Prepare(exec.Command("git", gitpolicy.Arguments("status")[1:]...), Target{Key: "fixture", LayoutID: strings.Repeat("3", 32), Member: "a", PolicyDigest: strings.Repeat("4", 64), Kind: "git", Caches: &modes}, scopeFixture(), GitInput{}); !errors.Is(err, ErrTransport) {
+		t.Fatalf("a Git target carried cache modes: %v", err)
+	}
+	cmd := exec.Command("payload", "argument")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	target := targetFixture("payload")
+	target.Caches = &modes
+	b, err := Prepare(cmd, target, scopeFixture(), GitInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	modes.Npm = true
+	startBridge(t, b, "echo-frame")
+	if err = b.WaitLeader(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := bounded(t)
+	defer cancel()
+	if err = b.Drain(ctx, fenceFunc(func(*execution.Execution) error { return nil })); err != nil {
+		t.Fatal(err)
+	}
+	raw := out.Bytes()
+	if len(raw) < 4 || int(binary.BigEndian.Uint32(raw)) != len(raw)-4 {
+		t.Fatal("frame length")
+	}
+	req, err := payloadexec.ParseRequest(raw[4:])
+	if err != nil || req.Caches == nil || *req.Caches != want || strings.Contains(strings.Join(cmd.Env, "\n"), "npm_config") {
+		t.Fatalf("typed cache modes changed in the frame: %+v %v (env %q)", req.Caches, err, cmd.Env)
+	}
+	if !bytes.Contains(raw, []byte(`"Caches":{"version":"superbench.payload-caches.v1","pnpm":true,"npm":false,`)) || bytes.Contains(raw, []byte("/")) {
+		t.Fatalf("frame carries more than typed modes: %s", raw[4:])
 	}
 }
 

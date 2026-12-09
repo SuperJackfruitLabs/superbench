@@ -15,6 +15,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadgit"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadlaunch"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadpolicy"
@@ -137,11 +138,11 @@ func (t helperTree) Git(ctx context.Context, b *model.Bench, member string, args
 	return string(out), err
 }
 
-func (t helperTree) Transport(b *model.Bench, member string) (stageexec.PrepareTransport, error) {
+func (t helperTree) Transport(b *model.Bench, member string, caches *payloadcache.Modes) (stageexec.PrepareTransport, error) {
 	if err := t.current(b); err != nil {
 		return nil, err
 	}
-	return payloadstage.Workspace(t.authority, b, member, member == "")
+	return payloadstage.Workspace(t.authority, b, member, member == "", caches)
 }
 
 func (t helperTree) Export(ctx context.Context, b *model.Bench, member string, exclude []string) ([]byte, error) {

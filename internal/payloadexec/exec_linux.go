@@ -80,6 +80,9 @@ func Exec() (err error) {
 	if r.Kind == "git" {
 		environment = append(environment, "GIT_TERMINAL_PROMPT=0", "GIT_ATTR_NOSYSTEM=1")
 	}
+	if environment, err = r.CacheEnvironment(environment, home); err != nil {
+		return err // typed modes only; every cache path comes from the verified home
+	}
 	phase = "executable"
 	if err := verifyCommandDirectories(); err != nil {
 		return err
