@@ -66,6 +66,8 @@ func TestMain(m *testing.M) {
 		os.Exit(watchDaemon())
 	case os.Getenv(webDaemonMode) == "1":
 		os.Exit(webDaemon())
+	case os.Getenv(discardDaemonMode) == "1":
+		os.Exit(discardDaemon())
 	}
 	os.Exit(m.Run())
 }
@@ -78,7 +80,7 @@ func benchPayload() int {
 	} else if payloadexec.SessionStdin() {
 		err = payloadexec.Session()
 	} else {
-		err = errors.New("not a session")
+		err = payloadexec.Exec() // Git and inspection frames, as the shipped helper
 	}
 	if err == nil {
 		return 0
