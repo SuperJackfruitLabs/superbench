@@ -6,6 +6,20 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Changed: on a Fresh workspace (one created while `fresh_payload` is on, as on every host with
+  remote access, since `remote_access` requires `fresh_payload`), lockfile-driven setup and
+  `[caches]` are still refused, and the refusal now says what to write instead and reaches the
+  caller: `422 operation_failed` with "fresh workspace setup has no payload cache transport:
+  remove [caches] from .bench/config.toml and write explicit [setup] hooks (once, each) that
+  install dependencies", instead of the generic "operation failed; inspect retained workspace
+  state and local logs". Each such workspace downloads its dependencies itself; the docs now say
+  so.
+- Docs: the docs site described v0.0.2. It now describes the newest release stamped in this
+  changelog, read from the changelog when the site builds, so a release-prep PR moves the banner,
+  the install entry and `llms.txt` with it, and the pages say "the latest release". The status, install, what-it-is,
+  payload identity and Fresh allocation pages say what the payload account and remote access do
+  today, and the security model has a new section on what keeps two benches on one host apart.
+
 ## v0.0.13 — 2026-12-08
 
 - Added: a live terminal and a live Now panel in SuperBench web. A bench's Terminal tab shows the

@@ -1,6 +1,6 @@
 # SuperBench docs site
 
-The documentation published at `docs.superbench.dev`, for SuperBench v0.0.2. Astro + Starlight, on the
+The documentation published at `docs.superbench.dev`, for SuperBench's latest release. Astro + Starlight, on the
 same structure and tooling as SuperDispatch's docs site.
 
 ```sh
@@ -18,13 +18,18 @@ Like `landing/`, the site has its own `package.json` and `package-lock.json`. No
 
 ## The release, on every page
 
-SuperBench v0.0.2, the second release after v0.0.1, is an experimental single-host release.
-`src/components/Banner.astro` replaces Starlight's `Banner`, so every page, the home and the 404
-included, carries the same release-status line: v0.0.2 is released as an experimental
-single-host release, Linux amd64, for trusted repositories on one host and not production
-software, with links to the release notes, the install page and the status page. No page can opt
-out. The release it names is `DOCUMENTED` in `scripts/releases.mjs`; at the next release, refresh
-the docs and change it with the banner.
+Every SuperBench release is an experimental single-host release. `src/components/Banner.astro`
+replaces Starlight's `Banner`, so every page, the home and the 404 included, carries the same
+release-status line: the release is out as an experimental single-host release, Linux amd64, for
+trusted repositories on one host and not production software, with links to the release notes,
+the install page and the status page. No page can opt out.
+
+The release it names is `DOCUMENTED` in `scripts/releases.mjs`: the newest section of
+`CHANGELOG.md` stamped `## vX.Y.Z — YYYY-MM-DD` and dated today or earlier. `## Unreleased` never
+counts. The release-prep PR stamps that section, so it moves the banner, the site description,
+`llms.txt`, the sidebar's install entry and the home page's "What these docs are" with it;
+nobody edits a version by hand. Other pages do not write the current version: they say "the
+latest release", and a sentence that calls any other version the latest fails the build.
 
 ## Claims and copy are checked
 
@@ -51,6 +56,7 @@ The honesty rules live in `scripts/honesty.mjs`:
   `## vX.Y.Z — YYYY-MM-DD`, dated today or earlier (`scripts/releases.mjs`). An unreleased,
   future or pre-release version fails, and so does any other three-part number.
 - "is released" must name a released tag in the same sentence.
+- "the latest (newest, current) release" may name only `DOCUMENTED`.
 - Install commands appear only on `start/install.md` (and the `llms-full.txt` and
   `llms-small.txt` that carry it).
 - Nothing may still say SuperBench is unreleased ("not released", "pre-release docs", "no tags").
@@ -76,7 +82,7 @@ top-level group is anything else.
 
 **It says only what the release and `main` do.** Every page is written from the repository's
 README, `docs/`, `CHANGELOG.md`, the CLI help and the API code. `start/status.md` follows
-`docs/implementation.md`'s phase table, and `start/install.md` the v0.0.2 release and
+`docs/implementation.md`'s phase table, and `start/install.md` the latest release and
 `docs/pilot-installation.md`.
 
 **For agents**: `/llms.txt`, `/llms-full.txt` and `/llms-small.txt` (`starlight-llms-txt`).

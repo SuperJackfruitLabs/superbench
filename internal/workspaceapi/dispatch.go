@@ -34,6 +34,9 @@ func ErrorStatus(err error) (int, string, string) {
 	if errors.As(err, &capacity) && capacity.Valid() {
 		return 422, "capacity_exhausted", capacity.Message()
 	}
+	if errors.Is(err, model.ErrFreshCache) { // fixed text naming the settings to write instead
+		return 422, "operation_failed", model.ErrFreshCache.Error()
+	}
 	return 422, "operation_failed", "operation failed; inspect retained workspace state and local logs"
 }
 

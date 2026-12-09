@@ -25,7 +25,8 @@ var ErrUnavailable = errors.New("fresh workspace tree is private to the payload 
 
 // ErrCache refuses cache selection the payload helper cannot carry: it has no
 // typed cache envelope, and the daemon's shared caches are not payload-writable.
-var ErrCache = errors.New("fresh workspace setup has no payload cache transport; remove explicit cache settings and lockfile-driven setup")
+// It is model.ErrFreshCache, whose message the v2 API returns as is.
+var ErrCache = model.ErrFreshCache
 
 // MaxExport bounds one member's exported checkpoint bundle held in memory.
 const MaxExport = 64 << 20

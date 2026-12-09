@@ -37,8 +37,12 @@ end-to-end card result:
   - archive, reap and automatic archive (`fresh workspace tree is private to the
     payload account`);
   - transfer and cross-host export (the same refusal);
-  - setup from a `package-lock.json` or `pnpm-lock.yaml`, or a `[caches]`
-    setting (`no payload cache transport`). Use an explicit `[setup]` command.
+  - setup from a `package-lock.json` or `pnpm-lock.yaml` with no hooks, or any
+    `[caches]` setting (`no payload cache transport`). Commit explicit `[setup]`
+    hooks (`once`, `each`) that install the dependencies, and no `[caches]`
+    table; each workspace then downloads its dependencies itself. Every host with
+    remote access is on this path, because `remote_access` requires
+    `fresh_payload`.
 
   A checkpoint copies new commits from the payload checkout into the daemon's
   mirror as a Git bundle. The bundle holds only the commits the mirror lacks:

@@ -10,8 +10,9 @@ this before anything else on the site.
 
 ## The assumptions
 
-- **Trusted repositories.** Repository setup hooks are shell code, run as the service user. Local
-  git configuration and hooks apply. Only trusted repositories are suitable.
+- **Trusted repositories.** Repository setup hooks are shell code, run as the daemon's account, or
+  as the payload account on a Fresh workspace. Local git configuration and hooks apply. Only
+  trusted repositories are suitable.
 - **Cooperative callers.** A lease stops other `bench` acquisitions. It does not stop direct edits,
   an arbitrary shell, or another process running as the same user.
 - **One host.** State, leases and checkpoints are local. There is no network lease coordination.
@@ -24,7 +25,7 @@ this before anything else on the site.
 | --- | --- | --- |
 | root | Installed binaries and configuration, the storage policy `/etc/superbench/storage.json`, the privileged quota ledger, and the parents of managed data | The staged unit runs `benchd` as the unprivileged `superbench` account; `benchd` itself does not refuse root (its default `--operator-uids` includes 0). Reap refuses root. |
 | The daemon account (`superbench` in the staged installer) | Private state (mode 0700) and runtime, the bench, cache and mirror directories it is assigned | A stable account, so lease and recovery ownership survive restarts. This is a trusted coding-agent account, not tenant isolation. |
-| The payload user | A separate identity for running a task's payload, entered through the fixed payload helper | Present in source. `main` does not install and activate the complete separate payload-user path, so payloads today run with the launching account's authority. |
+| The payload account (`superbench-payload` in the staged installer) | Every Fresh workspace's tree, mode 0700, and every process that runs in one: setup, runs, Git and remote sessions, each entered through the fixed payload helper | Used only with the default-off `fresh_payload` switch, and only by grouped workspaces. It is one account for every bench on the host, not one per bench: see [Two benches on one host](#two-benches-on-one-host). With the switch off, supervised commands run with the launching account's authority. |
 
 Managed hosts get one sudo rule, `/etc/sudoers.d/superbench`. It permits only the fixed quota
 helper, which takes its logical allocation arguments and refuses `--policy` from sudo callers, and
@@ -65,10 +66,12 @@ sudo, and a sudo caller cannot select another policy. See
 
 ## What is not enforced
 
-- **No uid, mount or network isolation per bench.** Neither cooperative nor supervised mode
-  provides it. A supervised command has the launching user's authority, so a deliberate cgroup
-  escape by that user is outside the boundary. The repository calls this lifecycle fencing for
-  trusted commands, not a sandbox.
+- **No uid isolation per bench, and no mount or network isolation for supervised runs.** Neither
+  cooperative nor supervised mode provides it. A supervised command has the authority of the
+  account it runs as (the launching account, or the one payload account on a Fresh workspace),
+  so a deliberate cgroup escape by that account is outside the boundary. The repository calls
+  this lifecycle fencing for trusted commands, not a sandbox. The next section says what does keep
+  two benches apart.
 - **Direct local commands bypass the socket's uid policy.** A `bench` command run without
   `--socket` on the daemon's state does not go through the socket's operator and reader checks. It
   is bounded only by the state directory being 0700 and owned by the daemon account.
@@ -107,6 +110,41 @@ sudo, and a sudo caller cannot select another policy. See
   writer stopped.
 - **The managed sudo path is retained on purpose.** Adding `NoNewPrivileges` or a capability
   filter would break the helpers; do not treat the service unit as a hardened sandbox.
+
+## Two benches on one host
+
+This is what keeps two benches on one host apart today, read from the source. It applies to
+grouped workspaces created while `fresh_payload` is on, which every host with remote access has, because
+`remote_access` requires `fresh_payload`. None of it is per-bench isolation of untrusted code.
+
+- **One payload account for every bench.** The payload policy names a single payload uid and gid
+  (`internal/payloadpolicy`). Each Fresh workspace's tree belongs to that account with mode 0700,
+  so file modes keep the daemon's account and other users out, not another bench's processes.
+- **Byte and inode caps per bench.** On a managed XFS host each bench has its own project quota,
+  and every process started through the payload helper runs under a seccomp filter that refuses
+  the calls that would move files out of their project. See
+  [Quotas, mirrors and stores](/concepts/quotas-and-stores/).
+- **Remote sessions get private mount, PID and IPC namespaces.** A remote SSH session starts in a
+  mount namespace of its own where the data and state roots are read-only, empty except for its
+  own bench at its usual path, with its own `/tmp`, `/var/tmp` and `/dev/shm`. It runs in a new
+  PID namespace and a new IPC namespace, so it sees no other bench's files, processes or System V
+  IPC (`internal/payloadsession`).
+- **Supervised runs get a cgroup scope and no mount namespace.** A run or setup on a Fresh
+  workspace starts in its own delegated cgroup-v2 scope, drops to the payload account and runs in
+  its member's checkout, in the host's mount and PID namespaces (`internal/payloadexec`). The
+  cgroup fences its process tree for stop, checkpoint and release. Nothing in the mount table
+  hides another bench's tree from it, and as the same account it can read and change that tree
+  wherever it can reach it by path. It can also see the payload account's other processes, other
+  benches' runs and live sessions included, through `/proc` and ptrace, as far as the kernel's
+  ptrace settings allow.
+- **Writers and runs share the host network; only watchers are loopback-only.** A writer's remote
+  session and every supervised run use the host's network namespace, so a service one of them
+  listens on, on loopback or an abstract Unix socket, is reachable from the others. A watcher's
+  read-only session gets a network namespace of its own with only loopback up, so it reaches no
+  local service (`internal/payloadsession`).
+
+So on a shared host, a repository whose runs you would not let touch another repository's bench
+does not belong on it. Run benches that must not reach each other on separate hosts.
 
 ## Secrets
 

@@ -156,8 +156,9 @@ jobs:
         if: steps.changed.outputs.touched == 'true'
         run: sh scripts/check-webui.sh
 
-  # docs.superbench.dev (docs-site/): built on pull requests that touch it, or the Go source its
-  # claims check reads. Its own npm tree. It deploys from the GitHub mirror, not from here.
+  # docs.superbench.dev (docs-site/): built on pull requests that touch it, the Go source its
+  # claims check reads, or CHANGELOG.md, whose newest stamped release the docs describe. Its own
+  # npm tree. It deploys from the GitHub mirror, not from here.
   docs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -172,7 +173,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          if git diff --quiet "$BASE" HEAD -- docs-site/ cmd/bench/ cmd/benchd/ internal/protocolv2/ internal/setup/ internal/cachepolicy/ .forgejo/workflows/ci.yml; then
+          if git diff --quiet "$BASE" HEAD -- docs-site/ CHANGELOG.md cmd/bench/ cmd/benchd/ internal/protocolv2/ internal/setup/ internal/cachepolicy/ .forgejo/workflows/ci.yml; then
             echo "touched=false" >> "$GITHUB_OUTPUT"
           else
             echo "touched=true" >> "$GITHUB_OUTPUT"
