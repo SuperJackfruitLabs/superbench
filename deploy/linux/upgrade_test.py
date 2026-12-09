@@ -122,7 +122,7 @@ class UpgradeMode(unittest.TestCase):
         for relative in ("etc/systemd/system/superbench.service", "usr/local/libexec/superbench-start",
                          "etc/sudoers.d/superbench", "usr/lib/tmpfiles.d/superbench.conf",
                          "usr/lib/sysusers.d/superbench.conf", WEB_UNIT_FILE,
-                         "usr/lib/sysusers.d/superbench-web.conf"):
+                         "usr/lib/sysusers.d/superbench-web.conf", "usr/lib/sysusers.d/superbench-cache.conf"):
             path = self.root / relative
             original, mode = path.read_bytes(), path.stat().st_mode & 0o777
             path.chmod(0o644)
@@ -280,6 +280,30 @@ class UpgradeMode(unittest.TestCase):
         # The other guarantees hold: a backup of what was replaced, and bench-web is not in it.
         self.assertEqual(sorted(p.name for p in (self.top / "backup").iterdir()),
                          ["SHA256SUMS", "bench", "bench-quota", "benchd"])
+
+    def test_upgrade_adds_the_cache_account_when_absent(self):
+        """A host installed before the shared package store: its file is new, not a difference."""
+        cache = self.root / "usr/lib/sysusers.d/superbench-cache.conf"
+        cache.unlink()
+        commands, created = [], []
+
+        def run(command, check):
+            self.assertTrue(check)
+            commands.append(command)
+            if command[:2] == ["systemd-sysusers", "/usr/lib/sysusers.d/superbench-cache.conf"]:
+                self.assertTrue(cache.is_file())
+                created.append(True)
+
+        def lookup(name):
+            if name == "superbench-cache" and not created:
+                raise MissingAccount("account or group is missing: " + name)
+            return accounts()(name)
+
+        apply(self.args(self.new), run=run, lookup=lookup, live=True)
+        self.assertEqual(cache.read_bytes(), payload(self.new, True)["usr/lib/sysusers.d/superbench-cache.conf"][0])
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o644)
+        self.assertIn(["systemd-sysusers", "/usr/lib/sysusers.d/superbench-cache.conf"], commands)
+        self.assertEqual(self.installed("usr/local/bin/benchd"), (self.new / "benchd").read_bytes())
 
     def test_upgrade_off_the_live_root_creates_no_account(self):
         self.v009_host()

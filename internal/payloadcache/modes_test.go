@@ -77,7 +77,7 @@ func TestCacheEnvironmentDerivesOnlyFixedOverridesWithoutCreatingPaths(t *testin
 	if err != nil || home != "/bounded/benches/card/.superbench-runtime/worktree/home" {
 		t.Fatal("scalar home changed", home, err)
 	}
-	env, err := Environment(home, m)
+	env, err := Environment(home, m, "")
 	base := home + "/.cache/superbench/"
 	want := []string{"npm_config_cache=" + base + "npm", "npm_config_store_dir=" + base + "pnpm", "npm_config_package_import_method=clone", "BUN_INSTALL_CACHE_DIR=" + base + "bun", "PLAYWRIGHT_BROWSERS_PATH=" + base + "playwright", "GOCACHE=" + base + "go-build", "GOMODCACHE=" + base + "go-mod"}
 	if err != nil || !reflect.DeepEqual(env, want) {
@@ -96,11 +96,11 @@ func TestCacheEnvironmentDerivesOnlyFixedOverridesWithoutCreatingPaths(t *testin
 		t.Fatal("aggregate root cache is not its own runtime home's", root, err)
 	}
 	for _, bad := range []string{"", "relative", "/", "/a/../b"} {
-		if _, err := Environment(bad, m); !errors.Is(err, ErrModes) {
+		if _, err := Environment(bad, m, ""); !errors.Is(err, ErrModes) {
 			t.Fatal("unbounded home accepted", bad, err)
 		}
 	}
-	if _, err := Environment(home, Modes{}); !errors.Is(err, ErrModes) {
+	if _, err := Environment(home, Modes{}, ""); !errors.Is(err, ErrModes) {
 		t.Fatal("unversioned modes accepted")
 	}
 	if legacy := cachepolicy.Select("/bounded", "", cachepolicy.Settings{}); legacy.Pnpm != "/bounded/store/pnpm" {
@@ -141,6 +141,34 @@ func TestDaemonCacheHomeIsTheRegisteredLayoutsHome(t *testing.T) {
 		derived, err := c.sel.Home(p.DataRoot)
 		if err != nil || derived != home {
 			t.Fatalf("%+v: daemon cache home %q, helper home %q: %v", c.sel, derived, home, err)
+		}
+	}
+}
+
+// With the shared store verified by the helper, Go reads it through a proxy
+// chain; pnpm and npm keep the bench's own writable caches; Go false (or no
+// verified store) keeps step 1's environment exactly.
+func TestStoreGoProxyOnlyForSharedGo(t *testing.T) {
+	home := "/bounded/benches/card/.superbench-runtime/api/home"
+	proxy := "file:///bounded/payload-store/go-mod/cache/download,https://proxy.golang.org,direct"
+	shared := FromSettings(cachepolicy.Settings{})
+	env, err := Environment(home, shared, proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := home + "/.cache/superbench/"
+	want := []string{"npm_config_cache=" + base + "npm", "npm_config_store_dir=" + base + "pnpm", "npm_config_package_import_method=clone", "BUN_INSTALL_CACHE_DIR=" + base + "bun", "PLAYWRIGHT_BROWSERS_PATH=" + base + "playwright", "GOCACHE=" + base + "go-build", "GOMODCACHE=" + base + "go-mod", "GOPROXY=" + proxy, "GOFLAGS=-mod=readonly"}
+	if !reflect.DeepEqual(env, want) {
+		t.Fatalf("store environment = %q", env)
+	}
+	local := false
+	off, err := Environment(home, FromSettings(cachepolicy.Settings{Go: &local}), proxy)
+	if err != nil || len(off) != 7 {
+		t.Fatalf("go = false still read the store: %q %v", off, err)
+	}
+	for _, bad := range []string{"https://proxy.example", "file:///x y", "file:///x\n"} {
+		if _, err := Environment(home, shared, bad); !errors.Is(err, ErrModes) {
+			t.Fatalf("proxy %q accepted: %v", bad, err)
 		}
 	}
 }

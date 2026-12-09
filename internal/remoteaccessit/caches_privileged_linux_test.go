@@ -30,6 +30,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadexec"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadpolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/retention"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/serviceidentity"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/statestore"
@@ -198,6 +199,47 @@ func payloadNode(t *testing.T, base string) {
 	must(t, os.Symlink(filepath.Join(bound, "bin", "npm"), "/usr/local/bin/npm"))
 }
 
+// freshLayout builds a staged Fresh workspace's payload layout as bootstrap
+// does (root clones each member from its daemon mirror, then hands the tree
+// to the payload account) and writes its registration for the helper.
+func freshLayout(t *testing.T, p payloadpolicy.Policy, key, id, root string, members []cachesMember, origins map[string]string) {
+	t.Helper()
+	daemon, payload := [2]uint32{p.DaemonUID, p.DaemonGID}, [2]uint32{p.PayloadUID, p.PayloadGID}
+	rootGit := func(dir string, args ...string) string {
+		return runAs(t, 0, 0, dir, append([]string{"/usr/bin/git", "--no-optional-locks", "-c", "safe.directory=*"}, args...)...)
+	}
+	dirs := []string{"", ".superbench-git", ".superbench-runtime", ".superbench-runtime/.root", ".superbench-runtime/.root/home", ".superbench-runtime/.root/tmp"}
+	for _, member := range members {
+		dirs = append(dirs, ".superbench-runtime/"+member.Name, ".superbench-runtime/"+member.Name+"/home", ".superbench-runtime/"+member.Name+"/tmp")
+	}
+	for _, name := range dirs {
+		mkdir(t, filepath.Join(root, name), payload[0], payload[1], 0700)
+	}
+	registry, err := serviceidentity.ForPolicy(p)
+	must(t, err)
+	l := payloadexec.Layout{Version: payloadexec.LayoutVersion, Key: key, ID: id, PolicyDigest: registry.PolicySHA256,
+		RootHome: node(t, filepath.Join(root, ".superbench-runtime/.root/home")), RootTemp: node(t, filepath.Join(root, ".superbench-runtime/.root/tmp"))}
+	for _, member := range members {
+		checkout, admin := filepath.Join(root, member.Name), filepath.Join(root, ".superbench-git", member.Name)
+		rootGit(root, "clone", "-q", "--template=", "--no-local", "--no-hardlinks", "--no-checkout", "--separate-git-dir", admin, "--", member.Mirror, checkout)
+		rootGit(checkout, "config", "--local", "remote.origin.url", origins[member.Name])
+		rootGit(checkout, "checkout", "-q", "--no-guess", "-b", member.Branch, member.Source, "--")
+	}
+	chownTree(t, root, payload[0], payload[1])
+	l.Root = node(t, root)
+	for _, member := range members {
+		checkout, admin := filepath.Join(root, member.Name), filepath.Join(root, ".superbench-git", member.Name)
+		for _, dir := range []string{checkout, admin} {
+			must(t, os.Chmod(dir, 0700))
+		}
+		runtime := filepath.Join(root, ".superbench-runtime", member.Name)
+		l.Members = append(l.Members, payloadexec.LayoutMember{Name: member.Name, Checkout: node(t, checkout), Admin: node(t, admin), Home: node(t, filepath.Join(runtime, "home")), Temp: node(t, filepath.Join(runtime, "tmp"))})
+	}
+	raw, err := l.Bytes(p)
+	must(t, err)
+	write(t, filepath.Join(p.StateRoot, "payload-layouts", key+".json"), raw, daemon[0], daemon[1], 0600)
+}
+
 func TestInstalledFreshLockfileSetup(t *testing.T) {
 	f, base, _ := installedWorld(t)
 	p := f.p
@@ -290,36 +332,7 @@ func TestInstalledFreshLockfileSetup(t *testing.T) {
 		case "failed":
 			t.Fatalf("caches daemon: %s\n%s", m.Error, stderr.String())
 		case "layout":
-			dirs := []string{"", ".superbench-git", ".superbench-runtime", ".superbench-runtime/.root", ".superbench-runtime/.root/home", ".superbench-runtime/.root/tmp"}
-			for _, member := range m.Members {
-				dirs = append(dirs, ".superbench-runtime/"+member.Name, ".superbench-runtime/"+member.Name+"/home", ".superbench-runtime/"+member.Name+"/tmp")
-			}
-			for _, name := range dirs {
-				mkdir(t, filepath.Join(m.Root, name), payload[0], payload[1], 0700)
-			}
-			registry, err := serviceidentity.ForPolicy(p)
-			must(t, err)
-			l := payloadexec.Layout{Version: payloadexec.LayoutVersion, Key: cachesKey, ID: m.ID, PolicyDigest: registry.PolicySHA256,
-				RootHome: node(t, filepath.Join(m.Root, ".superbench-runtime/.root/home")), RootTemp: node(t, filepath.Join(m.Root, ".superbench-runtime/.root/tmp"))}
-			for _, member := range m.Members {
-				checkout, admin := filepath.Join(m.Root, member.Name), filepath.Join(m.Root, ".superbench-git", member.Name)
-				rootGit(m.Root, "clone", "-q", "--template=", "--no-local", "--no-hardlinks", "--no-checkout", "--separate-git-dir", admin, "--", member.Mirror, checkout)
-				rootGit(checkout, "config", "--local", "remote.origin.url", origins[member.Name])
-				rootGit(checkout, "checkout", "-q", "--no-guess", "-b", member.Branch, member.Source, "--")
-			}
-			chownTree(t, m.Root, payload[0], payload[1])
-			l.Root = node(t, m.Root)
-			for _, member := range m.Members {
-				checkout, admin := filepath.Join(m.Root, member.Name), filepath.Join(m.Root, ".superbench-git", member.Name)
-				for _, dir := range []string{checkout, admin} {
-					must(t, os.Chmod(dir, 0700))
-				}
-				runtime := filepath.Join(m.Root, ".superbench-runtime", member.Name)
-				l.Members = append(l.Members, payloadexec.LayoutMember{Name: member.Name, Checkout: node(t, checkout), Admin: node(t, admin), Home: node(t, filepath.Join(runtime, "home")), Temp: node(t, filepath.Join(runtime, "tmp"))})
-			}
-			raw, err := l.Bytes(p)
-			must(t, err)
-			write(t, filepath.Join(p.StateRoot, "payload-layouts", cachesKey+".json"), raw, daemon[0], daemon[1], 0600)
+			freshLayout(t, p, cachesKey, m.ID, m.Root, m.Members, origins)
 			reply(cachesMessage{})
 		case "result":
 			result = m

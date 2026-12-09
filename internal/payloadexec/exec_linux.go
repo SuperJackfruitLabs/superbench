@@ -10,12 +10,16 @@ import (
 	"reflect"
 	"strings"
 	"syscall"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadfill"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadstore"
 )
 
 // Exec belongs only in a dedicated fixed helper. The caller must exit on every
 // returned error: credentials may already have been irreversibly dropped. This
 // function must never be called inside a daemon or reusable server process.
-// Only completed read-only layout or preparation-input inspections return nil.
+// Only completed read-only layout or preparation-input inspections and
+// completed store fetches (as the cache account) return nil.
 // It consumes a bounded request frame from stdin, retaining only Git's subsequent
 // ordinary stdin. It does not create or convert any layout or change ownership.
 func Exec() (err error) {
@@ -39,18 +43,22 @@ func Exec() (err error) {
 		return err
 	}
 	phase = "frame"
-	inspection, preparation, r, err := readAnyInvocation(os.Stdin, frameTimeout)
+	invocation, err := readHelperInvocation(os.Stdin, frameTimeout)
 	if err != nil {
 		return err
 	}
-	if inspection != nil {
+	if invocation.Inspection != nil {
 		phase = "inspection"
-		return inspectInstalled(binding, *inspection)
+		return inspectInstalled(binding, *invocation.Inspection)
 	}
-	if preparation != nil {
+	if invocation.Preparation != nil {
 		phase = "preparation"
-		return inspectPreparation(binding, *preparation)
+		return inspectPreparation(binding, *invocation.Preparation)
 	}
+	if invocation.Fetch != nil {
+		return fetchInstalled(&phase, binding, *invocation.Fetch)
+	}
+	r := invocation.Request
 	phase = "scope"
 	scope, err := VerifyScope(p, r)
 	if err != nil {
@@ -80,7 +88,11 @@ func Exec() (err error) {
 	if r.Kind == "git" {
 		environment = append(environment, "GIT_TERMINAL_PROMPT=0", "GIT_ATTR_NOSYSTEM=1")
 	}
-	if environment, err = r.CacheEnvironment(environment, home); err != nil {
+	goProxy := ""
+	if r.Caches != nil && r.Caches.Go && payloadfill.GoStore(p) {
+		goProxy = payloadstore.GoProxy(p.DataRoot) // the store's modules first, read-only
+	}
+	if environment, err = r.CacheEnvironment(environment, home, goProxy); err != nil {
 		return err // typed modes only; every cache path comes from the verified home
 	}
 	phase = "executable"

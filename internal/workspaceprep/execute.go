@@ -16,11 +16,12 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadfetch"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
 )
 
-func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan, offline bool) error {
+func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan, use payloadfetch.Use, offline bool) error {
 	var args, env []string
 	var caches *payloadcache.Modes
 	var continuation string
@@ -56,7 +57,7 @@ func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan
 				}
 				args = plan.config.Command(done, offline)
 			} else {
-				args, err = freshtree.FrozenCommand(ctx, m.Fresh, m.State, b, plan.member, plan.config, m.Data, offline)
+				args, err = freshtree.FrozenCommand(ctx, m.Fresh, m.State, b, plan.member, plan.config, m.Data, offline, use.Store)
 				if errors.Is(err, setup.ErrNoLockfile) {
 					noCommand = true
 					return saveProof(tx, b, plan, "")
@@ -81,8 +82,7 @@ func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan
 			if err != nil {
 				return err
 			}
-			env, caches, err = m.environment(ctx, b, plan)
-			if err != nil {
+			if env, caches, err = m.environment(ctx, b, plan); err != nil {
 				return err
 			}
 			id, err := model.Nonce()
@@ -102,7 +102,7 @@ func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan
 			stage.HostID, stage.BootID = identity.HostID, identity.BootID
 			b.Lease.Execution = stage
 			b.Workspace.Stage = &model.WorkspaceStage{Name: plan.member.Name, Digest: plan.digest}
-			if prepare, err = freshtree.StageTransport(m.Fresh, m.State, b, plan.member.Name, caches); err != nil {
+			if prepare, err = freshtree.StageTransport(m.Fresh, m.State, b, plan.member.Name, use.Caches(caches)); err != nil {
 				return err
 			}
 			continuation = b.Lease.Continuation
@@ -120,7 +120,7 @@ func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan
 	}
 	runner := stageexec.Runner{
 		Prepare: prepare,
-		Open:    func() (*output.Capture, error) { return m.openCapture(ctx, key, token, continuation, stage) },
+		Open:    use.Open(func() (*output.Capture, error) { return m.openCapture(ctx, key, token, continuation, stage) }),
 		Backend: m.Backend,
 		StartPrepared: func(ctx context.Context, cmd *exec.Cmd, e *execution.Execution, launch stageexec.Launch) error {
 			return m.start(ctx, key, token, continuation, plan, cmd, e, launch)

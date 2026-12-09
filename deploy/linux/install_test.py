@@ -30,10 +30,12 @@ POLICY = (b'{"DaemonUID":977,"DaemonGID":977,"PayloadUID":976,"PayloadGID":976,'
 def accounts(**overrides):
     users = {"superbench": SimpleNamespace(pw_uid=977, pw_gid=977, pw_shell="/usr/sbin/nologin"),
              "superbench-payload": SimpleNamespace(pw_uid=976, pw_gid=976, pw_shell="/usr/sbin/nologin"),
-             "superbench-web": SimpleNamespace(pw_uid=974, pw_gid=974, pw_shell="/usr/sbin/nologin")}
+             "superbench-web": SimpleNamespace(pw_uid=974, pw_gid=974, pw_shell="/usr/sbin/nologin"),
+             "superbench-cache": SimpleNamespace(pw_uid=973, pw_gid=973, pw_shell="/usr/sbin/nologin")}
     groups = {"superbench": SimpleNamespace(gr_gid=977, gr_mem=["node", "superbench-web"]),
               "superbench-payload": SimpleNamespace(gr_gid=976, gr_mem=[]),
-              "superbench-web": SimpleNamespace(gr_gid=974, gr_mem=[])}
+              "superbench-web": SimpleNamespace(gr_gid=974, gr_mem=[]),
+              "superbench-cache": SimpleNamespace(gr_gid=973, gr_mem=[])}
     for name, value in overrides.items():
         kind, account = name.split("_", 1)
         table = users if kind == "user" else groups
@@ -381,8 +383,10 @@ class Main(unittest.TestCase):
 
 
 WEB_SYSUSERS = "/usr/lib/sysusers.d/superbench-web.conf"
+CACHE_SYSUSERS = "/usr/lib/sysusers.d/superbench-cache.conf"
 SYSUSERS = {"superbench": "/usr/lib/sysusers.d/superbench.conf",
-            "superbench-payload": "/usr/lib/sysusers.d/superbench-payload.conf", "superbench-web": WEB_SYSUSERS}
+            "superbench-payload": "/usr/lib/sysusers.d/superbench-payload.conf", "superbench-web": WEB_SYSUSERS,
+            "superbench-cache": CACHE_SYSUSERS}
 
 
 class WebFrontEnd(unittest.TestCase):
@@ -459,7 +463,7 @@ class WebFrontEnd(unittest.TestCase):
         # The web account joins the daemon's group, so it is created after it, on its own.
         users = [c for c in self.commands if c[0] == "systemd-sysusers"]
         self.assertEqual(users, [["systemd-sysusers", SYSUSERS["superbench"], SYSUSERS["superbench-payload"]],
-                                 ["systemd-sysusers", WEB_SYSUSERS]])
+                                 ["systemd-sysusers", CACHE_SYSUSERS], ["systemd-sysusers", WEB_SYSUSERS]])
 
     def test_relay_uid_written(self):
         self.prepare()
@@ -585,6 +589,49 @@ BUDGETS = {"BenchBytes": 1 << 30, "StoreBytes": 2 << 30, "MirrorBytes": 1 << 30,
            "BenchInodes": 100000, "StoreInodes": 1000000, "MirrorInodes": 500000, "ReserveInodes": 100000}
 
 
+class CacheAccount(unittest.TestCase):
+    """superbench-cache: the shared package store's account."""
+
+    setUp, run_command, lookup, prepare = WebFrontEnd.setUp, WebFrontEnd.run_command, WebFrontEnd.lookup, WebFrontEnd.prepare
+
+    def test_managed_install_places_and_creates_the_cache_account(self):
+        entries = payload(self.bins, True)
+        self.assertEqual(entries["usr/lib/sysusers.d/superbench-cache.conf"],
+                         (b'u superbench-cache - "SuperBench package store" /nonexistent /usr/sbin/nologin\n', 0o644))
+        self.assertNotIn("usr/lib/sysusers.d/superbench-cache.conf", payload(self.bins, False))
+        warnings = self.prepare()
+        self.assertIn(["systemd-sysusers", CACHE_SYSUSERS], self.commands)
+        self.assertTrue((self.target / "usr/lib/sysusers.d/superbench-cache.conf").is_file())
+        self.assertNotIn("superbench-cache", warnings)
+        # The account is no member of any group and in no sudo rule.
+        self.assertNotIn(b"superbench-cache", entries["etc/sudoers.d/superbench"][0])
+        for relative, (data, _) in entries.items():
+            if relative.startswith("usr/lib/sysusers.d/") and "cache" not in relative:
+                self.assertNotIn(b"superbench-cache", data, relative)
+
+    def test_a_foreign_cache_account_refuses_before_any_effect(self):
+        for overrides in ({"user_superbench_cache": SimpleNamespace(pw_uid=973, pw_gid=973, pw_shell="/bin/bash")},
+                          {"group_superbench_cache": SimpleNamespace(gr_gid=973, gr_mem=["node"])},
+                          {"user_superbench_cache": SimpleNamespace(pw_uid=976, pw_gid=973, pw_shell="/usr/sbin/nologin")}):
+            ready = accounts(**overrides)
+            self.created = set(SYSUSERS.values())
+            with self.assertRaises(ValueError, msg=overrides):
+                self.prepare(lookup=ready)
+            self.assertFalse((self.target / "usr/lib/sysusers.d/superbench-cache.conf").exists(), overrides)
+
+    def test_a_cache_account_that_cannot_be_created_only_warns(self):
+        created = self.created
+
+        def lookup(name):
+            if name == "superbench-cache":
+                raise MissingAccount("account or group is missing: " + name)
+            return self.lookup(name)
+        warnings = self.prepare(lookup=lookup)
+        self.assertIn("superbench-cache account could not be created", warnings)
+        self.assertTrue((self.target / "usr/local/bin/benchd").is_file())
+        self.assertIs(created, self.created)
+
+
 class IndexedStorage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="sb-storage-", dir="/tmp")
@@ -641,6 +688,19 @@ class IndexedStorage(unittest.TestCase):
 
     def apply(self, **overrides):
         apply(self.args(**overrides), run=self.run_command, lookup=accounts(), mounted=self.mounted)
+
+    def test_payload_store_budgets_are_optional_and_both_or_neither(self):
+        store = dict(BUDGETS, PayloadStoreBytes=1 << 30, PayloadStoreInodes=1 << 20)
+        self.budgets.write_text(json.dumps(store))
+        self.assertEqual(read_budgets(self.budgets), store)
+        written = json.loads(storage_document((977, 977), store)[STORAGE_FILE][0])
+        self.assertEqual((written["PayloadStoreBytes"], written["PayloadStoreInodes"]), (1 << 30, 1 << 20))
+        self.assertNotIn("PayloadStoreBytes", json.loads(storage_document((977, 977), BUDGETS)[STORAGE_FILE][0]))
+        for bad in [dict(BUDGETS, PayloadStoreBytes=1 << 30), dict(BUDGETS, PayloadStoreInodes=1),
+                    dict(store, PayloadStoreBytes=1000), dict(store, PayloadStoreInodes=0)]:
+            self.budgets.write_text(json.dumps(bad))
+            with self.assertRaises(ValueError, msg=bad):
+                read_budgets(self.budgets)
 
     def test_budgets_are_checked_as_the_go_policy_checks_them(self):
         self.assertEqual(read_budgets(self.budgets), BUDGETS)

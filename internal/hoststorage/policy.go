@@ -26,7 +26,9 @@ type Policy struct {
 	StoreInodes      uint64
 	MirrorInodes     uint64
 	ReserveInodes    uint64
-	upgradingInodes  bool
+	// Optional payload store caps (<root>/payload-store); zero means no store.
+	PayloadStoreBytes, PayloadStoreInodes uint64 `json:",omitempty"`
+	upgradingInodes                       bool
 }
 type Assignment = quotahelper.Assignment
 type CapacityError = quotahelper.CapacityError
@@ -69,7 +71,7 @@ func (p Policy) Validate() error {
 			return errors.New("inode budgets must be explicit positive counts, at most 2^40")
 		}
 	}
-	return nil
+	return p.binding().ValidPayloadStore()
 }
 func Load(path string) (Policy, error) {
 	var p Policy

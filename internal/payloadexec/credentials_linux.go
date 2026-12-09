@@ -22,11 +22,21 @@ var errCredentials = errors.New("managed payload credential drop refused")
 // AllThreadsSyscall refuses unsupported runtimes instead of falling back to a
 // single-thread credential or capability change.
 func dropCredentials(p Policy) error {
-	if os.Getuid() != 0 || os.Geteuid() != 0 {
-		return errCredentials
-	}
 	if err := p.Validate(); err != nil {
 		return err
+	}
+	if err := dropTo(p.PayloadUID, p.PayloadGID); err != nil {
+		return err
+	}
+	return verifyDropped(p)
+}
+
+// dropTo is the one irreversible drop, to the payload account or to the
+// store's cache account: no groups, no capabilities, no new privileges and
+// the confinement filter, for this process and everything it starts.
+func dropTo(uid, gid uint32) error {
+	if os.Getuid() != 0 || os.Geteuid() != 0 || uid == 0 || gid == 0 {
+		return errCredentials
 	}
 	runtime.LockOSThread()
 	// The caller exits on any failure and execs on success; never unlock into a
@@ -63,10 +73,10 @@ func dropCredentials(p Policy) error {
 	if err := syscall.Setgroups([]int{}); err != nil {
 		return errors.Join(errCredentials, err)
 	}
-	if err := syscall.Setresgid(int(p.PayloadGID), int(p.PayloadGID), int(p.PayloadGID)); err != nil {
+	if err := syscall.Setresgid(int(gid), int(gid), int(gid)); err != nil {
 		return errors.Join(errCredentials, err)
 	}
-	if err := syscall.Setresuid(int(p.PayloadUID), int(p.PayloadUID), int(p.PayloadUID)); err != nil {
+	if err := syscall.Setresuid(int(uid), int(uid), int(uid)); err != nil {
 		return errors.Join(errCredentials, err)
 	}
 	header := struct{ Version, PID uint32 }{Version: 0x20080522}
@@ -83,11 +93,15 @@ func dropCredentials(p Policy) error {
 	if err := payloadconfine.Install(); err != nil {
 		return errors.Join(errCredentials, err)
 	}
-	return verifyDropped(p)
+	return verifyDroppedTo(uid, gid)
 }
 
 func verifyDropped(p Policy) error {
-	if uint32(os.Getuid()) != p.PayloadUID || uint32(os.Geteuid()) != p.PayloadUID || uint32(os.Getgid()) != p.PayloadGID || uint32(os.Getegid()) != p.PayloadGID {
+	return verifyDroppedTo(p.PayloadUID, p.PayloadGID)
+}
+
+func verifyDroppedTo(uid, gid uint32) error {
+	if uint32(os.Getuid()) != uid || uint32(os.Geteuid()) != uid || uint32(os.Getgid()) != gid || uint32(os.Getegid()) != gid {
 		return errCredentials
 	}
 	groups, err := syscall.Getgroups()
@@ -98,7 +112,7 @@ func verifyDropped(p Policy) error {
 	if err != nil || len(raw) > 64<<10 {
 		return errors.Join(errCredentials, err)
 	}
-	wanted := map[string]string{"Uid:": fmt.Sprintf("%d %d %d %d", p.PayloadUID, p.PayloadUID, p.PayloadUID, p.PayloadUID), "Gid:": fmt.Sprintf("%d %d %d %d", p.PayloadGID, p.PayloadGID, p.PayloadGID, p.PayloadGID), "Groups:": "", "CapInh:": "0000000000000000", "CapPrm:": "0000000000000000", "CapEff:": "0000000000000000", "CapBnd:": "0000000000000000", "CapAmb:": "0000000000000000", "NoNewPrivs:": "1", "Seccomp:": "2"}
+	wanted := map[string]string{"Uid:": fmt.Sprintf("%d %d %d %d", uid, uid, uid, uid), "Gid:": fmt.Sprintf("%d %d %d %d", gid, gid, gid, gid), "Groups:": "", "CapInh:": "0000000000000000", "CapPrm:": "0000000000000000", "CapEff:": "0000000000000000", "CapBnd:": "0000000000000000", "CapAmb:": "0000000000000000", "NoNewPrivs:": "1", "Seccomp:": "2"}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		key, value, _ := strings.Cut(line, "\t")

@@ -15,6 +15,7 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadstore"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/registeredinspection"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
@@ -152,6 +153,25 @@ func Frozen(in registeredinspection.Inputs, paths cachepolicy.Paths, offline boo
 		}
 		return false, nil
 	}, paths, offline)
+}
+
+// FrozenFromStore is Frozen for a lockfile the shared store holds: pnpm and
+// npm install offline from the store, which the payload can read but not
+// write. pnpm copies (or clones) packages out of it, and npm's logs go to the
+// member's own cache. Lockfile selection and its refusals are Frozen's.
+func FrozenFromStore(in registeredinspection.Inputs, paths cachepolicy.Paths, store string) ([]string, error) {
+	pnpm, npm := payloadstore.Path(store, payloadstore.Pnpm), payloadstore.Path(store, payloadstore.Npm)
+	if pnpm == "" || !filepath.IsAbs(paths.Npm) {
+		return nil, ErrUnavailable
+	}
+	args, err := Frozen(in, cachepolicy.Paths{Pnpm: pnpm, Npm: npm}, true)
+	if err != nil {
+		return nil, err
+	}
+	if args[0] == "pnpm" {
+		return []string{"pnpm", "install", "--frozen-lockfile", "--offline", "--store-dir", pnpm, "--package-import-method", "clone-or-copy"}, nil
+	}
+	return []string{"npm", "ci", "--offline", "--cache", npm, "--no-audit", "--no-fund", "--no-update-notifier", "--logs-dir", filepath.Join(paths.Npm, "_logs")}, nil
 }
 
 // Caches is a Fresh member's cache selection as the typed modes the helper

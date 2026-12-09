@@ -6,6 +6,22 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Added: a shared read-only package store for Fresh workspaces, `<data>/payload-store/` (pnpm,
+  npm and Go modules). Before a member's setup, `benchd` reads its lockfile and `package.json` (or
+  `go.mod` and `go.sum`) from its own mirror at the workspace's commit, never from the bench, and
+  the payload helper fetches them as a new `superbench-cache` account, with scripts off, into the
+  store. The setup install then runs offline from the store, so a second bench on the same lockfile
+  downloads nothing, and Go reads modules from the store first. Only that account can write the
+  store; the payload account reads it and can change nothing in it, and pnpm, npm and Go check what
+  they read against the lockfile's or `go.sum`'s hashes. A `false` setting, a host without the
+  store, a lockfile the bench changed, a Git, file or directory dependency, a failed fetch or a full
+  store fall back to the bench's own cache, online; each member's setup log opens with a
+  `superbench: caches:` line per manager saying which path it took and why. The installer creates
+  the account (`/usr/lib/sysusers.d/superbench-cache.conf`, a new file, so a tag upgrade is not
+  refused). The store is off until the operator adds `PayloadStoreBytes` and `PayloadStoreInodes`
+  to `/etc/superbench/storage.json` and runs `bench-quota apply shared payload-store` once; it is
+  its own XFS project (102) with those caps. After setup from the store, a pnpm member needs
+  `pnpm install --config.confirmModulesPurge=false` once before `pnpm add`.
 - Fixed: on the public remote-access listener, a client that reconnected the moment its tenth
   failed authentication closed could get one more SSH handshake before the source was blocked.
   The SSH library closed a failed handshake's connection before SuperBench counted the failure;

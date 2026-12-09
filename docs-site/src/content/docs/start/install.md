@@ -91,7 +91,7 @@ outline:
 1. Mount the dedicated XFS data volume persistently, without `nouuid`.
 2. Write the reviewed byte and inode budgets to a root-owned file.
 3. As direct root, run the installer with `--root /` and `--managed --prepare --identity --activation --storage`.
-   It prepares the `superbench` and `superbench-payload` accounts and the directories, writes the
+   It prepares the `superbench`, `superbench-payload` and `superbench-cache` accounts and the directories, writes the
    activation file with every v2 switch off, and does not enable or start the service.
 4. Start the service yourself with every switch off, and turn on a switch only after the guide's
    checks for it pass.
