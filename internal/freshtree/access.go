@@ -5,6 +5,7 @@ import (
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/cachepolicy"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/prepinput"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
@@ -42,16 +43,21 @@ func FrozenCommand(ctx context.Context, s Selector, state string, b *model.Bench
 	if err != nil {
 		return nil, err
 	}
-	return nil, Frozen(in)
+	paths, err := CachePaths(b, member.Name, c)
+	if err != nil {
+		return nil, err
+	}
+	return Frozen(in, paths, offline)
 }
 
 // StageTransport is nil for a legacy checkout, which the daemon runs directly.
-func StageTransport(s Selector, state string, b *model.Bench, member string) (stageexec.PrepareTransport, error) {
+// Caches is the Fresh stage's typed cache selection (Environment).
+func StageTransport(s Selector, state string, b *model.Bench, member string, caches *payloadcache.Modes) (stageexec.PrepareTransport, error) {
 	tree, err := Resolve(s, state, b)
 	if err != nil || tree == nil {
 		return nil, err
 	}
-	return tree.Transport(b, member)
+	return tree.Transport(b, member, caches)
 }
 
 // Selected reports whether b is a Fresh tree under s.

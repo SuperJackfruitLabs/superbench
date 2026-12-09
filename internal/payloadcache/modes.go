@@ -18,8 +18,9 @@ const MaxModes = 1024
 var ErrModes = errors.New("invalid registered payload cache modes")
 var ErrUnavailable = errors.New("registered payload cache custody unavailable")
 
-// True means the existing shared cache setting; false means checkout-local.
-// All five booleans are required on the wire, including false values.
+// True (or an unset setting) asks for the shared read-only store when it
+// exists; false never uses it. Until the store exists both resolve to the
+// bench's own cache (At). All five booleans are required on the wire.
 type Modes struct {
 	Version    string `json:"version"`
 	Pnpm       bool   `json:"pnpm"`

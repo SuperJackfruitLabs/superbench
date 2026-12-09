@@ -42,7 +42,7 @@ digest and invalidates `once` reuse.
 Each command is trusted shell code, at most 16 KiB with no NUL, run as the account running `bench`
 or `benchd` (the payload account on a Fresh workspace), with `/bin/sh -e` in its own subshell at
 the checkout. With no hooks, setup does a frozen install from exactly one pnpm or npm lockfile,
-except on a Fresh workspace, which refuses it ([below](#on-a-fresh-workspace)). See
+on a Fresh workspace too ([below](#on-a-fresh-workspace)). See
 [Supervised runs and setup](/concepts/supervised-runs/).
 
 ## `[caches]`
@@ -57,34 +57,27 @@ except on a Fresh workspace, which refuses it ([below](#on-a-fresh-workspace)). 
 
 Only booleans are accepted; a repository cannot name a cache path. Ignore `.bench/cache/` in
 `.gitignore` when any cache is checkout-local. SuperBench never edits `.gitignore` for you. A Fresh
-workspace refuses `[caches]` altogether ([below](#on-a-fresh-workspace)).
+workspace keeps its caches elsewhere ([below](#on-a-fresh-workspace)).
 
 ## On a Fresh workspace
 
 A Fresh workspace is one created while the host's `fresh_payload` switch is on. Every host with
 remote access is such a host, because `remote_access` requires `fresh_payload`. Its tree belongs
-to the separate payload account, and that account has no route to the shared stores, so setup
-there refuses two things this page otherwise allows:
+to the separate payload account. Setup there works as on this page, with one difference: where
+the caches live.
 
 - **Lockfile-driven setup.** A member with a `pnpm-lock.yaml` or `package-lock.json` and no
-  `[setup]` hooks is refused. Elsewhere it would run the frozen install against the shared store.
-- **Any `[caches]` setting**, `true` or `false`, for any key.
+  `[setup]` hooks runs the same frozen install, as the payload account.
+- **`[caches]`** is accepted. Every cache is the bench's own for now, in the member's runtime home
+  inside the bench: `.superbench-runtime/MEMBER/home/.cache/superbench/pnpm`, `npm`, `bun`,
+  `playwright`, `go-build` and `go-mod`. A `true` or unset key will mean the host's shared
+  read-only store once it exists; until then `true` and `false` both give the bench's own cache.
 
-The refusal is `422 operation_failed` with the message `fresh workspace setup has no payload
-cache transport: …`, which names what to write instead. Write this in
-`.bench/config.toml`: explicit `[setup]` hooks, `once` and `each`, that run the install yourself,
-and no `[caches]` table.
-
-```toml
-[setup]
-once = "pnpm install --frozen-lockfile"
-each = "pnpm install --frozen-lockfile"
-```
-
-The hooks run as the payload account with its own home and temporary directory, and SuperBench
-points no package manager at a shared store. Each workspace then downloads its dependencies
-itself, into its own tree, on its first setup: plan disk and time for that. A member with no
-lockfile and no hooks is unchanged: setup runs nothing for it.
+These caches are outside every checkout, so they are never committed and need no `.gitignore`
+entry, and they count against the bench's quota. SuperBench sets the variables in the table above
+for the payload itself, from the runtime home it checked; a repository cannot pass them. Each
+workspace still downloads its dependencies itself on its first setup: plan disk and time for that.
+A member with no lockfile and no hooks is unchanged: setup runs nothing for it.
 
 ## `[quota]`
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitpolicy"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -49,10 +50,18 @@ type Request struct {
 	// ReportExec asks for ExecReached on stdout; finite runs only. Omission
 	// preserves every existing encoding and the payload's exact stdout.
 	ReportExec bool `json:",omitempty"`
+	// Caches selects the payload's package caches as typed modes, never as a
+	// path or raw environment; the helper derives the variables itself from
+	// the registered home it verified. Payload only. Omission preserves every
+	// existing encoding and the payload's exact environment.
+	Caches *payloadcache.Modes `json:",omitempty"`
 }
 
 func (r Request) Validate() error {
-	if len(r.Input) > MaxPayloadInput || (len(r.Input) != 0 || r.ReportExec) && r.Kind != "payload" {
+	if len(r.Input) > MaxPayloadInput || (len(r.Input) != 0 || r.ReportExec || r.Caches != nil) && r.Kind != "payload" {
+		return ErrRequest
+	}
+	if r.Caches != nil && r.Caches.Validate() != nil {
 		return ErrRequest
 	}
 	if r.Version != Version || !hostIdentity.MatchString(r.PolicyDigest) || r.Kind != "payload" && r.Kind != "git" || r.Root && (r.Member != "" || r.Kind != "payload") || !logical.MatchString(r.Key) || !identity.MatchString(r.LayoutID) || r.Member != "" && !logical.MatchString(r.Member) || !identity.MatchString(r.Scope.ID) || !hostIdentity.MatchString(r.Scope.HostID) || !bootIdentity.MatchString(r.Scope.BootID) || len(r.Arguments) == 0 || r.Arguments[0] == "" {
@@ -67,6 +76,20 @@ func (r Request) Validate() error {
 		return ErrRequest
 	}
 	return nil
+}
+
+// CacheEnvironment appends to a payload's environment the cache variables
+// derived from its typed modes and the runtime home the helper verified. A
+// request without modes leaves the environment unchanged. Nothing is created.
+func (r Request) CacheEnvironment(environment []string, home string) ([]string, error) {
+	if r.Caches == nil {
+		return environment, nil
+	}
+	caches, err := payloadcache.Environment(home, *r.Caches)
+	if err != nil || r.Kind != "payload" {
+		return nil, errors.Join(ErrRequest, err)
+	}
+	return append(environment, caches...), nil
 }
 
 func (r Request) Bytes() ([]byte, error) {

@@ -71,6 +71,19 @@ refuse private-cache execution; that namespace cannot silently become a cache
 over existing source files. Cache directories themselves are generated
 artifacts, not authoritative lease or setup-receipt state.
 
+## On a Fresh workspace
+
+A Fresh workspace (created while `fresh_payload` is on) uses neither location
+above. Each member's caches live in its runtime home inside the bench,
+`.superbench-runtime/MEMBER/home/.cache/superbench/<name>`, outside the
+checkout, so they are never committed and count against the bench's quota. The
+settings travel to the payload helper as typed modes
+(`internal/payloadcache`, `superbench.payload-caches.v1`), never as paths or
+raw environment; the helper derives the same variables from the runtime home it
+verified, after dropping to the payload account. `true` or an unset key will
+select the host's shared read-only store once it exists; until then every
+setting is the bench's own cache.
+
 These settings configure defaults for trusted commands. Explicit command flags
 can override tool configuration, and a process sharing the same uid can access
 other directories. This is not filesystem or tenant isolation. Root/host policy

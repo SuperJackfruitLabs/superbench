@@ -84,5 +84,9 @@ supervised commands inherit these paths; a shell opened after a cooperative leas
 Checkout-local caches count against the bench's cap and should be ignored in `.gitignore`
 (`.bench/cache/`), or their files will block checkpoint and release.
 
+A Fresh workspace uses neither location: its caches live in each member's runtime home inside the
+bench, outside the checkout, and count against the bench's cap. See
+[Repository settings](/reference/repository-settings/#on-a-fresh-workspace).
+
 The shared package store is part of the managed XFS setup above and shares its limits. Collecting
 old shared caches and mirrors is not built.

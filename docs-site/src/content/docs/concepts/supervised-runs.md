@@ -75,12 +75,11 @@ With no hooks, setup uses a frozen install from exactly one supported pnpm or np
 missing or ambiguous lockfile refuses. `--offline` selects offline frozen setup, and for custom
 hooks exports `BENCH_SETUP_OFFLINE=1`; it does not claim network isolation.
 
-**A Fresh workspace refuses lockfile-driven setup.** On a Fresh workspace (every workspace created
-while `fresh_payload` is on, which every host with remote access has) a member with a
-`pnpm-lock.yaml` or `package-lock.json` and no hooks is refused, and so is any `[caches]` setting:
-the payload account has no route to the shared stores. Commit explicit `[setup]` hooks
-(`once`, `each`) that install the dependencies instead, and leave `[caches]` out. Each workspace
-then downloads its dependencies itself. See
+**On a Fresh workspace the caches are the bench's own.** On a Fresh workspace (every workspace
+created while `fresh_payload` is on, which every host with remote access has) lockfile-driven setup,
+hooks and runs work as above, as the payload account, and `[caches]` is accepted. Their caches live
+in each member's runtime home inside the bench, outside the checkout, and count against its quota;
+there is no shared store for them yet, so each workspace downloads its dependencies itself. See
 [Repository settings](/reference/repository-settings/#on-a-fresh-workspace).
 
 Configured hooks also run before `run` and before a cooperative `lease` is returned, and

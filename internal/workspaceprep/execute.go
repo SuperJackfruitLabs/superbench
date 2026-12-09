@@ -15,12 +15,14 @@ import (
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/model"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/operationcontrol"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/output"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadcache"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/setup"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/stageexec"
 )
 
 func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan, offline bool) error {
 	var args, env []string
+	var caches *payloadcache.Modes
 	var continuation string
 	var stage *execution.Execution
 	var prepare stageexec.PrepareTransport
@@ -79,7 +81,7 @@ func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan
 			if err != nil {
 				return err
 			}
-			env, err = m.environment(ctx, b, plan)
+			env, caches, err = m.environment(ctx, b, plan)
 			if err != nil {
 				return err
 			}
@@ -100,7 +102,7 @@ func (m Manager) execute(ctx context.Context, key, token string, plan memberPlan
 			stage.HostID, stage.BootID = identity.HostID, identity.BootID
 			b.Lease.Execution = stage
 			b.Workspace.Stage = &model.WorkspaceStage{Name: plan.member.Name, Digest: plan.digest}
-			if prepare, err = freshtree.StageTransport(m.Fresh, m.State, b, plan.member.Name); err != nil {
+			if prepare, err = freshtree.StageTransport(m.Fresh, m.State, b, plan.member.Name, caches); err != nil {
 				return err
 			}
 			continuation = b.Lease.Continuation

@@ -19,14 +19,16 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
   lease no longer needs root on the host. Both have durable receipts. Fresh workspaces go through
   a new payload-helper route that runs only the discard's fixed Git commands. Contract: treaty's
   `operation.v2` and `response.v2`, pinned here.
-- Changed: on a Fresh workspace (one created while `fresh_payload` is on, as on every host with
-  remote access, since `remote_access` requires `fresh_payload`), lockfile-driven setup and
-  `[caches]` are still refused, and the refusal now says what to write instead and reaches the
-  caller: `422 operation_failed` with "fresh workspace setup has no payload cache transport:
-  remove [caches] from .bench/config.toml and write explicit [setup] hooks (once, each) that
-  install dependencies", instead of the generic "operation failed; inspect retained workspace
-  state and local logs". Each such workspace downloads its dependencies itself; the docs now say
-  so.
+- Added: a Fresh workspace (one created while `fresh_payload` is on, as on every host with remote
+  access, since `remote_access` requires `fresh_payload`) now runs lockfile-driven setup
+  (`pnpm-lock.yaml`, `package-lock.json`) and honours `[caches]`, as a legacy workspace does. Its
+  caches are its own for now: they live in the member's runtime home inside the bench
+  (`.superbench-runtime/MEMBER/home/.cache/superbench/`), never in a checkout, so they are never
+  committed and count against the bench's quota. `true` or an unset setting will mean the host's
+  shared read-only store once it exists; until then every setting gives the bench's own cache.
+  The payload helper sets the cache variables itself from a typed selection; raw cache variables
+  in a stage's environment are still refused. The refusal `fresh workspace setup has no payload
+  cache transport` is gone.
 - Docs: the docs site described v0.0.2. It now describes the newest release stamped in this
   changelog, read from the changelog when the site builds, so a release-prep PR moves the banner,
   the install entry and `llms.txt` with it, and the pages say "the latest release". The status, install, what-it-is,
