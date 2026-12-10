@@ -203,3 +203,82 @@ func freePort(t *testing.T) string {
 	_, port, _ := net.SplitHostPort(l.Addr().String())
 	return port
 }
+
+// TestStockOpenSSHCommitsAsTheSessionsIdentity: a bench's checkout outlives
+// its holders, and the first one's repo-local user.name/user.email stays in
+// it. A later holder whose client sends GIT_AUTHOR_* and GIT_COMMITTER_*
+// (SendEnv, as a remote agent's terminal does) commits as itself, not as the
+// identity the checkout's config still names; and one that sends nothing
+// still falls back to that config, as before.
+func TestStockOpenSSHCommitsAsTheSessionsIdentity(t *testing.T) {
+	for _, bin := range []string{"ssh", "git"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			if os.Getenv("CI") == "true" {
+				t.Fatalf("%s is required in CI: %v", bin, err)
+			}
+			t.Skipf("%s not installed", bin)
+		}
+	}
+	h := NewHarness(t, remotesshtest.Local{})
+	root := h.Lease.Root
+	git(t, root, "init", "-q")
+	// What the first holder left behind.
+	git(t, root, "config", "user.name", "Test Agent")
+	git(t, root, "config", "user.email", "test-agent@agents.example")
+	git(t, root, "commit", "-q", "--allow-empty", "-m", "test")
+
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, cert, kh := filepath.Join(dir, "key"), filepath.Join(dir, "key-cert.pub"), filepath.Join(dir, "known_hosts")
+	write(t, key, string(pem.EncodeToMemory(block)))
+	write(t, cert, Issue(t, h.Auth, signer, WriterClaims(), time.Now()).Line+"\n")
+	addr := h.ServeTCP(t)
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, kh, "[127.0.0.1]:"+port+" "+h.Auth.HostKeyLine()+"\n")
+	names := []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"}
+	commit := func(message string, env ...string) string {
+		t.Helper()
+		args := []string{"-F", "/dev/null", "-i", key, "-o", "CertificateFile=" + cert, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+			"-o", "UserKnownHostsFile=" + kh, "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-p", port}
+		for _, name := range names {
+			args = append(args, "-o", "SendEnv="+name)
+		}
+		args = append(args, remoteca.Principal(TestBench)+"@127.0.0.1",
+			"git commit -q --allow-empty -m "+message+" && git log -1 --format='%an <%ae> %cn <%ce>'")
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ssh", args...)
+		cmd.Dir, cmd.Env = dir, append([]string{"HOME=" + dir, "PATH=" + os.Getenv("PATH"), "LANG=C"}, env...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("commit %s: %v %s", message, err, stderr.String())
+		}
+		return strings.TrimSpace(stdout.String())
+	}
+	fix := []string{"GIT_AUTHOR_NAME=Fix Agent", "GIT_AUTHOR_EMAIL=fix-agent@agents.example", "GIT_COMMITTER_NAME=Fix Agent", "GIT_COMMITTER_EMAIL=fix-agent@agents.example"}
+	if got, want := commit("fix", fix...), "Fix Agent <fix-agent@agents.example> Fix Agent <fix-agent@agents.example>"; got != want {
+		t.Fatalf("the second holder committed as %q, want %q", got, want)
+	}
+	if got, want := commit("plain"), "Test Agent <test-agent@agents.example> Test Agent <test-agent@agents.example>"; got != want {
+		t.Fatalf("a session without an identity committed as %q, want the checkout's %q", got, want)
+	}
+	// A value git would rewrite is refused, not passed on: the session falls back.
+	if got, want := commit("bad", "GIT_AUTHOR_NAME=Evil <x@y>"), "Test Agent <test-agent@agents.example> Test Agent <test-agent@agents.example>"; got != want {
+		t.Fatalf("a refused identity committed as %q", got)
+	}
+}

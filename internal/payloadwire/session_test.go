@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 )
 
 func validSession() SessionRequest {
@@ -129,5 +131,47 @@ func TestSessionV1FrameRefused(t *testing.T) {
 	r.Version = "superbench.payload-session.v1"
 	if err := r.Validate(); !errors.Is(err, ErrRequest) {
 		t.Fatalf("v1 version validated: %v", err)
+	}
+}
+
+func TestSessionRequestGitIdentity(t *testing.T) {
+	who := gitident.Identity{AuthorName: "Fix Agent", AuthorEmail: "fix-agent@agents.example", CommitterName: "Fix Agent", CommitterEmail: "fix-agent@agents.example"}
+	for name, c := range map[string]struct {
+		edit func(*SessionRequest)
+		ok   bool
+	}{
+		"shell":       {func(r *SessionRequest) { r.Git = who }, true},
+		"exec":        {func(r *SessionRequest) { r.Mode, r.Command, r.Git = "exec", "git commit", who }, true},
+		"author only": {func(r *SessionRequest) { r.Git = gitident.Identity{AuthorName: "Fix Agent"} }, true},
+		"at limit":    {func(r *SessionRequest) { r.Git = gitident.Identity{AuthorName: strings.Repeat("a", gitident.MaxValue)} }, true},
+		"sftp":        {func(r *SessionRequest) { r.Mode, r.Git = "sftp", who }, false},
+		"watcher":     {func(r *SessionRequest) { r.Access, r.Git = "read", who }, false},
+		"over limit": {func(r *SessionRequest) {
+			r.Git = gitident.Identity{AuthorName: strings.Repeat("a", gitident.MaxValue+1)}
+		}, false},
+		"angle":         {func(r *SessionRequest) { r.Git = gitident.Identity{AuthorEmail: "<x@y>"} }, false},
+		"newline":       {func(r *SessionRequest) { r.Git = gitident.Identity{CommitterName: "a\nb"} }, false},
+		"padded":        {func(r *SessionRequest) { r.Git = gitident.Identity{CommitterEmail: "x@y "} }, false},
+		"invalid UTF-8": {func(r *SessionRequest) { r.Git = gitident.Identity{AuthorName: "a\xffb"} }, false},
+		"C1 control":    {func(r *SessionRequest) { r.Git = gitident.Identity{AuthorName: "a\u0085b"} }, false},
+	} {
+		r := validSession()
+		c.edit(&r)
+		raw, err := r.Bytes()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !c.ok {
+			continue
+		}
+		if parsed, err := ParseSessionRequest(raw); err != nil || parsed != r {
+			t.Errorf("%s round trip: %v", name, err)
+		}
+	}
+	// A frame without an identity is byte-for-byte the one before identities existed.
+	raw, err := validSession().Bytes()
+	if err != nil || strings.Contains(string(raw), "Git") {
+		t.Fatalf("frame without identity: %s %v", raw, err)
 	}
 }

@@ -70,6 +70,9 @@ TESTS = (
     ('remoteaccessit', 'TestInstalledKeyListSessions', (
         'KEYS_WRITER_RUNS_AS_PAYLOAD', 'KEYS_WATCHER_WRITES_EROFS',
         'KEYS_CREDENTIAL_NEVER_LAUNCHES', 'KEYS_RELOAD_FENCES_WATCHER')),
+    ('remoteaccessit', 'TestInstalledSessionGitIdentity', (
+        'IDENTITY_FIRST_HOLDER_WRITES_CONFIG', 'IDENTITY_LATER_WRITER_COMMITS_AS_ITSELF',
+        'IDENTITY_INVALID_VALUE_NEVER_REACHES_PAYLOAD', 'IDENTITY_WATCHER_GETS_NONE')),
     ('remoteaccessit', 'TestInstalledOIDCSessions', (
         'OIDC_WRITER_RUNS_AS_PAYLOAD', 'OIDC_TOKEN_SINGLE_USE', 'OIDC_WATCHER_WRITES_EROFS',
         'OIDC_UNLISTED_KEY_NEVER_LAUNCHES', 'OIDC_RULE_REMOVAL_FENCES_WATCHER')),
@@ -239,7 +242,7 @@ def inside(binary, selector):
         environment['SUPERBENCH_EXECUTION_CREDENTIAL_FIXTURE'] = '1'
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')
     if selector in ('TestInstalledRemoteSessionFixture', 'TestInstalledWatchSessionFixture',
-                    'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions',
+                    'TestInstalledWatcherWritesRefused', 'TestInstalledKeyListSessions', 'TestInstalledSessionGitIdentity',
                     'TestInstalledOIDCSessions', 'TestInstalledWebContentReads', 'TestInstalledDiscard',
                     'TestInstalledFreshLockfileSetup', 'TestInstalledSharedPackageStore'):
         environment['SUPERBENCH_EXECUTION_CGROUP_ROOT'] = os.environ.get('SUPERBENCH_EXECUTION_CGROUP_ROOT', '')

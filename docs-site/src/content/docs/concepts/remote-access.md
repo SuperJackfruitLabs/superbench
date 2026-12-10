@@ -81,7 +81,21 @@ ssh -i ./agent_ed25519 -o CertificateFile=./agent_ed25519-cert.pub \
   -o UserKnownHostsFile=./bench_known_hosts -p PORT b-<bench id>@ADDRESS 'git status'
 ```
 
-Refused: port forwarding of every kind, agent forwarding, X11, and any subsystem other than SFTP.
+Refused: port forwarding of every kind, agent forwarding, X11, any subsystem other than SFTP, and
+every environment variable except the four that name who a writer's commits are by.
+
+A bench's checkout outlives its holders, so a git identity in its config names whoever set it
+first. A writer's client sends its own instead, and git prefers it to the checkout's config:
+
+```sh
+GIT_AUTHOR_NAME='Fix Agent' GIT_AUTHOR_EMAIL=fix-agent@agents.example \
+GIT_COMMITTER_NAME='Fix Agent' GIT_COMMITTER_EMAIL=fix-agent@agents.example \
+  ssh -o SendEnv=GIT_AUTHOR_NAME -o SendEnv=GIT_AUTHOR_EMAIL \
+  -o SendEnv=GIT_COMMITTER_NAME -o SendEnv=GIT_COMMITTER_EMAIL ... 'git commit'
+```
+
+Each is optional, sent once, before the session starts, and at most 256 bytes of printable text
+with no `<`, `>` or surrounding space. A shell or exec gets them; SFTP and watchers get none.
 
 Each session runs in its own private mount namespace that shows only its bench, a PID namespace
 with a private `/proc`, an IPC namespace and private `/tmp`, `/var/tmp` and `/dev/shm`. A

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/execution"
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadwire"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotessh"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
@@ -221,5 +222,20 @@ func TestHandshakeNeedsExecReached(t *testing.T) {
 	start := time.Now()
 	if err := handshake(ctx, pair[0], body, pipeFiles(t)[:3], time.Now().Add(StartTimeout)); err == nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("silent helper: %v after %v", err, time.Since(start))
+	}
+}
+
+func TestLaunchFrameCarriesGitIdentity(t *testing.T) {
+	who := gitident.Identity{AuthorName: "Fix Agent", AuthorEmail: "fix-agent@agents.example", CommitterName: "Fix Agent", CommitterEmail: "fix-agent@agents.example"}
+	r, err := sessionRequest(admission(), remotessh.SessionSpec{Mode: "exec", Command: "git commit", Git: who}, strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Git != who {
+		t.Fatalf("framed %+v", r.Git)
+	}
+	// One the helper would refuse never frames.
+	if _, err := sessionRequest(admission(), remotessh.SessionSpec{Mode: "shell", Git: gitident.Identity{AuthorName: "a <b>"}}, strings.Repeat("b", 64)); !errors.Is(err, ErrSpec) {
+		t.Fatalf("invalid identity framed: %v", err)
 	}
 }

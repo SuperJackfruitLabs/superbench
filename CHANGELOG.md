@@ -6,6 +6,11 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+- Fixed: a later holder of a bench committed as whoever first set a git identity in its checkout.
+  A writer's SSH client may now send `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`
+  and `GIT_COMMITTER_EMAIL` (`SendEnv`), and its shell or exec sessions commit as that identity.
+  Every other environment variable is still refused.
+
 ## v0.0.15 — 2026-12-10
 
 - Added: a Fresh workspace (one created while `fresh_payload` is on, as on every host with remote

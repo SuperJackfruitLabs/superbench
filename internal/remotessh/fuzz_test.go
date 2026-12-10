@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
@@ -144,7 +145,8 @@ func validSpec(s SessionSpec) bool {
 	if s.PTY != (s.Term != "") || s.PTY && !termPattern.MatchString(s.Term) || s.Cols > maxPTYSize || s.Rows > maxPTYSize {
 		return false
 	}
-	return true
+	// A commit identity only on a shell or exec, and every value one the helper takes.
+	return s.Git == (gitident.Identity{}) || s.Mode != "sftp" && s.Git.Valid()
 }
 
 func FuzzSessionRequests(f *testing.F) {
@@ -154,6 +156,7 @@ func FuzzSessionRequests(f *testing.F) {
 	f.Add(encodeRequests(fuzzRequest{"subsystem", true, ssh.Marshal(subsystemMsg{"sftp"})}, fuzzRequest{"shell", true, nil}))
 	f.Add(encodeRequests(fuzzRequest{"env", true, ssh.Marshal(struct{ K, V string }{"A", "B"})}, fuzzRequest{"x11-req", true, nil}, fuzzRequest{"auth-agent-req@openssh.com", true, nil}, fuzzRequest{"signal", false, ssh.Marshal(struct{ S string }{"KILL"})}))
 	f.Add(encodeRequests(fuzzRequest{"pty-req", true, ssh.Marshal(ptyRequestMsg{Term: "x", Cols: 1001, Rows: 1})}, fuzzRequest{"exec", true, []byte{0, 0, 0, 1, 0}}))
+	f.Add(encodeRequests(fuzzRequest{"env", true, ssh.Marshal(struct{ N, V string }{"GIT_AUTHOR_NAME", "Fixture Agent"})}, fuzzRequest{"env", true, ssh.Marshal(struct{ N, V string }{"GIT_AUTHOR_EMAIL", "a <b>"})}, fuzzRequest{"subsystem", true, ssh.Marshal(subsystemMsg{"sftp"})}))
 	f.Add(encodeRequests(fuzzRequest{"exec", true, ssh.Marshal(execMsg{"read card"})}, fuzzRequest{"exec", true, ssh.Marshal(execMsg{"write card"})}))
 	// Every input runs under three identities: a writer's certificate, a
 	// watcher's (read) one, whose sessions must all launch read-only in its

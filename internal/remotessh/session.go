@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/termmirror"
@@ -49,6 +50,8 @@ type execMsg struct{ Command string }
 
 type subsystemMsg struct{ Name string }
 
+type envMsg struct{ Name, Value string }
+
 type exitStatusMsg struct{ Status uint32 }
 
 type exitSignalMsg struct {
@@ -66,6 +69,7 @@ type session struct {
 	started bool // a shell, exec or subsystem request was taken
 	failed  bool // the start failed: close the channel after the reply
 	pty     *ptyRequestMsg
+	git     gitident.Identity // a writer's env requests, before the start
 	master  *os.File
 	done    chan struct{} // closed when the started process was reaped
 	// attach marks an attach channel, which honours no further request. A
@@ -112,9 +116,10 @@ func (s *session) serve(reqs <-chan *ssh.Request) {
 }
 
 // handle answers one request. Only pty-req, window-change, shell, exec, the
-// sftp subsystem and, for a watcher with a mirror, the attach subsystem can
-// succeed; env, x11-req, auth-agent-req@openssh.com, signal, anything else
-// and any request on an attach channel is refused.
+// sftp subsystem, for a watcher with a mirror the attach subsystem and, for a
+// writer before its start, env for one of the four git identity names can
+// succeed; any other env, x11-req, auth-agent-req@openssh.com, signal,
+// anything else and any request on an attach channel is refused.
 func (s *session) handle(req *ssh.Request) (bool, func()) {
 	if s.attach {
 		return false, nil
@@ -143,6 +148,12 @@ func (s *session) handle(req *ssh.Request) (bool, func()) {
 			_ = setWinsize(s.master, m.Cols, m.Rows)
 		}
 		return true, nil
+	case "env":
+		var m envMsg
+		if s.started || s.x.read || ssh.Unmarshal(req.Payload, &m) != nil {
+			return false, nil
+		}
+		return s.git.Set(m.Name, m.Value), nil
 	case "shell":
 		if len(req.Payload) != 0 {
 			return false, nil
@@ -187,6 +198,9 @@ func (s *session) start(spec SessionSpec) (bool, func()) {
 	s.failed = true
 	if s.pty != nil && spec.Mode != "sftp" {
 		spec.PTY, spec.Term, spec.Cols, spec.Rows = true, s.pty.Term, s.pty.Cols, s.pty.Rows
+	}
+	if spec.Mode == "shell" || spec.Mode == "exec" {
+		spec.Git = s.git
 	}
 	c := s.x.cfg
 	a, err := c.admit(s.x.claims)
