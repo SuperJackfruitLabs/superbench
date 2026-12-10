@@ -7,16 +7,19 @@ import (
 	"context"
 	"os"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remoteschema"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
 // SessionSpec is what one channel asked for. Mode is "shell", "exec" or
-// "sftp"; Command only with exec; a PTY always carries its Term.
+// "sftp"; Command only with exec; a PTY always carries its Term. Git only
+// with a writer's shell or exec.
 type SessionSpec struct {
 	Mode, Command, Term string
 	PTY                 bool
 	Cols, Rows          uint32
+	Git                 gitident.Identity // the client's env requests
 }
 
 // Process is a started session. Terminate sends SIGTERM, then SIGKILL after

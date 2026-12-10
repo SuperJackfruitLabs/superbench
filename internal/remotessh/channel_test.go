@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/remotestate"
 )
 
@@ -315,5 +316,76 @@ func TestClientCloseEndsSession(t *testing.T) {
 	case <-p.Exited():
 	case <-time.After(5 * time.Second):
 		t.Fatal("process not terminated")
+	}
+}
+
+// TestGitIdentityEnv: a writer's client may name who its session commits as,
+// with env requests for the four git identity names before its start. Every
+// other name, a value git would rewrite, a name sent twice, a request after
+// the start and any watcher's request is refused; sftp carries none.
+func TestGitIdentityEnv(t *testing.T) {
+	h := NewHarness(t, nil)
+	c, _ := h.Connect(t)
+	open := func() ssh.Channel {
+		ch, reqs, err := c.OpenChannel("session", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go ssh.DiscardRequests(reqs)
+		return ch
+	}
+	env := func(ch ssh.Channel, name, value string) bool {
+		ok, err := ch.SendRequest("env", true, ssh.Marshal(struct{ Name, Value string }{name, value}))
+		return ok && err == nil
+	}
+	ch := open()
+	for _, kv := range [][2]string{{"GIT_AUTHOR_NAME", "Fix Agent"}, {"GIT_AUTHOR_EMAIL", "fix-agent@agents.example"}, {"GIT_COMMITTER_NAME", "Fix Agent"}, {"GIT_COMMITTER_EMAIL", "fix-agent@agents.example"}} {
+		if !env(ch, kv[0], kv[1]) {
+			t.Fatalf("%s refused", kv[0])
+		}
+	}
+	// Every other name, and a name sent twice, is refused (the rules: gitident).
+	if env(ch, "GIT_AUTHOR_NAME", "Other Agent") || env(ch, "LD_PRELOAD", "/tmp/x.so") {
+		t.Error("a second or other env accepted")
+	}
+	if ok, _ := ch.SendRequest("exec", true, ssh.Marshal(execMsg{"git commit"})); !ok {
+		t.Fatal("exec refused")
+	}
+	if env(ch, "GIT_COMMITTER_NAME", "Late Agent") {
+		t.Error("env accepted after the start")
+	}
+	want := SessionSpec{Mode: "exec", Command: "git commit", Git: gitident.Identity{AuthorName: "Fix Agent", AuthorEmail: "fix-agent@agents.example", CommitterName: "Fix Agent", CommitterEmail: "fix-agent@agents.example"}}
+	if s := h.Launches.Started(); len(s) != 1 || s[0] != want {
+		t.Fatalf("started %+v", s)
+	}
+
+	ch = open()
+	if env(ch, "GIT_AUTHOR_NAME", "Evil <x@y>") {
+		t.Error("a value git would rewrite accepted")
+	}
+	_ = ch.Close()
+
+	// sftp starts, without the identity.
+	ch = open()
+	if !env(ch, "GIT_AUTHOR_NAME", "Fix Agent") {
+		t.Fatal("env refused before sftp")
+	}
+	if ok, _ := ch.SendRequest("subsystem", true, ssh.Marshal(subsystemMsg{"sftp"})); !ok {
+		t.Fatal("sftp refused")
+	}
+	if s := h.Launches.Started(); len(s) != 2 || s[1] != (SessionSpec{Mode: "sftp"}) {
+		t.Fatalf("started %+v", s)
+	}
+
+	// A watcher's session runs read-only and never commits.
+	w := NewWatcher(t, nil)
+	wc, _ := w.ConnectWatcher(t)
+	wch, wreqs, err := wc.OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ssh.DiscardRequests(wreqs)
+	if env(wch, "GIT_AUTHOR_NAME", "Fix Agent") {
+		t.Error("a watcher's env accepted")
 	}
 }

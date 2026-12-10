@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 )
 
 // SessionVersion is the helper's second fixed mode: a remote session in the
@@ -26,10 +28,16 @@ var sessionTerm = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 // SessionRequest: Mode is "shell", "exec" or "sftp". A non-empty Term means the
 // session's one descriptor is a PTY; otherwise it receives three pipes.
 // Access is required: "write" (the lease holder) or "read" (a watcher).
+//
+// Git is who a writer's shell or exec session commits as: the SSH client's
+// own GIT_AUTHOR_* and GIT_COMMITTER_* env requests. Without it git reads the
+// identity from the checkout's own config, which a bench carries from one
+// holder to the next, so one agent's commits would carry another's name.
 type SessionRequest struct {
 	Version, Key, LayoutID, PolicyDigest string
 	Scope                                Scope
 	Mode, Command, Term, Access          string
+	Git                                  gitident.Identity `json:",omitzero"`
 }
 
 func (r SessionRequest) Validate() error {
@@ -56,6 +64,10 @@ func (r SessionRequest) Validate() error {
 		return ErrRequest
 	}
 	if r.Term != "" && !sessionTerm.MatchString(r.Term) {
+		return ErrRequest
+	}
+	// Only a writer's shell or exec commits; sftp and watchers carry none.
+	if r.Git != (gitident.Identity{}) && (!r.Git.Valid() || r.Access != "write" || r.Mode == "sftp") {
 		return ErrRequest
 	}
 	return nil

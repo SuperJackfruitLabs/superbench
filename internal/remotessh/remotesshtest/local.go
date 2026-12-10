@@ -84,6 +84,9 @@ func (Local) Start(ctx context.Context, a remotestate.Admission, spec remotessh.
 		env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + os.TempDir(), "TMPDIR=" + os.TempDir(), "LANG=C", "GIT_OPTIONAL_LOCKS=0"}
 	}
 	cmd := &exec.Cmd{Path: args[0], Args: args, Dir: a.Root, Env: env}
+	// The helper's own rule: the session's commit identity, after the fixed
+	// environment.
+	cmd.Env = append(cmd.Env, spec.Git.Environment()...)
 	if spec.PTY {
 		cmd.Env = append(cmd.Env, "TERM="+spec.Term)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = fds[0], fds[0], fds[0]

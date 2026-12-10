@@ -48,7 +48,7 @@ func sessionRequest(a remotestate.Admission, spec remotessh.SessionSpec, policyD
 	if kind, ok := scopeKind[a.Access]; !ok || spec.PTY != (spec.Term != "") || e.Kind != kind || e.Phase != "running" {
 		return payloadwire.SessionRequest{}, ErrSpec
 	}
-	r := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: a.Key, LayoutID: a.LayoutID, PolicyDigest: policyDigest, Scope: payloadwire.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Mode: spec.Mode, Command: spec.Command, Term: spec.Term, Access: a.Access}
+	r := payloadwire.SessionRequest{Version: payloadwire.SessionVersion, Key: a.Key, LayoutID: a.LayoutID, PolicyDigest: policyDigest, Scope: payloadwire.Scope{ID: e.ID, HostID: e.HostID, BootID: e.BootID}, Mode: spec.Mode, Command: spec.Command, Term: spec.Term, Access: a.Access, Git: spec.Git}
 	if err := r.Validate(); err != nil {
 		return payloadwire.SessionRequest{}, errors.Join(ErrSpec, err)
 	}

@@ -105,6 +105,9 @@ func Session() (err error) {
 	if err != nil {
 		return err
 	}
+	// The client's commit identity, which Validate allows only on a writer's
+	// shell or exec: git prefers it to the checkout's config.
+	environment = append(environment, s.Git.Environment()...)
 	environment = payloadsession.WatcherEnvironment(environment, s.Access == "read")
 	phase = "executable"
 	if err := verifyFixedExecutable(path); err != nil {

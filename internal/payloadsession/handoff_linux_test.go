@@ -7,6 +7,7 @@ import "testing"
 func TestFixedTargetOnlyTheThreeArgvsAndTheBuiltEnvironment(t *testing.T) {
 	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/d/home", "TMPDIR=/d/tmp", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LANG=C.UTF-8"}
 	bash, sftp := "/usr/bin/bash", "/usr/local/libexec/bench-sftp"
+	identity := []string{"GIT_AUTHOR_NAME=Fixture Agent", "GIT_AUTHOR_EMAIL=fixture-agent@agents.example", "GIT_COMMITTER_NAME=Fixture Agent", "GIT_COMMITTER_EMAIL=fixture-agent@agents.example"}
 	for name, c := range map[string]struct {
 		h  Handoff
 		ok bool
@@ -30,6 +31,12 @@ func TestFixedTargetOnlyTheThreeArgvsAndTheBuiltEnvironment(t *testing.T) {
 		"watcher sftp":      {Handoff{Path: sftp, Argv: []string{"bench-sftp"}, Env: WatcherEnvironment(env, true)}, true},
 		"other locks value": {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "GIT_OPTIONAL_LOCKS=1")}, false},
 		"duplicate locks":   {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(WatcherEnvironment(env, true), "GIT_OPTIONAL_LOCKS=0")}, false},
+		"commit identity":   {Handoff{Path: bash, Argv: []string{"bash", "-c", "git commit"}, Env: append(env[:len(env):len(env)], identity...)}, true},
+		"identity on sftp":  {Handoff{Path: sftp, Argv: []string{"bench-sftp"}, Env: append(env[:len(env):len(env)], identity...)}, false},
+		"identity watcher":  {Handoff{Path: bash, Argv: []string{"bash", "-c", "git commit"}, Env: append(WatcherEnvironment(env, true), identity...)}, false},
+		"identity bad":      {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "GIT_AUTHOR_NAME=a <b>")}, false},
+		"identity twice":    {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "GIT_AUTHOR_NAME=A", "GIT_AUTHOR_NAME=B")}, false},
+		"other git var":     {Handoff{Path: bash, Argv: []string{"bash", "-l"}, Env: append(env[:len(env):len(env)], "GIT_DIR=/x")}, false},
 	} {
 		if fixedTarget(c.h) != c.ok {
 			t.Errorf("%s: want %v", name, c.ok)

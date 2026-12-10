@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/gitident"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadconfine"
 	"forge.superjackfruit.com/SuperJackfruitLabs/superbench/internal/payloadwire"
 )
@@ -177,21 +178,31 @@ func Begin() (Handoff, error) {
 }
 
 // fixedTarget: one of the three fixed argvs, and only the environment the
-// root stage builds (payloadexec.Environment's names, once each, and a
-// watcher's GIT_OPTIONAL_LOCKS=0 from WatcherEnvironment).
+// root stage builds (payloadexec.Environment's names, once each, a
+// watcher's GIT_OPTIONAL_LOCKS=0 from WatcherEnvironment, and a writer's
+// GIT_AUTHOR_* and GIT_COMMITTER_* from the frame's validated GitIdentity).
 func fixedTarget(h Handoff) bool {
 	bash := h.Path == "/usr/bin/bash" && (slices.Equal(h.Argv, []string{"bash", "-l"}) || len(h.Argv) == 3 && h.Argv[0] == "bash" && h.Argv[1] == "-c")
 	sftp := h.Path == "/usr/local/libexec/bench-sftp" && slices.Equal(h.Argv, []string{"bench-sftp"})
-	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_NOSYSTEM": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true, "CI": true, "GIT_OPTIONAL_LOCKS": true}
+	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "GIT_CONFIG_GLOBAL": true, "GIT_CONFIG_NOSYSTEM": true, "LANG": true, "LC_ALL": true, "LC_CTYPE": true, "TZ": true, "TERM": true, "CI": true, "GIT_OPTIONAL_LOCKS": true,
+		"GIT_AUTHOR_NAME": true, "GIT_AUTHOR_EMAIL": true, "GIT_COMMITTER_NAME": true, "GIT_COMMITTER_EMAIL": true}
+	identity := false
 	for _, item := range h.Env {
-		key, _, ok := strings.Cut(item, "=")
+		key, value, ok := strings.Cut(item, "=")
 		if !ok || !allowed[key] || key == "PATH" && item != "PATH=/usr/local/bin:/usr/bin:/bin" || key == "GIT_OPTIONAL_LOCKS" && item != "GIT_OPTIONAL_LOCKS=0" {
 			return false
 		}
+		if slices.Contains(gitident.Names[:], key) {
+			if !gitident.ValidValue(value) {
+				return false
+			}
+			identity = true
+		}
 		delete(allowed, key)
 	}
-	// A PTY session, and only one, carries the requested TERM.
-	return (bash || sftp) && h.PTY == !allowed["TERM"]
+	// A PTY session, and only one, carries the requested TERM; a commit
+	// identity only a bash session, and never a watcher's.
+	return (bash || sftp) && h.PTY == !allowed["TERM"] && !(identity && (sftp || !allowed["GIT_OPTIONAL_LOCKS"]))
 }
 
 // Init runs as the payload user after the credential drop. It never returns
