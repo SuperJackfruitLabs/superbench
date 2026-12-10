@@ -6,10 +6,16 @@ stamps the section `## vX.Y.Z — YYYY-MM-DD`, and the release notes quote it.
 
 ## Unreleased
 
+## v0.0.16 — 2026-12-10
+
 - Fixed: a later holder of a bench committed as whoever first set a git identity in its checkout.
   A writer's SSH client may now send `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`
   and `GIT_COMMITTER_EMAIL` (`SendEnv`), and its shell or exec sessions commit as that identity.
   Every other environment variable is still refused.
+- Upgrade: the session frame carries an optional `Git` field. Install `bench-payload` and `benchd`
+  together; an older `bench-payload` refuses a frame carrying `Git`. A tag deploy installs both
+  from the same archive, and a rollback puts both back; only a hand upgrade that replaces one of
+  them needs care. No packaged file changes, so a tag upgrade is not refused.
 
 ## v0.0.15 — 2026-12-10
 
